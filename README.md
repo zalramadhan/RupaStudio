@@ -18,19 +18,6 @@
     <a href="./CHANGELOG.md">Changelog (v1.0.0)</a>
   </p>
 </div>
-
----
-
-## Deskripsi & Topik Repositori / Repository Description & Topics
-
-Tempel ke panel **About** di halaman utama repositori GitHub Anda (*Paste into your GitHub repository About panel*):
-
-> **Description**: `Editor desain grafis & foto berbasis web dengan template layout, curved text ±360°, carousel multi-slide (PNG/JPG/WebP/ZIP/PDF), Brand Kit, dan sinkronisasi Firebase. | Web-based graphic & photo editor with curved text, carousel export & Firebase sync.`
->
-> **Topics**: `design-editor` `photo-editor` `konva` `react` `vite` `tailwindcss` `firebase` `carousel` `github-pages` `rupa-studio`
-
----
-
 ## 🇮🇩 Bahasa Indonesia
 
 **Rupa Studio** adalah aplikasi editor desain grafis dan foto langsung di browser untuk membuat konten sosial media, poster editorial, dan *carousel* multi-slide tanpa perlu memasang aplikasi berat.
