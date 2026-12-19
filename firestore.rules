@@ -1,0 +1,239 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'Editorial & Poster',
+        'Promosi Bisnis & Katalog',
+        'Quote & Storytelling',
+        'Edukasi & Carousel',
+        'Event & Pengumuman'
+      ];
+    }
+
+    function isValidGradient(grad) {
+      return grad is map
+        && grad.keys().hasAll(['enabled', 'from', 'to', 'angle'])
+        && grad.keys().hasOnly(['enabled', 'from', 'to', 'angle'])
+        && grad.enabled is bool
+        && grad.from is string && grad.from.size() >= 4 && grad.from.size() <= 32
+        && grad.to is string && grad.to.size() >= 4 && grad.to.size() <= 32
+        && (grad.angle is int || grad.angle is float)
+        && grad.angle >= 0 && grad.angle <= 360;
+    }
+
+    function isValidCustomTemplate(data, userId, templateId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'description',
+          'previewBg',
+          'previewAccent',
+          'fonts',
+          'layers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'description',
+          'previewBg',
+          'previewAccent',
+          'suggestedCanvasBg',
+          'suggestedGradient',
+          'fonts',
+          'layers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == templateId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.category is string && isValidCategory(data.category)
+        && data.description is string && data.description.size() <= 140
+        && data.previewBg is string && data.previewBg.size() >= 4 && data.previewBg.size() <= 32
+        && data.previewAccent is string && data.previewAccent.size() >= 4 && data.previewAccent.size() <= 32
+        && (!('suggestedCanvasBg' in data) || (data.suggestedCanvasBg is string && data.suggestedCanvasBg.size() <= 32))
+        && (!('suggestedGradient' in data) || isValidGradient(data.suggestedGradient))
+        && data.fonts is list && data.fonts.size() <= 10
+        && (data.fonts.size() == 0 || (data.fonts[0] is string && data.fonts[0].size() <= 80))
+        && data.layers is list && data.layers.size() >= 1 && data.layers.size() <= 40
+        && data.layers[0] is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedElement(data, userId, elementId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'mimeType',
+          'naturalWidth',
+          'naturalHeight',
+          'isChunked',
+          'chunkCount',
+          'inlineSrc',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'mimeType',
+          'naturalWidth',
+          'naturalHeight',
+          'isChunked',
+          'chunkCount',
+          'inlineSrc',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == elementId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.mimeType is string && data.mimeType in ['image/png', 'image/jpeg', 'image/webp']
+        && (data.naturalWidth is int || data.naturalWidth is float)
+        && data.naturalWidth >= 1 && data.naturalWidth <= 4096
+        && (data.naturalHeight is int || data.naturalHeight is float)
+        && data.naturalHeight >= 1 && data.naturalHeight <= 4096
+        && data.isChunked is bool
+        && data.chunkCount is int && data.chunkCount >= 0 && data.chunkCount <= 8
+        && data.inlineSrc is string && data.inlineSrc.size() <= 260000
+        && (
+          (data.isChunked == false && data.chunkCount == 0 && data.inlineSrc.size() > 0)
+          || (data.isChunked == true && data.chunkCount >= 1 && data.inlineSrc.size() == 0)
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidElementChunk(data, userId) {
+      return data.keys().hasAll(['ownerId', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'index', 'data', 'createdAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.index is int && data.index >= 0 && data.index < 8
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 240000
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId}/templates/{templateId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(templateId)
+        && isValidCustomTemplate(incoming(), userId, templateId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(templateId)
+        && isValidCustomTemplate(incoming(), userId, templateId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'description',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
+    }
+
+    match /users/{userId}/elements/{elementId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(elementId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(elementId)
+        && isValidSavedElement(incoming(), userId, elementId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(elementId)
+        && isValidSavedElement(incoming(), userId, elementId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(elementId);
+
+      match /chunks/{chunkId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(elementId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/users/$(userId)/elements/$(elementId))
+          && get(/databases/$(database)/documents/users/$(userId)/elements/$(elementId)).data.ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(elementId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId)/elements/$(elementId))
+          && get(/databases/$(database)/documents/users/$(userId)/elements/$(elementId)).data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(elementId)
+          && isValidId(chunkId)
+          && isValidElementChunk(incoming(), userId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/elements/$(elementId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)/elements/$(elementId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(elementId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/users/$(userId)/elements/$(elementId))
+          && get(/databases/$(database)/documents/users/$(userId)/elements/$(elementId)).data.ownerId == request.auth.uid;
+      }
+    }
+  }
+}

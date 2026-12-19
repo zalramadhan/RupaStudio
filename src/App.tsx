@@ -1,0 +1,2143 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Undo2,
+  Redo2,
+  ZoomIn,
+  ZoomOut,
+  Maximize,
+  Download,
+  Frame,
+  FilePlus2,
+  Grid3X3,
+  LayoutTemplate,
+  Type,
+  Image as ImageIcon,
+  Shapes,
+  Maximize2,
+  Layers,
+  SlidersHorizontal,
+  Copy,
+  Trash2,
+  ArrowUpToLine,
+  LogIn,
+  LogOut,
+} from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import type {
+  BuiltinTemplateCategory,
+  CanvasConfig,
+  CanvasLayer,
+  GoogleFontMeta,
+  ImageLayer,
+  SavedElement,
+  ShapeLayer,
+  Slide,
+  TextLayer,
+  TextTemplate,
+} from './types/editor';
+import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
+import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
+import { RightInspector } from './components/RightInspector';
+import { SlideDeckBar } from './components/SlideDeckBar';
+import { BrandMark } from './components/BrandMark';
+import { ExportModal, SaveTemplateModal, type ExportOptions } from './components/Modals';
+import { fetchGoogleFontsCatalog, loadGoogleFont } from './lib/googleFonts';
+import { compressElementForCloud, compressImageFile } from './lib/imageUtils';
+import { buildTemplateFromSlide, instantiateTemplate, makeLayerId } from './lib/templates';
+import {
+  computeAlignmentPatches,
+  scaleLayersForResize,
+  type AlignAction,
+} from './lib/layoutUtils';
+import {
+  clearDraft,
+  deleteCustomTemplateLocal,
+  deleteElementItem,
+  loadCustomTemplates,
+  loadDraft,
+  loadSavedElements,
+  saveCustomTemplateLocal,
+  saveDraft,
+  saveElementItem,
+} from './lib/draftStorage';
+import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  deleteCloudElement,
+  deleteCloudTemplate,
+  fetchCloudElements,
+  fetchCloudTemplates,
+  migrateLocalAssetsToCloud,
+  saveCloudElement,
+  saveCloudTemplate,
+} from './lib/cloudLibrary';
+import type { SamplePhoto } from './lib/presets';
+
+const INITIAL_CANVAS: CanvasConfig = {
+  width: 1080,
+  height: 1080,
+  presetId: 'ig-post',
+  backgroundColor: '#F4F3EF',
+  backgroundGradient: {
+    enabled: false,
+    from: '#0F172A',
+    to: '#1E293B',
+    angle: 135,
+  },
+};
+
+function createSlide(index: number, canvasOverride?: CanvasConfig): Slide {
+  return {
+    id: `slide-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    name: `Slide ${index}`,
+    canvas: canvasOverride
+      ? {
+          ...canvasOverride,
+          backgroundGradient: { ...canvasOverride.backgroundGradient },
+        }
+      : {
+          ...INITIAL_CANVAS,
+          backgroundGradient: { ...INITIAL_CANVAS.backgroundGradient },
+        },
+    layers: [],
+  };
+}
+
+const INITIAL_SLIDE = createSlide(1);
+
+function computeFitZoom(canvasW: number, canvasH: number, drawerOpen = true): number {
+  const isDesktop = window.innerWidth >= 1024;
+  const sidebarW = isDesktop ? (drawerOpen ? 402 : 62) + 286 : 0;
+  const topBarH = isDesktop ? 56 : 52;
+  const deckBarH = isDesktop ? 68 : 58;
+  const bottomNavH = isDesktop ? 0 : 60;
+  const padX = isDesktop ? 96 : 32;
+  const padY = isDesktop ? 88 : 64;
+  const availW = Math.max(220, window.innerWidth - sidebarW - padX);
+  const availH = Math.max(180, window.innerHeight - topBarH - deckBarH - bottomNavH - padY);
+  const ratio = Math.min(availW / canvasW, availH / canvasH, 1);
+  return Math.max(0.14, Math.round(ratio * 100) / 100);
+}
+
+const MOBILE_NAV_ITEMS: Array<{
+  id: SidebarTab | 'inspector';
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'template', label: 'Template', icon: LayoutTemplate },
+  { id: 'text', label: 'Teks', icon: Type },
+  { id: 'photo', label: 'Foto', icon: ImageIcon },
+  { id: 'elements', label: 'Elemen', icon: Shapes },
+  { id: 'size', label: 'Ukuran', icon: Maximize2 },
+  { id: 'layers', label: 'Layer', icon: Layers },
+  { id: 'inspector', label: 'Properti', icon: SlidersHorizontal },
+];
+
+export default function App() {
+  const [title, setTitle] = useState('Desain Tanpa Judul');
+  const [slides, setSlides] = useState<Slide[]>([INITIAL_SLIDE]);
+  const [activeSlideId, setActiveSlideId] = useState<string>(INITIAL_SLIDE.id);
+  const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
+  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [draftSavedLabel, setDraftSavedLabel] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<SidebarTab>('template');
+  const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(true);
+  const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
+  const [showSafeZones, setShowSafeZones] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
+  const [showThirds, setShowThirds] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [gridSize, setGridSize] = useState(40);
+  const [autoScaleOnResize, setAutoScaleOnResize] = useState(true);
+  const [zoom, setZoom] = useState<number>(() =>
+    computeFitZoom(INITIAL_CANVAS.width, INITIAL_CANVAS.height, true)
+  );
+  const [exportOpen, setExportOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savedElements, setSavedElements] = useState<SavedElement[]>([]);
+  const [customTemplates, setCustomTemplates] = useState<TextTemplate[]>([]);
+  const [uploadingElement, setUploadingElement] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const migratedUidsRef = useRef<Set<string>>(new Set());
+  const userZoomedRef = useRef(false);
+
+  // Google Fonts Catalog
+  const [fonts, setFonts] = useState<GoogleFontMeta[]>([]);
+  const [fontsLoading, setFontsLoading] = useState(true);
+  const [fontsSource, setFontsSource] = useState<'live' | 'fallback'>('live');
+
+  // Undo / Redo Stacks (scoped to active slide)
+  const [undoStack, setUndoStack] = useState<CanvasLayer[][]>([]);
+  const [redoStack, setRedoStack] = useState<CanvasLayer[][]>([]);
+  const lastLiveUndoTimeRef = useRef(0);
+
+  // Toast
+  const [toast, setToast] = useState<{ text: string; tone?: 'info' | 'error' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stageHandleRef = useRef<CanvasStageHandle | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const elementInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeSlideIndex = useMemo(() => {
+    const idx = slides.findIndex((s) => s.id === activeSlideId);
+    return idx >= 0 ? idx : 0;
+  }, [slides, activeSlideId]);
+
+  const activeSlide = slides[activeSlideIndex] || slides[0];
+  const canvas = activeSlide.canvas;
+  const layers = activeSlide.layers;
+
+  const layersRef = useRef<CanvasLayer[]>(layers);
+  layersRef.current = layers;
+  const activeSlideIdRef = useRef<string>(activeSlide.id);
+  activeSlideIdRef.current = activeSlide.id;
+  const slidesRef = useRef<Slide[]>(slides);
+  slidesRef.current = slides;
+
+  const fontsMap = useMemo(() => {
+    const map = new Map<string, GoogleFontMeta>();
+    for (const f of fonts) map.set(f.family, f);
+    return map;
+  }, [fonts]);
+
+  const showToast = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
+    setToast({ text, tone });
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Load Google Fonts
+  useEffect(() => {
+    let active = true;
+    fetchGoogleFontsCatalog()
+      .then((res) => {
+        if (!active) return;
+        setFonts(res.fonts);
+        setFontsSource(res.source);
+      })
+      .catch(() => {
+        if (!active) return;
+        showToast('Katalog font sedang menggunakan koleksi cadangan.', 'error');
+      })
+      .finally(() => {
+        if (active) setFontsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Restore saved local draft on startup
+  useEffect(() => {
+    let active = true;
+    loadDraft()
+      .then((draft) => {
+        if (!active) return;
+        if (draft && draft.slides.length > 0) {
+          const targetSlide =
+            draft.slides.find((s) => s.id === draft.activeSlideId) || draft.slides[0];
+          setTitle(draft.title || 'Desain Tanpa Judul');
+          setSlides(draft.slides);
+          setActiveSlideId(targetSlide.id);
+          setZoom(computeFitZoom(targetSlide.canvas.width, targetSlide.canvas.height, true));
+          const hasContent = draft.slides.some((s) => s.layers.length > 0);
+          if (hasContent) {
+            setDraftSavedLabel('Draf browser dipulihkan');
+            showToast('Draf terakhir dipulihkan dari browser.');
+          }
+        }
+      })
+      .finally(() => {
+        if (active) setDraftHydrated(true);
+      });
+    loadSavedElements().then((items) => {
+      if (active) setSavedElements(items);
+    });
+    loadCustomTemplates().then((items) => {
+      if (active) setCustomTemplates(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
+
+  // Sync elements & custom templates with Firebase Firestore when signed in
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!active) return;
+      setAuthUser(user);
+
+      if (!user) {
+        setCloudLoading(false);
+        const [localEls, localTpls] = await Promise.all([
+          loadSavedElements(),
+          loadCustomTemplates(),
+        ]);
+        if (!active) return;
+        setSavedElements(localEls);
+        setCustomTemplates(localTpls);
+        return;
+      }
+
+      setCloudLoading(true);
+      try {
+        let [cloudTpls, cloudEls] = await Promise.all([
+          fetchCloudTemplates(user.uid),
+          fetchCloudElements(user.uid),
+        ]);
+
+        if (!migratedUidsRef.current.has(user.uid)) {
+          migratedUidsRef.current.add(user.uid);
+          const [localEls, localTpls] = await Promise.all([
+            loadSavedElements(),
+            loadCustomTemplates(),
+          ]);
+          const localOnlyEls = localEls.filter((x) => x.source !== 'cloud');
+          const localOnlyTpls = localTpls.filter((x) => x.source !== 'cloud');
+          const { migratedElements, migratedTemplates } = await migrateLocalAssetsToCloud(
+            user.uid,
+            localOnlyEls,
+            localOnlyTpls,
+            new Set(cloudEls.map((x) => x.id)),
+            new Set(cloudTpls.map((x) => x.id))
+          );
+
+          if (migratedElements > 0 || migratedTemplates > 0) {
+            [cloudTpls, cloudEls] = await Promise.all([
+              fetchCloudTemplates(user.uid),
+              fetchCloudElements(user.uid),
+            ]);
+            if (active) {
+              showToast('Koleksi lokal berhasil disinkronkan ke cloud.');
+            }
+          }
+        }
+
+        if (!active) return;
+        setCustomTemplates(cloudTpls);
+        setSavedElements(cloudEls);
+
+        // Refresh local cache quietly for faster startup offline
+        for (const el of cloudEls.slice(0, 30)) {
+          void saveElementItem({ ...el, source: 'cloud' });
+        }
+        for (const tpl of cloudTpls.slice(0, 40)) {
+          void saveCustomTemplateLocal({ ...tpl, source: 'cloud' });
+        }
+      } catch {
+        if (active) {
+          showToast('Gagal memuat koleksi cloud. Menampilkan data lokal.', 'error');
+        }
+      } finally {
+        if (active) setCloudLoading(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [showToast]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signInWithGoogle();
+      showToast('Berhasil masuk dengan akun Google.');
+    } catch (err) {
+      const msg = (err as Error)?.message || '';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast('Gagal masuk Google. Silakan coba lagi.', 'error');
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthBusy(true);
+    try {
+      await signOutUser();
+      showToast('Anda keluar dari sinkronisasi cloud.');
+    } catch {
+      showToast('Gagal keluar dari akun.', 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [showToast]);
+
+  // Auto-save active draft locally (debounced)
+  useEffect(() => {
+    if (!draftHydrated) return;
+    const timer = setTimeout(() => {
+      saveDraft({
+        version: 1,
+        title,
+        slides,
+        activeSlideId,
+        updatedAt: Date.now(),
+      }).then(() => {
+        const now = new Date();
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        setDraftSavedLabel(`Tersimpan lokal ${hh}:${mm}`);
+      });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [draftHydrated, title, slides, activeSlideId]);
+
+  const setActiveLayers = useCallback(
+    (updater: CanvasLayer[] | ((prev: CanvasLayer[]) => CanvasLayer[])) => {
+      const targetId = activeSlideIdRef.current;
+      setSlides((prevSlides) =>
+        prevSlides.map((s) => {
+          if (s.id !== targetId) return s;
+          const nextLayers = typeof updater === 'function' ? updater(s.layers) : updater;
+          return { ...s, layers: nextLayers };
+        })
+      );
+    },
+    []
+  );
+
+  const handleFitZoom = useCallback(() => {
+    userZoomedRef.current = false;
+    setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
+  }, [canvas.width, canvas.height, desktopDrawerOpen]);
+
+  const handleManualZoom = useCallback((nextZoom: number) => {
+    userZoomedRef.current = true;
+    setZoom(Math.max(0.14, Math.min(2.5, Math.round(nextZoom * 100) / 100)));
+  }, []);
+
+  // Keep canvas fitted cleanly on viewport/orientation changes and drawer toggles
+  useEffect(() => {
+    let rafId = 0;
+    const onResize = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        if (window.innerWidth >= 1024) {
+          setMobileSheet(null);
+        }
+        if (!userZoomedRef.current) {
+          setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
+        }
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [canvas.width, canvas.height, desktopDrawerOpen]);
+
+  useEffect(() => {
+    if (!userZoomedRef.current && window.innerWidth >= 1024) {
+      setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
+    }
+  }, [desktopDrawerOpen, canvas.width, canvas.height]);
+
+  // -------------------------------------------------------------------------
+  // Slide Deck Actions
+  // -------------------------------------------------------------------------
+
+  const handleSelectSlide = useCallback(
+    (id: string) => {
+      if (id === activeSlideIdRef.current) return;
+      const target = slidesRef.current.find((s) => s.id === id);
+      if (!target) return;
+      setActiveSlideId(id);
+      setSelectedLayerIds([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      if (!userZoomedRef.current) {
+        setZoom(computeFitZoom(target.canvas.width, target.canvas.height, desktopDrawerOpen));
+      }
+    },
+    [desktopDrawerOpen]
+  );
+
+  const handleAddSlide = useCallback(() => {
+    const newSlide = createSlide(slidesRef.current.length + 1, canvas);
+    setSlides((prev) => [...prev, newSlide]);
+    setActiveSlideId(newSlide.id);
+    setSelectedLayerIds([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    showToast(`Slide ${slidesRef.current.length + 1} ditambahkan.`);
+  }, [canvas, showToast]);
+
+  const handleDuplicateSlide = useCallback(
+    (id: string) => {
+      const idx = slidesRef.current.findIndex((s) => s.id === id);
+      if (idx === -1) return;
+      const source = slidesRef.current[idx];
+      const clonedLayers: CanvasLayer[] = source.layers.map((l) => ({
+        ...l,
+        id: makeLayerId(l.type === 'text' ? 'txt' : l.type === 'image' ? 'img' : 'shp'),
+      }));
+      const copy: Slide = {
+        id: `slide-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        name: `${source.name} (Salinan)`,
+        canvas: {
+          ...source.canvas,
+          backgroundGradient: { ...source.canvas.backgroundGradient },
+        },
+        layers: clonedLayers,
+      };
+      setSlides((prev) => {
+        const next = [...prev];
+        next.splice(idx + 1, 0, copy);
+        return next;
+      });
+      setActiveSlideId(copy.id);
+      setSelectedLayerIds([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      showToast(`Slide ${idx + 1} diduplikasi.`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteSlide = useCallback(
+    (id: string) => {
+      if (slidesRef.current.length <= 1) return;
+      const idx = slidesRef.current.findIndex((s) => s.id === id);
+      if (idx === -1) return;
+      const next = slidesRef.current.filter((s) => s.id !== id);
+      setSlides(next);
+      if (activeSlideIdRef.current === id) {
+        const fallback = next[Math.min(idx, next.length - 1)];
+        setActiveSlideId(fallback.id);
+        setSelectedLayerIds([]);
+        setUndoStack([]);
+        setRedoStack([]);
+      }
+      showToast('Slide dihapus.');
+    },
+    [showToast]
+  );
+
+  const handleReorderSlides = useCallback((fromIndex: number, toIndex: number) => {
+    setSlides((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  // -------------------------------------------------------------------------
+  // Selection & Undo/Redo
+  // -------------------------------------------------------------------------
+
+  const handleSelectLayers = useCallback((ids: string[]) => {
+    setSelectedLayerIds(ids);
+  }, []);
+
+  const handleToggleSelectLayer = useCallback((id: string) => {
+    setSelectedLayerIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }, []);
+
+  const handleSidebarSelectLayer = useCallback(
+    (id: string, additive = false) => {
+      if (additive) handleToggleSelectLayer(id);
+      else handleSelectLayers([id]);
+    },
+    [handleSelectLayers, handleToggleSelectLayer]
+  );
+
+  const pushUndo = useCallback((snapshot?: CanvasLayer[]) => {
+    const snap = (snapshot || layersRef.current).map((l) => ({ ...l }));
+    setUndoStack((prev) => [...prev.slice(-29), snap]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const previous = prev[prev.length - 1];
+      setRedoStack((r) => [...r.slice(-29), layersRef.current.map((l) => ({ ...l }))]);
+      setActiveLayers(previous);
+      return prev.slice(0, -1);
+    });
+  }, [setActiveLayers]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setUndoStack((u) => [...u.slice(-29), layersRef.current.map((l) => ({ ...l }))]);
+      setActiveLayers(next);
+      return prev.slice(0, -1);
+    });
+  }, [setActiveLayers]);
+
+  const handleResetCanvas = useCallback(async () => {
+    const fresh = createSlide(1);
+    setSlides([fresh]);
+    setActiveSlideId(fresh.id);
+    setSelectedLayerIds([]);
+    setUndoStack([]);
+    setRedoStack([]);
+    setTitle('Desain Tanpa Judul');
+    setMobileSheet(null);
+    userZoomedRef.current = false;
+    setZoom(computeFitZoom(INITIAL_CANVAS.width, INITIAL_CANVAS.height, desktopDrawerOpen));
+    setDraftSavedLabel(null);
+    await clearDraft();
+    showToast('Kanvas baru siap digunakan.');
+  }, [desktopDrawerOpen, showToast]);
+
+  // -------------------------------------------------------------------------
+  // Canvas & Layer Actions
+  // -------------------------------------------------------------------------
+
+  const handleUpdateCanvas = useCallback(
+    (patch: Partial<CanvasConfig>) => {
+      const targetId = activeSlideIdRef.current;
+      setSlides((prevSlides) =>
+        prevSlides.map((s) => {
+          if (s.id !== targetId) return s;
+          const nextCanvas = { ...s.canvas, ...patch };
+          if (s.canvas.width !== nextCanvas.width || s.canvas.height !== nextCanvas.height) {
+            userZoomedRef.current = false;
+            setZoom(computeFitZoom(nextCanvas.width, nextCanvas.height, desktopDrawerOpen));
+          }
+          return { ...s, canvas: nextCanvas };
+        })
+      );
+    },
+    [desktopDrawerOpen]
+  );
+
+  const handleApplyPresetSize = useCallback(
+    (presetId: string, width: number, height: number) => {
+      const oldW = canvas.width;
+      const oldH = canvas.height;
+      const changed = oldW !== width || oldH !== height;
+
+      if (changed && autoScaleOnResize && layersRef.current.length > 0) {
+        pushUndo();
+        const scaled = scaleLayersForResize(layersRef.current, oldW, oldH, width, height);
+        setActiveLayers(scaled);
+      }
+
+      handleUpdateCanvas({ presetId, width, height });
+      showToast(
+        changed && autoScaleOnResize && layersRef.current.length > 0
+          ? `Kanvas & layer diskalakan ke ${width} × ${height} px.`
+          : `Ukuran kanvas diubah ke ${width} × ${height} px.`
+      );
+    },
+    [autoScaleOnResize, canvas.height, canvas.width, handleUpdateCanvas, pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleUpdateLayerLocal = useCallback(
+    (id: string, patch: Partial<CanvasLayer>) => {
+      setActiveLayers((prev) =>
+        prev.map((l) => (l.id === id ? ({ ...l, ...patch } as CanvasLayer) : l))
+      );
+    },
+    [setActiveLayers]
+  );
+
+  const handleUpdateLayerLive = useCallback(
+    (id: string, patch: Partial<CanvasLayer>) => {
+      const now = Date.now();
+      if (now - lastLiveUndoTimeRef.current > 700) {
+        pushUndo();
+      }
+      lastLiveUndoTimeRef.current = now;
+      handleUpdateLayerLocal(id, patch);
+    },
+    [handleUpdateLayerLocal, pushUndo]
+  );
+
+  const handleCommitLayerUpdate = useCallback(
+    (id: string, patch: Partial<CanvasLayer>, prevSnapshot?: CanvasLayer[]) => {
+      pushUndo(prevSnapshot);
+      setActiveLayers((prev) =>
+        prev.map((l) => (l.id === id ? ({ ...l, ...patch } as CanvasLayer) : l))
+      );
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleCommitBatchUpdates = useCallback(
+    (
+      updates: Array<{ id: string; patch: Partial<CanvasLayer> }>,
+      prevSnapshot?: CanvasLayer[]
+    ) => {
+      if (updates.length === 0) return;
+      pushUndo(prevSnapshot);
+      const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+      setActiveLayers((prev) =>
+        prev.map((l) => {
+          const p = patchMap.get(l.id);
+          return p ? ({ ...l, ...p } as CanvasLayer) : l;
+        })
+      );
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleAlignSelection = useCallback(
+    (action: AlignAction) => {
+      const patchMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, action);
+      if (patchMap.size === 0) return;
+      const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = [];
+      patchMap.forEach((patch, id) => updates.push({ id, patch }));
+      handleCommitBatchUpdates(updates);
+    },
+    [canvas, handleCommitBatchUpdates, selectedLayerIds]
+  );
+
+  const handleBatchOpacity = useCallback(
+    (opacity: number) => {
+      const now = Date.now();
+      if (now - lastLiveUndoTimeRef.current > 700) pushUndo();
+      lastLiveUndoTimeRef.current = now;
+      const idSet = new Set(selectedLayerIds);
+      setActiveLayers((prev) =>
+        prev.map((l) => (idSet.has(l.id) ? ({ ...l, opacity } as CanvasLayer) : l))
+      );
+    },
+    [pushUndo, selectedLayerIds, setActiveLayers]
+  );
+
+  const handleDeleteLayer = useCallback(
+    (id: string) => {
+      pushUndo();
+      setActiveLayers((prev) => prev.filter((l) => l.id !== id));
+      setSelectedLayerIds((prev) => prev.filter((sid) => sid !== id));
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    pushUndo();
+    const idSet = new Set(selectedLayerIds);
+    setActiveLayers((prev) => prev.filter((l) => !idSet.has(l.id)));
+    handleSelectLayers([]);
+  }, [handleSelectLayers, pushUndo, selectedLayerIds, setActiveLayers]);
+
+  const handleDuplicateLayer = useCallback(
+    (id: string) => {
+      const source = layersRef.current.find((l) => l.id === id);
+      if (!source) return;
+      pushUndo();
+      const copy: CanvasLayer = {
+        ...source,
+        id: makeLayerId(source.type === 'text' ? 'txt' : source.type === 'image' ? 'img' : 'shp'),
+        name: `${source.name} (Salinan)`,
+        x: Math.round(source.x + 24),
+        y: Math.round(source.y + 24),
+        locked: false,
+      };
+      setActiveLayers((prev) => [...prev, copy]);
+      handleSelectLayers([copy.id]);
+    },
+    [handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    const sources = layersRef.current.filter((l) => selectedLayerIds.includes(l.id));
+    if (sources.length === 0) return;
+    pushUndo();
+    const copies: CanvasLayer[] = sources.map((source) => ({
+      ...source,
+      id: makeLayerId(source.type === 'text' ? 'txt' : source.type === 'image' ? 'img' : 'shp'),
+      name: `${source.name} (Salinan)`,
+      x: Math.round(source.x + 24),
+      y: Math.round(source.y + 24),
+      locked: false,
+    }));
+    setActiveLayers((prev) => [...prev, ...copies]);
+    handleSelectLayers(copies.map((c) => c.id));
+  }, [handleSelectLayers, pushUndo, selectedLayerIds, setActiveLayers]);
+
+  const handleToggleVisibility = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target) return;
+      handleCommitLayerUpdate(id, { visible: !target.visible });
+    },
+    [handleCommitLayerUpdate]
+  );
+
+  const handleToggleLock = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find((l) => l.id === id);
+      if (!target) return;
+      handleCommitLayerUpdate(id, { locked: !target.locked });
+    },
+    [handleCommitLayerUpdate]
+  );
+
+  const handleMoveLayer = useCallback(
+    (id: string, direction: 'up' | 'down') => {
+      const current = [...layersRef.current];
+      const idx = current.findIndex((l) => l.id === id);
+      if (idx === -1) return;
+      const targetIdx = direction === 'up' ? idx + 1 : idx - 1;
+      if (targetIdx < 0 || targetIdx >= current.length) return;
+      pushUndo();
+      const [item] = current.splice(idx, 1);
+      current.splice(targetIdx, 0, item);
+      setActiveLayers(current);
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleReorderLayer = useCallback(
+    (fromLayerIndex: number, toLayerIndex: number) => {
+      const current = [...layersRef.current];
+      if (
+        fromLayerIndex < 0 ||
+        toLayerIndex < 0 ||
+        fromLayerIndex >= current.length ||
+        toLayerIndex >= current.length ||
+        fromLayerIndex === toLayerIndex
+      ) {
+        return;
+      }
+      pushUndo();
+      const [moved] = current.splice(fromLayerIndex, 1);
+      current.splice(toLayerIndex, 0, moved);
+      setActiveLayers(current);
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleBringToFront = useCallback(
+    (id: string) => {
+      const current = [...layersRef.current];
+      const idx = current.findIndex((l) => l.id === id);
+      if (idx === -1 || idx === current.length - 1) return;
+      pushUndo();
+      const [item] = current.splice(idx, 1);
+      current.push(item);
+      setActiveLayers(current);
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  const handleSendToBack = useCallback(
+    (id: string) => {
+      const current = [...layersRef.current];
+      const idx = current.findIndex((l) => l.id === id);
+      if (idx <= 0) return;
+      pushUndo();
+      const [item] = current.splice(idx, 1);
+      current.unshift(item);
+      setActiveLayers(current);
+    },
+    [pushUndo, setActiveLayers]
+  );
+
+  // Add Text Preset
+  const handleAddTextPreset = useCallback(
+    async (preset: 'heading' | 'subheading' | 'body' | 'kicker' | 'quote') => {
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const isDarkBg =
+        canvas.backgroundGradient.enabled ||
+        parseInt(canvas.backgroundColor.slice(1, 3) || 'ff', 16) < 120;
+      const defaultColor = isDarkBg ? '#F4F3EF' : '#111318';
+
+      const cfg: Record<
+        typeof preset,
+        {
+          name: string;
+          text: string;
+          fontFamily: string;
+          size: number;
+          weight: number;
+          style?: 'normal' | 'italic';
+          tracking?: number;
+        }
+      > = {
+        heading: {
+          name: 'Judul Utama',
+          text: 'Judul Utama Anda',
+          fontFamily: 'Plus Jakarta Sans',
+          size: 76,
+          weight: 700,
+        },
+        subheading: {
+          name: 'Subjudul',
+          text: 'Subjudul yang mendukung pesan',
+          fontFamily: 'DM Sans',
+          size: 42,
+          weight: 500,
+        },
+        body: {
+          name: 'Paragraf',
+          text: 'Tulis cerita atau informasi singkat di sini dengan jelas dan rapi.',
+          fontFamily: 'DM Sans',
+          size: 30,
+          weight: 400,
+        },
+        kicker: {
+          name: 'Label Kecil',
+          text: 'LABEL · EDISI 2026',
+          fontFamily: 'JetBrains Mono',
+          size: 22,
+          weight: 600,
+          tracking: 2,
+        },
+        quote: {
+          name: 'Kutipan',
+          text: '“Kesederhanaan adalah bentuk tertinggi dari ketajaman.”',
+          fontFamily: 'Playfair Display',
+          size: 54,
+          weight: 500,
+          style: 'italic',
+        },
+      };
+
+      const item = cfg[preset];
+      await loadGoogleFont(item.fontFamily, fontsMap.get(item.fontFamily));
+
+      const w = Math.round(canvas.width * 0.72);
+      const layer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: item.name,
+        x: Math.round((canvas.width - w) / 2),
+        y: Math.round(canvas.height * 0.42),
+        width: w,
+        height: Math.round(item.size * scale * 2),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: item.text,
+        fontFamily: item.fontFamily,
+        fontSize: Math.max(12, Math.round(item.size * scale)),
+        fontWeight: item.weight,
+        fontStyle: item.style || 'normal',
+        textAlign: preset === 'quote' ? 'center' : 'left',
+        lineHeight: 1.25,
+        letterSpacing: item.tracking || 0,
+        fill: defaultColor,
+        textTransform: 'none',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: false,
+        shadowColor: '#000000',
+        shadowBlur: 16,
+        shadowOffsetX: 0,
+        shadowOffsetY: 6,
+        shadowOpacity: 0.5,
+        stroke: '#000000',
+        strokeWidth: 0,
+        curveAngle: 0,
+      };
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Apply Text Layout Template
+  const handleApplyTemplate = useCallback(
+    async (template: TextTemplate, replaceExisting: boolean) => {
+      await Promise.all(
+        template.fonts.map((fam) => loadGoogleFont(fam, fontsMap.get(fam)))
+      );
+
+      const newLayers = instantiateTemplate(template, canvas.width, canvas.height);
+      pushUndo();
+
+      if (replaceExisting) {
+        const keepImages = layersRef.current.filter((l) => l.type === 'image');
+        setActiveLayers([...keepImages, ...newLayers]);
+      } else {
+        setActiveLayers((prev) => [...prev, ...newLayers]);
+      }
+
+      const hasImageLayer = layersRef.current.some((l) => l.type === 'image');
+      if (!hasImageLayer) {
+        if (template.suggestedGradient && template.suggestedGradient.enabled) {
+          handleUpdateCanvas({
+            backgroundColor: template.suggestedCanvasBg || template.suggestedGradient.from,
+            backgroundGradient: { ...template.suggestedGradient },
+          });
+        } else if (template.suggestedCanvasBg) {
+          handleUpdateCanvas({
+            backgroundColor: template.suggestedCanvasBg,
+            backgroundGradient: { ...canvas.backgroundGradient, enabled: false },
+          });
+        } else if (template.previewBg !== '#F4F3EF') {
+          handleUpdateCanvas({
+            backgroundColor: template.previewBg,
+            backgroundGradient: { ...canvas.backgroundGradient, enabled: false },
+          });
+        }
+      }
+
+      const firstText = newLayers.find((l) => l.type === 'text');
+      if (firstText) handleSelectLayers([firstText.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Template “${template.name}” diterapkan.`);
+    },
+    [canvas, fontsMap, handleSelectLayers, handleUpdateCanvas, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Save active slide's text, shape layers & canvas background as reusable custom template
+  const handleSaveCustomTemplate = useCallback(
+    async (meta: {
+      name: string;
+      category: BuiltinTemplateCategory;
+      description: string;
+    }) => {
+      const built = buildTemplateFromSlide(canvas, layersRef.current, meta);
+      let saved = built;
+
+      if (authUser) {
+        saved = await saveCloudTemplate(authUser.uid, built);
+        await saveCustomTemplateLocal({ ...saved, source: 'cloud' });
+      } else {
+        saved = { ...built, source: 'local' };
+        await saveCustomTemplateLocal(saved);
+      }
+
+      setCustomTemplates((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
+      setActiveTab('template');
+      showToast(
+        authUser
+          ? `Template “${saved.name}” disimpan ke cloud.`
+          : `Template “${saved.name}” disimpan lokal.`
+      );
+    },
+    [authUser, canvas, showToast]
+  );
+
+  const handleDeleteCustomTemplate = useCallback(
+    async (id: string) => {
+      try {
+        if (authUser) {
+          await deleteCloudTemplate(authUser.uid, id);
+        }
+        await deleteCustomTemplateLocal(id);
+        setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
+        showToast('Template kustom dihapus.');
+      } catch {
+        showToast('Gagal menghapus template kustom.', 'error');
+      }
+    },
+    [authUser, showToast]
+  );
+
+  // Add Shapes & Decorative Elements
+  const handleAddShape = useCallback(
+    (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => {
+      pushUndo();
+      let layer: ShapeLayer;
+
+      if (type === 'scrim') {
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'rect',
+          name: 'Overlay Gelap',
+          x: 0,
+          y: 0,
+          width: canvas.width,
+          height: canvas.height,
+          rotation: 0,
+          opacity: 0.45,
+          visible: true,
+          locked: false,
+          fill: '#0E1015',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 0,
+        };
+      } else if (type === 'line') {
+        const w = Math.round(canvas.width * 0.45);
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'line',
+          name: 'Garis',
+          x: Math.round((canvas.width - w) / 2),
+          y: Math.round(canvas.height / 2),
+          width: w,
+          height: 4,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#84CC16',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 2,
+        };
+      } else if (type === 'arrow') {
+        const w = Math.round(Math.min(canvas.width, canvas.height) * 0.34);
+        const h = Math.round(w * 0.48);
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'arrow',
+          name: 'Panah',
+          x: Math.round((canvas.width - w) / 2),
+          y: Math.round((canvas.height - h) / 2),
+          width: w,
+          height: h,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#84CC16',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 0,
+        };
+      } else if (type === 'star') {
+        const size = Math.round(Math.min(canvas.width, canvas.height) * 0.24);
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'star',
+          name: 'Bintang',
+          x: Math.round((canvas.width - size) / 2),
+          y: Math.round((canvas.height - size) / 2),
+          width: size,
+          height: size,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#F59E0B',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 0,
+        };
+      } else if (type === 'badge') {
+        const size = Math.round(Math.min(canvas.width, canvas.height) * 0.26);
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'badge',
+          name: 'Badge Promo',
+          x: Math.round((canvas.width - size) / 2),
+          y: Math.round((canvas.height - size) / 2),
+          width: size,
+          height: size,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#10B981',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 0,
+        };
+      } else {
+        const size = Math.round(Math.min(canvas.width, canvas.height) * 0.28);
+        layer = {
+          id: makeLayerId('shp'),
+          type,
+          name: type === 'circle' ? 'Lingkaran' : 'Persegi',
+          x: Math.round((canvas.width - size) / 2),
+          y: Math.round((canvas.height - size) / 2),
+          width: size,
+          height: size,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#84CC16',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: type === 'rect' ? 16 : 0,
+        };
+      }
+
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Add local photos directly in browser
+  const handleUploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+
+      setUploadingPhoto(true);
+      try {
+        for (const file of list) {
+          const prepared = await compressImageFile(file);
+
+          const scale = Math.min(
+            (canvas.width * 0.85) / prepared.naturalWidth,
+            (canvas.height * 0.85) / prepared.naturalHeight,
+            1
+          );
+          const width = Math.max(80, Math.round(prepared.naturalWidth * scale));
+          const height = Math.max(80, Math.round(prepared.naturalHeight * scale));
+
+          const imgLayer: ImageLayer = {
+            id: makeLayerId('img'),
+            type: 'image',
+            name: file.name.replace(/\.[^/.]+$/, '') || 'Foto',
+            src: prepared.dataUrl,
+            naturalWidth: prepared.naturalWidth,
+            naturalHeight: prepared.naturalHeight,
+            x: Math.round((canvas.width - width) / 2),
+            y: Math.round((canvas.height - height) / 2),
+            width,
+            height,
+            rotation: 0,
+            opacity: 1,
+            visible: true,
+            locked: false,
+            cornerRadius: 0,
+            frameShape: 'none',
+            brightness: 0,
+            contrast: 0,
+            saturation: 0,
+            hue: 0,
+            blur: 0,
+            grayscale: false,
+            flipX: false,
+            flipY: false,
+            cropScale: 1,
+            cropX: 0,
+            cropY: 0,
+            filterPreset: 'none',
+          };
+
+          pushUndo();
+          setActiveLayers((prev) => [...prev, imgLayer]);
+          handleSelectLayers([imgLayer.id]);
+        }
+        if (window.innerWidth < 1024) setMobileSheet(null);
+        showToast(
+          list.length > 1 ? `${list.length} foto berhasil ditambahkan.` : 'Foto berhasil ditambahkan.'
+        );
+      } catch (err) {
+        showToast((err as Error).message || 'Gagal membuka foto.', 'error');
+      } finally {
+        setUploadingPhoto(false);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+      }
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Upload JPG/PNG/WebP reusable elements to cloud (when signed in) + local IndexedDB cache
+  const handleUploadElementFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+
+      setUploadingElement(true);
+      try {
+        const added: SavedElement[] = [];
+        for (const file of list) {
+          const prepared = await compressElementForCloud(file);
+          const draftItem: SavedElement = {
+            id: `el-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name: (file.name.replace(/\.[^/.]+$/, '') || 'Elemen').slice(0, 80),
+            src: prepared.dataUrl,
+            mimeType: prepared.mimeType,
+            naturalWidth: prepared.naturalWidth,
+            naturalHeight: prepared.naturalHeight,
+            createdAt: Date.now(),
+            source: authUser ? 'cloud' : 'local',
+          };
+
+          const saved = authUser
+            ? await saveCloudElement(authUser.uid, draftItem)
+            : draftItem;
+
+          await saveElementItem(saved);
+          added.push(saved);
+        }
+        setSavedElements((prev) => [...added.reverse(), ...prev]);
+        showToast(
+          added.length > 1
+            ? `${added.length} elemen disimpan${authUser ? ' ke cloud.' : ' lokal.'}`
+            : `Elemen “${added[0].name}” disimpan${authUser ? ' ke cloud.' : ' lokal.'}`
+        );
+      } catch (err) {
+        showToast((err as Error).message || 'Gagal menyimpan elemen.', 'error');
+      } finally {
+        setUploadingElement(false);
+        if (elementInputRef.current) elementInputRef.current.value = '';
+      }
+    },
+    [authUser, showToast]
+  );
+
+  const handleAddSavedElement = useCallback(
+    (el: SavedElement) => {
+      const maxDim = Math.min(canvas.width, canvas.height) * 0.36;
+      const scale = Math.min(maxDim / el.naturalWidth, maxDim / el.naturalHeight, 1);
+      const width = Math.max(48, Math.round(el.naturalWidth * scale));
+      const height = Math.max(48, Math.round(el.naturalHeight * scale));
+
+      const imgLayer: ImageLayer = {
+        id: makeLayerId('img'),
+        type: 'image',
+        name: el.name,
+        src: el.src,
+        naturalWidth: el.naturalWidth,
+        naturalHeight: el.naturalHeight,
+        x: Math.round((canvas.width - width) / 2),
+        y: Math.round((canvas.height - height) / 2),
+        width,
+        height,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        cornerRadius: 0,
+        frameShape: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        hue: 0,
+        blur: 0,
+        grayscale: false,
+        flipX: false,
+        flipY: false,
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'none',
+      };
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, imgLayer]);
+      handleSelectLayers([imgLayer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Elemen “${el.name}” ditambahkan.`);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleDeleteSavedElement = useCallback(
+    async (id: string) => {
+      try {
+        if (authUser) {
+          await deleteCloudElement(authUser.uid, id);
+        }
+        await deleteElementItem(id);
+        setSavedElements((prev) => prev.filter((item) => item.id !== id));
+        showToast('Elemen dihapus dari koleksi.');
+      } catch {
+        showToast('Gagal menghapus elemen.', 'error');
+      }
+    },
+    [authUser, showToast]
+  );
+
+  const handleAddSamplePhoto = useCallback(
+    (photo: SamplePhoto) => {
+      const imgLayer: ImageLayer = {
+        id: makeLayerId('img'),
+        type: 'image',
+        name: photo.title,
+        src: photo.src,
+        naturalWidth: photo.width,
+        naturalHeight: photo.height,
+        x: 0,
+        y: 0,
+        width: canvas.width,
+        height: canvas.height,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        cornerRadius: 0,
+        frameShape: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        hue: 0,
+        blur: 0,
+        grayscale: false,
+        flipX: false,
+        flipY: false,
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'none',
+      };
+      pushUndo();
+      setActiveLayers((prev) => [imgLayer, ...prev]);
+      handleSelectLayers([imgLayer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Foto “${photo.title}” ditambahkan ke kanvas.`);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleFitImageToCanvas = useCallback(
+    (id: string) => {
+      handleCommitLayerUpdate(id, {
+        x: 0,
+        y: 0,
+        width: canvas.width,
+        height: canvas.height,
+        rotation: 0,
+        frameShape: 'none',
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+      });
+    },
+    [canvas.width, canvas.height, handleCommitLayerUpdate]
+  );
+
+  // Trigger download helper
+  const triggerDownload = (dataUrl: string, filename: string) => {
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // Export PNG / JPG / WebP (Active Slide or All Slides)
+  const handleExport = useCallback(
+    async (
+      { format, quality, scale, transparentBg, scope }: ExportOptions,
+      onProgress?: (current: number, total: number) => void
+    ) => {
+      if (!stageHandleRef.current) throw new Error('Kanvas belum siap.');
+      const safeName =
+        title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'rupa-studio-design';
+      const ext = format === 'jpeg' ? 'jpg' : format;
+
+      if (scope === 'active' || slidesRef.current.length <= 1) {
+        const dataUrl = await stageHandleRef.current.exportToDataUrl({
+          format,
+          quality,
+          scale,
+          transparentBg,
+        });
+        const suffix = slidesRef.current.length > 1 ? `-slide-${activeSlideIndex + 1}` : '';
+        triggerDownload(
+          dataUrl,
+          `${safeName}${suffix}-${canvas.width * scale}x${canvas.height * scale}.${ext}`
+        );
+        showToast(`Desain berhasil diunduh (${ext.toUpperCase()} ${scale}×).`);
+        return;
+      }
+
+      const originalSlideId = activeSlideIdRef.current;
+      const allSlides = slidesRef.current;
+      for (let i = 0; i < allSlides.length; i++) {
+        const s = allSlides[i];
+        onProgress?.(i + 1, allSlides.length);
+        setActiveSlideId(s.id);
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 140)))
+        );
+        const dataUrl = await stageHandleRef.current.exportToDataUrl({
+          format,
+          quality,
+          scale,
+          transparentBg,
+        });
+        triggerDownload(
+          dataUrl,
+          `${safeName}-slide-${i + 1}-${s.canvas.width * scale}x${s.canvas.height * scale}.${ext}`
+        );
+        await new Promise<void>((resolve) => setTimeout(resolve, 180));
+      }
+      setActiveSlideId(originalSlideId);
+      showToast(`${allSlides.length} slide berhasil diunduh (${ext.toUpperCase()}).`);
+    },
+    [activeSlideIndex, canvas.width, canvas.height, showToast, title]
+  );
+
+  // Copy active slide as PNG to clipboard
+  const handleCopyImage = useCallback(
+    async ({ scale, transparentBg }: Omit<ExportOptions, 'scope'>) => {
+      if (!stageHandleRef.current) throw new Error('Kanvas belum siap.');
+      if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+        throw new Error('Browser ini tidak mendukung salin gambar ke clipboard.');
+      }
+      const blob = await stageHandleRef.current.exportToBlob({
+        format: 'png',
+        quality: 1,
+        scale,
+        transparentBg,
+      });
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      showToast('Gambar slide berhasil disalin ke clipboard.');
+    },
+    [showToast]
+  );
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isTyping) return;
+
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        handleSelectLayers(
+          layersRef.current.filter((l) => l.visible && !l.locked).map((l) => l.id)
+        );
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'd' && selectedLayerIds.length > 0) {
+        e.preventDefault();
+        handleDuplicateSelected();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerIds.length > 0) {
+        e.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+      if (e.key === 'Escape') {
+        handleSelectLayers([]);
+        return;
+      }
+      if (
+        selectedLayerIds.length > 0 &&
+        ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
+      ) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        selectedLayerIds.forEach((id) => {
+          const layer = layersRef.current.find((l) => l.id === id);
+          if (!layer || layer.locked) return;
+          handleUpdateLayerLocal(id, { x: layer.x + dx, y: layer.y + dy });
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleDeleteSelected,
+    handleDuplicateSelected,
+    handleRedo,
+    handleSelectLayers,
+    handleUndo,
+    handleUpdateLayerLocal,
+    selectedLayerIds,
+  ]);
+
+  const selectedLayers = useMemo(
+    () => layers.filter((l) => selectedLayerIds.includes(l.id)),
+    [layers, selectedLayerIds]
+  );
+
+  const handleMobileNavTap = (tab: SidebarTab | 'inspector') => {
+    setMobileSheet((prev) => {
+      if (prev === tab) return null;
+      if (tab !== 'inspector') setActiveTab(tab);
+      return tab;
+    });
+  };
+
+  return (
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#090B09] text-[#F3F6F1] overflow-hidden select-none">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) handleUploadFiles(e.target.files);
+        }}
+      />
+      <input
+        ref={elementInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) handleUploadElementFiles(e.target.files);
+        }}
+      />
+
+      {/* TOP STUDIO BAR */}
+      <header className="h-[52px] lg:h-14 shrink-0 px-3 lg:px-4 border-b border-[#242C24] bg-[#101310] flex items-center justify-between gap-2 lg:gap-4 z-30">
+        <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <BrandMark size={26} />
+            <span
+              className="text-sm font-bold tracking-tight text-[#F3F6F1] whitespace-nowrap shrink-0"
+              style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
+            >
+              Rupa Studio
+            </span>
+          </div>
+          <span className="hidden sm:inline text-[#313B31] select-none">/</span>
+          <input
+            type="text"
+            value={title}
+            maxLength={80}
+            onChange={(e) => setTitle(e.target.value)}
+            aria-label="Judul desain"
+            className="hidden sm:block w-36 md:w-52 lg:w-56 h-8 px-2 rounded-md bg-transparent hover:bg-[#1A1F1A] focus:bg-[#1A1F1A] border border-transparent focus:border-[#313B31] text-xs font-medium text-[#E3E9E0] outline-none truncate select-text"
+          />
+        </div>
+
+        {/* Center (Desktop): Undo/Redo, Size, Grid, Safe Zone & Zoom */}
+        <div className="hidden lg:flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-0.5 pr-2 border-r border-[#242C24]">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
+              title="Urungkan (Ctrl+Z)"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
+              title="Ulangi (Ctrl+Shift+Z)"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('size');
+              setDesktopDrawerOpen(true);
+            }}
+            className="px-2.5 py-1 rounded-md text-xs font-mono tabular-nums text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] whitespace-nowrap cursor-pointer"
+            title="Ubah ukuran kanvas sosial media"
+          >
+            {canvas.width} × {canvas.height}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGrid((prev) => !prev)}
+            className={`px-2 py-1 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+              showGrid
+                ? 'bg-[#84CC16]/20 text-[#A3E635] border border-[#84CC16]/45'
+                : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] border border-transparent'
+            }`}
+            title="Tampilkan garis grid presisi"
+          >
+            <Grid3X3 className="w-3.5 h-3.5" />
+            <span>Grid</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSafeZones((prev) => !prev)}
+            className={`px-2 py-1 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
+              showSafeZones
+                ? 'bg-[#10B981]/20 text-[#6EE7B7] border border-[#10B981]/40'
+                : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] border border-transparent'
+            }`}
+            title="Tampilkan area aman sosial media"
+          >
+            <Frame className="w-3.5 h-3.5" />
+            <span>Safe Zone</span>
+          </button>
+
+          <div className="flex items-center gap-0.5 pl-2 border-l border-[#242C24]">
+            <button
+              type="button"
+              onClick={() => handleManualZoom(zoom - 0.1)}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+              title="Perkecil"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-11 text-center text-xs font-mono tabular-nums text-[#CBD5C8]">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => handleManualZoom(zoom + 0.1)}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+              title="Perbesar"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleFitZoom}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+              title="Pas di layar"
+            >
+              <Maximize className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Right: Mobile Undo/Redo + New Canvas & Export */}
+        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+          <div className="flex lg:hidden items-center gap-0.5 mr-0.5">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
+              title="Urungkan"
+              aria-label="Urungkan"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
+              title="Ulangi"
+              aria-label="Ulangi"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
+
+          {authUser ? (
+            <div className="flex items-center gap-1 h-8 pl-1.5 pr-1 rounded-lg bg-[#1A1F1A] border border-[#242C24] shrink-0">
+              {authUser.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt={authUser.displayName || 'Akun'}
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover"
+                />
+              ) : (
+                <span className="w-5 h-5 rounded-full bg-[#84CC16]/20 text-[#A3E635] text-[10px] font-bold flex items-center justify-center">
+                  {(authUser.displayName || authUser.email || 'U').slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              <span className="hidden xl:inline text-[11px] font-medium text-[#E3E9E0] max-w-[96px] truncate">
+                {authUser.displayName?.split(' ')[0] || authUser.email?.split('@')[0] || 'Akun'}
+              </span>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                disabled={authBusy}
+                className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#242C24] disabled:opacity-50 cursor-pointer"
+                title="Keluar dari sinkronisasi cloud"
+                aria-label="Keluar"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSignInGoogle}
+              disabled={authBusy}
+              className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-50 text-xs font-medium text-[#A3E635] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="Masuk Google untuk sinkronisasi elemen & template lintas perangkat"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Masuk</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleResetCanvas}
+            className="h-8 px-2 lg:px-3 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title="Kanvas Baru (hapus draf)"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Kanvas Baru</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="h-8 px-3 lg:px-3.5 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] text-xs font-semibold text-[#0A0D07] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN WORKSPACE */}
+      <div className="relative flex-1 flex min-h-0 overflow-hidden">
+        {/* Desktop Left Sidebar */}
+        <LeftSidebar
+          activeTab={activeTab}
+          onTabChange={(tab) => {
+            setActiveTab(tab);
+            setDesktopDrawerOpen(true);
+          }}
+          drawerOpen={desktopDrawerOpen}
+          onToggleDrawer={() => setDesktopDrawerOpen((prev) => !prev)}
+          canvas={canvas}
+          layers={layers}
+          selectedLayerIds={selectedLayerIds}
+          fontsMap={fontsMap}
+          savedElements={savedElements}
+          customTemplates={customTemplates}
+          uploadingElement={uploadingElement}
+          cloudLoading={cloudLoading}
+          cloudConnected={Boolean(authUser)}
+          showSafeZones={showSafeZones}
+          showGrid={showGrid}
+          showThirds={showThirds}
+          snapToGrid={snapToGrid}
+          gridSize={gridSize}
+          autoScaleOnResize={autoScaleOnResize}
+          uploadingPhoto={uploadingPhoto}
+          onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+          onToggleGrid={() => setShowGrid((prev) => !prev)}
+          onToggleThirds={() => setShowThirds((prev) => !prev)}
+          onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+          onGridSizeChange={setGridSize}
+          onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
+          onApplyTemplate={handleApplyTemplate}
+          onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
+          onDeleteCustomTemplate={handleDeleteCustomTemplate}
+          onSignInGoogle={handleSignInGoogle}
+          onAddTextPreset={handleAddTextPreset}
+          onTriggerUpload={() => fileInputRef.current?.click()}
+          onTriggerUploadElement={() => elementInputRef.current?.click()}
+          onAddSavedElement={handleAddSavedElement}
+          onDeleteSavedElement={handleDeleteSavedElement}
+          onAddSamplePhoto={handleAddSamplePhoto}
+          onAddShape={handleAddShape}
+          onApplyPresetSize={handleApplyPresetSize}
+          onSelectLayer={handleSidebarSelectLayer}
+          onToggleVisibility={handleToggleVisibility}
+          onToggleLock={handleToggleLock}
+          onMoveLayer={handleMoveLayer}
+          onReorderLayer={handleReorderLayer}
+          onDuplicateLayer={handleDuplicateLayer}
+          onDeleteLayer={handleDeleteLayer}
+        />
+
+        {/* Center Column: Stage + Multi-Slide Deck Bar */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <CanvasStage
+            ref={stageHandleRef}
+            canvas={canvas}
+            layers={layers}
+            selectedLayerIds={selectedLayerIds}
+            zoom={zoom}
+            showSafeZones={showSafeZones}
+            showGrid={showGrid}
+            showThirds={showThirds}
+            snapToGrid={snapToGrid}
+            gridSize={gridSize}
+            onSelectLayers={handleSelectLayers}
+            onToggleSelectLayer={handleToggleSelectLayer}
+            onUpdateLayerLocal={handleUpdateLayerLocal}
+            onCommitLayerUpdate={handleCommitLayerUpdate}
+            onCommitBatchUpdates={handleCommitBatchUpdates}
+            onDropFiles={handleUploadFiles}
+            onQuickAction={(action) => {
+              if (action === 'upload') fileInputRef.current?.click();
+              if (action === 'template') {
+                setActiveTab('template');
+                if (window.innerWidth < 1024) setMobileSheet('template');
+                else setDesktopDrawerOpen(true);
+              }
+              if (action === 'text') handleAddTextPreset('heading');
+            }}
+            onZoomChange={handleManualZoom}
+            onFitZoom={handleFitZoom}
+            onToggleGrid={() => setShowGrid((prev) => !prev)}
+            onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+          />
+
+          <SlideDeckBar
+            slides={slides}
+            activeSlideId={activeSlide.id}
+            draftSavedLabel={draftSavedLabel}
+            onSelectSlide={handleSelectSlide}
+            onAddSlide={handleAddSlide}
+            onDuplicateSlide={handleDuplicateSlide}
+            onDeleteSlide={handleDeleteSlide}
+            onReorderSlides={handleReorderSlides}
+          />
+        </div>
+
+        {/* Desktop Right Inspector */}
+        <RightInspector
+          canvas={canvas}
+          selectedLayers={selectedLayers}
+          fonts={fonts}
+          fontsLoading={fontsLoading}
+          fontsSource={fontsSource}
+          onUpdateCanvas={handleUpdateCanvas}
+          onUpdateLayer={handleCommitLayerUpdate}
+          onUpdateLayerLive={handleUpdateLayerLive}
+          onAlignSelection={handleAlignSelection}
+          onDuplicateSelected={handleDuplicateSelected}
+          onDeleteSelected={handleDeleteSelected}
+          onBringToFront={handleBringToFront}
+          onSendToBack={handleSendToBack}
+          onFitImageToCanvas={handleFitImageToCanvas}
+          onBatchOpacity={handleBatchOpacity}
+        />
+      </div>
+
+      {/* MOBILE CONTEXTUAL QUICK BAR (above viewport bar & deck bar) */}
+      {selectedLayerIds.length > 0 && !mobileSheet && (
+        <div className="lg:hidden fixed left-1/2 -translate-x-1/2 bottom-[176px] z-30 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#131713]/95 border border-[#313B31] shadow-2xl backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => setMobileSheet('inspector')}
+            className="h-8 px-2.5 rounded-lg bg-[#84CC16]/20 text-[#A3E635] text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Properti
+          </button>
+          <button
+            type="button"
+            onClick={handleDuplicateSelected}
+            className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            title="Duplikat"
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+          {selectedLayerIds.length === 1 && (
+            <button
+              type="button"
+              onClick={() => handleBringToFront(selectedLayerIds[0])}
+              className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              title="Pindah ke depan"
+            >
+              <ArrowUpToLine className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDeleteSelected}
+            className="h-8 px-2 rounded-lg text-[#FCA5A5] hover:bg-[#2A1619] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            title="Hapus"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* MOBILE SLIDE-UP BOTTOM SHEET */}
+      <div
+        className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          mobileSheet ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div
+          className="absolute inset-0 bg-black/55 backdrop-blur-[1px]"
+          onClick={() => setMobileSheet(null)}
+        />
+        <div
+          className={`absolute inset-x-0 bottom-[60px] h-[58dvh] max-h-[540px] min-h-[260px] rounded-t-2xl overflow-hidden border-t border-[#313B31] bg-[#131713] shadow-2xl flex flex-col transition-transform duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            mobileSheet ? 'translate-y-0' : 'translate-y-full'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileSheet(null)}
+            className="w-full h-5 shrink-0 flex items-center justify-center bg-[#131713] cursor-pointer"
+            aria-label="Tutup panel bawah"
+          >
+            <span className="w-9 h-1 rounded-full bg-[#313B31]" />
+          </button>
+
+          <div className="flex-1 min-h-0 overflow-hidden">
+            {mobileSheet && mobileSheet !== 'inspector' && (
+              <LeftSidebar
+                mobileMode
+                activeTab={mobileSheet}
+                onTabChange={(tab) => {
+                  setActiveTab(tab);
+                  setMobileSheet(tab);
+                }}
+                onCloseMobile={() => setMobileSheet(null)}
+                canvas={canvas}
+                layers={layers}
+                selectedLayerIds={selectedLayerIds}
+                fontsMap={fontsMap}
+                savedElements={savedElements}
+                customTemplates={customTemplates}
+                uploadingElement={uploadingElement}
+                cloudLoading={cloudLoading}
+                cloudConnected={Boolean(authUser)}
+                showSafeZones={showSafeZones}
+                showGrid={showGrid}
+                showThirds={showThirds}
+                snapToGrid={snapToGrid}
+                gridSize={gridSize}
+                autoScaleOnResize={autoScaleOnResize}
+                uploadingPhoto={uploadingPhoto}
+                onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+                onToggleGrid={() => setShowGrid((prev) => !prev)}
+                onToggleThirds={() => setShowThirds((prev) => !prev)}
+                onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+                onGridSizeChange={setGridSize}
+                onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
+                onApplyTemplate={handleApplyTemplate}
+                onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
+                onDeleteCustomTemplate={handleDeleteCustomTemplate}
+                onSignInGoogle={handleSignInGoogle}
+                onAddTextPreset={handleAddTextPreset}
+                onTriggerUpload={() => fileInputRef.current?.click()}
+                onTriggerUploadElement={() => elementInputRef.current?.click()}
+                onAddSavedElement={handleAddSavedElement}
+                onDeleteSavedElement={handleDeleteSavedElement}
+                onAddSamplePhoto={handleAddSamplePhoto}
+                onAddShape={handleAddShape}
+                onApplyPresetSize={handleApplyPresetSize}
+                onSelectLayer={handleSidebarSelectLayer}
+                onToggleVisibility={handleToggleVisibility}
+                onToggleLock={handleToggleLock}
+                onMoveLayer={handleMoveLayer}
+                onReorderLayer={handleReorderLayer}
+                onDuplicateLayer={handleDuplicateLayer}
+                onDeleteLayer={handleDeleteLayer}
+              />
+            )}
+
+            {mobileSheet === 'inspector' && (
+              <RightInspector
+                mobileMode
+                onClose={() => setMobileSheet(null)}
+                canvas={canvas}
+                selectedLayers={selectedLayers}
+                fonts={fonts}
+                fontsLoading={fontsLoading}
+                fontsSource={fontsSource}
+                onUpdateCanvas={handleUpdateCanvas}
+                onUpdateLayer={handleCommitLayerUpdate}
+                onUpdateLayerLive={handleUpdateLayerLive}
+                onAlignSelection={handleAlignSelection}
+                onDuplicateSelected={handleDuplicateSelected}
+                onDeleteSelected={handleDeleteSelected}
+                onBringToFront={handleBringToFront}
+                onSendToBack={handleSendToBack}
+                onFitImageToCanvas={handleFitImageToCanvas}
+                onBatchOpacity={handleBatchOpacity}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* MOBILE BOTTOM NAVIGATION RAIL */}
+      <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center justify-around px-1 z-50">
+        {MOBILE_NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = mobileSheet === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleMobileNavTap(item.id)}
+              className={`flex-1 min-w-0 h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer touch-manipulation ${
+                active
+                  ? 'bg-[#84CC16]/15 text-[#A3E635]'
+                  : 'text-[#98A695] hover:text-[#F3F6F1]'
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px] shrink-0" />
+              <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-full px-0.5">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* EXPORT MODAL */}
+      <ExportModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title={title}
+        canvas={canvas}
+        slideCount={slides.length}
+        activeSlideIndex={activeSlideIndex}
+        onExport={handleExport}
+        onCopyImage={handleCopyImage}
+      />
+
+      {/* SAVE CUSTOM TEMPLATE MODAL */}
+      <SaveTemplateModal
+        open={saveTemplateOpen}
+        onClose={() => setSaveTemplateOpen(false)}
+        canvas={canvas}
+        layers={layers}
+        cloudConnected={Boolean(authUser)}
+        onSave={handleSaveCustomTemplate}
+      />
+
+      {/* TOAST */}
+      {toast && (
+        <div
+          className={`fixed top-[62px] lg:top-auto lg:bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-xs font-medium shadow-xl border whitespace-nowrap max-w-[90vw] truncate ${
+            toast.tone === 'error'
+              ? 'bg-[#2A1619] border-[#7F1D1D] text-[#FCA5A5]'
+              : 'bg-[#1A1F1A] border-[#313B31] text-[#F3F6F1]'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}

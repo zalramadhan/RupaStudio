@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "CustomTemplate": {
+      "title": "CustomTemplate",
+      "description": "User-created reusable text and shape layout template synchronized per authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Editorial & Poster",
+            "Promosi Bisnis & Katalog",
+            "Quote & Storytelling",
+            "Edukasi & Carousel",
+            "Event & Pengumuman"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "previewBg": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "previewAccent": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "suggestedCanvasBg": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "suggestedGradient": {
+          "type": "object",
+          "description": "Optional gradient background config { enabled, from, to, angle }."
+        },
+        "fonts": {
+          "type": "array",
+          "description": "List of Google Font family names used by template (max 10)."
+        },
+        "layers": {
+          "type": "array",
+          "description": "Normalized text and vector shape layer specifications without photo layers (max 40)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "description",
+        "previewBg",
+        "previewAccent",
+        "fonts",
+        "layers",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedElementDoc": {
+      "title": "SavedElementDoc",
+      "description": "Reusable JPG/PNG/WebP element metadata and optional inline data URL for compact assets.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp"]
+        },
+        "naturalWidth": {
+          "type": "number"
+        },
+        "naturalHeight": {
+          "type": "number"
+        },
+        "isChunked": {
+          "type": "boolean"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "inlineSrc": {
+          "type": "string",
+          "maxLength": 260000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "mimeType",
+        "naturalWidth",
+        "naturalHeight",
+        "isChunked",
+        "chunkCount",
+        "inlineSrc",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ElementChunkDoc": {
+      "title": "ElementChunkDoc",
+      "description": "Ordered base64 data URL segment for saved elements larger than inline size cap.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "index", "data", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CustomTemplate" },
+      "description": "Private reusable text/shape layout templates belonging to userId."
+    },
+    "/users/{userId}/elements/{elementId}": {
+      "schema": { "$ref": "#/entities/SavedElementDoc" },
+      "description": "Private reusable JPG/PNG/WebP design elements belonging to userId."
+    },
+    "/users/{userId}/elements/{elementId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ElementChunkDoc" },
+      "description": "Ordered data URL chunks for a parent saved element belonging to userId."
+    }
+  }
+}

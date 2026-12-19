@@ -1,0 +1,1610 @@
+import React, { useMemo } from 'react';
+import {
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Italic,
+  Copy,
+  Trash2,
+  ArrowUpToLine,
+  ArrowDownToLine,
+  Lock,
+  Unlock,
+  RotateCcw,
+  Maximize,
+  FlipHorizontal2,
+  FlipVertical2,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignHorizontalSpaceAround,
+  AlignVerticalSpaceAround,
+  X,
+} from 'lucide-react';
+import type {
+  BlendMode,
+  CanvasConfig,
+  CanvasLayer,
+  GoogleFontMeta,
+  GradientFill,
+  ImageFrameShape,
+  ImageLayer,
+  ShapeLayer,
+  TextLayer,
+} from '../types/editor';
+import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
+import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
+import { GoogleFontPicker } from './GoogleFontPicker';
+
+interface RightInspectorProps {
+  canvas: CanvasConfig;
+  selectedLayers: CanvasLayer[];
+  fonts: GoogleFontMeta[];
+  fontsLoading: boolean;
+  fontsSource: 'live' | 'fallback';
+  onUpdateCanvas: (patch: Partial<CanvasConfig>) => void;
+  onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
+  onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
+  onAlignSelection: (action: AlignAction) => void;
+  onDuplicateSelected: () => void;
+  onDeleteSelected: () => void;
+  onBringToFront: (id: string) => void;
+  onSendToBack: (id: string) => void;
+  onFitImageToCanvas: (id: string) => void;
+  onBatchOpacity: (opacity: number) => void;
+  mobileMode?: boolean;
+  onClose?: () => void;
+}
+
+const BLEND_MODES: Array<{ id: BlendMode; label: string }> = [
+  { id: 'source-over', label: 'Normal' },
+  { id: 'multiply', label: 'Multiply' },
+  { id: 'screen', label: 'Screen' },
+  { id: 'overlay', label: 'Overlay' },
+  { id: 'darken', label: 'Darken' },
+  { id: 'lighten', label: 'Lighten' },
+  { id: 'soft-light', label: 'Soft Light' },
+  { id: 'hard-light', label: 'Hard Light' },
+  { id: 'difference', label: 'Difference' },
+];
+
+const FRAME_SHAPES: Array<{ id: ImageFrameShape; label: string }> = [
+  { id: 'none', label: 'Normal' },
+  { id: 'rounded', label: 'Bulat Tepi' },
+  { id: 'circle', label: 'Lingkaran' },
+  { id: 'pill', label: 'Kapsul' },
+  { id: 'arch', label: 'Arch' },
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'hexagon', label: 'Hexagon' },
+];
+
+const DEFAULT_GRADIENT: GradientFill = {
+  enabled: false,
+  from: '#84CC16',
+  to: '#10B981',
+  angle: 135,
+};
+
+const CURVE_PRESETS: Array<{ label: string; angle: number }> = [
+  { label: '-90°', angle: -90 },
+  { label: '0°', angle: 0 },
+  { label: '90°', angle: 90 },
+  { label: '180°', angle: 180 },
+  { label: '360°', angle: 360 },
+];
+
+const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <h3 className="text-[11px] font-medium text-[#98A695] mb-2">{children}</h3>
+);
+
+const GradientFillEditor: React.FC<{
+  solidLabel: string;
+  solidValue: string;
+  gradient?: GradientFill;
+  onSolidChange: (hex: string) => void;
+  onGradientChange: (next: GradientFill) => void;
+}> = ({ solidLabel, solidValue, gradient, onSolidChange, onGradientChange }) => {
+  const g = gradient || DEFAULT_GRADIENT;
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium text-[#98A695]">{solidLabel}</span>
+        <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+          <button
+            type="button"
+            onClick={() => onGradientChange({ ...g, enabled: false })}
+            className={`px-2 py-0.5 text-[10px] rounded transition-colors cursor-pointer ${
+              !g.enabled
+                ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                : 'text-[#637061] hover:text-[#CBD5C8]'
+            }`}
+          >
+            Solid
+          </button>
+          <button
+            type="button"
+            onClick={() => onGradientChange({ ...g, enabled: true })}
+            className={`px-2 py-0.5 text-[10px] rounded transition-colors cursor-pointer ${
+              g.enabled
+                ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                : 'text-[#637061] hover:text-[#CBD5C8]'
+            }`}
+          >
+            Gradasi
+          </button>
+        </div>
+      </div>
+
+      {!g.enabled ? (
+        <ColorField label="Warna" value={solidValue} onChange={onSolidChange} />
+      ) : (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+              <span className="text-[10px] text-[#637061]">Dari</span>
+              <input
+                type="color"
+                value={g.from}
+                onChange={(e) => onGradientChange({ ...g, from: e.target.value })}
+                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+              />
+            </label>
+            <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+              <span className="text-[10px] text-[#637061]">Ke</span>
+              <input
+                type="color"
+                value={g.to}
+                onChange={(e) => onGradientChange({ ...g, to: e.target.value })}
+                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+              />
+            </label>
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+              <span>Sudut Gradasi</span>
+              <span className="font-mono tabular-nums">{g.angle}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              value={g.angle}
+              onChange={(e) => onGradientChange({ ...g, angle: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {GRADIENT_PRESETS.slice(0, 4).map((preset) => (
+              <button
+                key={preset.name}
+                type="button"
+                onClick={() =>
+                  onGradientChange({
+                    enabled: true,
+                    from: preset.from,
+                    to: preset.to,
+                    angle: preset.angle,
+                  })
+                }
+                className="h-6 rounded border border-white/15 hover:border-[#84CC16] transition-colors cursor-pointer"
+                style={{
+                  background: `linear-gradient(${preset.angle}deg, ${preset.from}, ${preset.to})`,
+                }}
+                title={preset.name}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const DropShadowEditor: React.FC<{
+  layer: CanvasLayer;
+  onUpdate: (patch: Partial<CanvasLayer>) => void;
+  onUpdateLive: (patch: Partial<CanvasLayer>) => void;
+}> = ({ layer, onUpdate, onUpdateLive }) => {
+  const enabled = Boolean(layer.shadowEnabled);
+  const color =
+    layer.shadowColor && layer.shadowColor.startsWith('#') ? layer.shadowColor : '#000000';
+  const blur = layer.shadowBlur ?? 16;
+  const offsetX = layer.shadowOffsetX ?? 0;
+  const offsetY = layer.shadowOffsetY ?? 8;
+  const opacity = layer.shadowOpacity ?? 0.55;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-medium text-[#98A695]">Bayangan (Drop Shadow)</span>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) =>
+            onUpdate({
+              shadowEnabled: e.target.checked,
+              shadowColor: color,
+              shadowBlur: blur,
+              shadowOffsetX: offsetX,
+              shadowOffsetY: offsetY,
+              shadowOpacity: opacity,
+            })
+          }
+          className="accent-[#84CC16] cursor-pointer"
+        />
+      </div>
+
+      {enabled && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-[#98A695]">Warna</span>
+            <label className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+              <input
+                type="color"
+                value={color}
+                onChange={(e) => onUpdateLive({ shadowColor: e.target.value })}
+                className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+              />
+              <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">{color}</span>
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Blur</span>
+                <span className="font-mono tabular-nums">{blur}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={60}
+                value={blur}
+                onChange={(e) => onUpdateLive({ shadowBlur: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Opasitas</span>
+                <span className="font-mono tabular-nums">{Math.round(opacity * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.05}
+                value={opacity}
+                onChange={(e) => onUpdateLive({ shadowOpacity: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Offset X</span>
+                <span className="font-mono tabular-nums">{offsetX}px</span>
+              </div>
+              <input
+                type="range"
+                min={-50}
+                max={50}
+                value={offsetX}
+                onChange={(e) => onUpdateLive({ shadowOffsetX: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Offset Y</span>
+                <span className="font-mono tabular-nums">{offsetY}px</span>
+              </div>
+              <input
+                type="range"
+                min={-50}
+                max={50}
+                value={offsetY}
+                onChange={(e) => onUpdateLive({ shadowOffsetY: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const NumberField: React.FC<{
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (val: number) => void;
+}> = ({ label, value, min, max, step = 1, onChange }) => (
+  <label className="flex items-center justify-between gap-1.5 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] focus-within:border-[#84CC16]">
+    <span className="text-[10px] text-[#637061] shrink-0">{label}</span>
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      value={Number.isFinite(value) ? value : 0}
+      onChange={(e) => {
+        const parsed = parseFloat(e.target.value);
+        if (!Number.isNaN(parsed)) onChange(parsed);
+      }}
+      className="w-full bg-transparent text-right text-xs font-mono tabular-nums text-[#F3F6F1] outline-none"
+    />
+  </label>
+);
+
+const ColorField: React.FC<{
+  label: string;
+  value: string;
+  onChange: (color: string) => void;
+}> = ({ label, value, onChange }) => (
+  <div className="space-y-1.5">
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[11px] text-[#98A695]">{label}</span>
+      <label className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+        <input
+          type="color"
+          value={value.startsWith('#') && value.length === 7 ? value : '#ffffff'}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+        />
+        <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">
+          {value.slice(0, 7)}
+        </span>
+      </label>
+    </div>
+    <div className="grid grid-cols-6 gap-1.5">
+      {QUICK_SWATCHES.map((swatch) => (
+        <button
+          key={swatch}
+          type="button"
+          onClick={() => onChange(swatch)}
+          className={`h-5 rounded border transition-transform hover:scale-105 cursor-pointer ${
+            value.toLowerCase() === swatch.toLowerCase()
+              ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
+              : 'border-white/15'
+          }`}
+          style={{ backgroundColor: swatch }}
+          title={swatch}
+        />
+      ))}
+    </div>
+  </div>
+);
+
+const AlignToolbar: React.FC<{
+  count: number;
+  onAlign: (action: AlignAction) => void;
+}> = ({ count, onAlign }) => (
+  <div className="space-y-1.5">
+    <SectionTitle>{count > 1 ? 'Rata Antar Layer' : 'Rata ke Kanvas'}</SectionTitle>
+    <div className="grid grid-cols-6 gap-1 p-1 rounded-lg bg-[#090B09] border border-[#242C24]">
+      {(
+        [
+          ['left', AlignHorizontalJustifyStart, 'Rata Kiri'],
+          ['center-h', AlignHorizontalJustifyCenter, 'Tengah Horizontal'],
+          ['right', AlignHorizontalJustifyEnd, 'Rata Kanan'],
+          ['top', AlignVerticalJustifyStart, 'Rata Atas'],
+          ['center-v', AlignVerticalJustifyCenter, 'Tengah Vertikal'],
+          ['bottom', AlignVerticalJustifyEnd, 'Rata Bawah'],
+        ] as const
+      ).map(([act, Icon, label]) => (
+        <button
+          key={act}
+          type="button"
+          onClick={() => onAlign(act)}
+          className="h-7 rounded flex items-center justify-center text-[#98A695] hover:text-[#A3E635] hover:bg-[#1A1F1A] transition-colors cursor-pointer"
+          title={label}
+        >
+          <Icon className="w-3.5 h-3.5" />
+        </button>
+      ))}
+    </div>
+    {count >= 3 && (
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => onAlign('dist-h')}
+          className="h-7 rounded-md bg-[#090B09] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#CBD5C8] flex items-center justify-center gap-1 cursor-pointer"
+        >
+          <AlignHorizontalSpaceAround className="w-3.5 h-3.5" />
+          Sebar Horisontal
+        </button>
+        <button
+          type="button"
+          onClick={() => onAlign('dist-v')}
+          className="h-7 rounded-md bg-[#090B09] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#CBD5C8] flex items-center justify-center gap-1 cursor-pointer"
+        >
+          <AlignVerticalSpaceAround className="w-3.5 h-3.5" />
+          Sebar Vertikal
+        </button>
+      </div>
+    )}
+  </div>
+);
+
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  canvas,
+  selectedLayers,
+  fonts,
+  fontsLoading,
+  fontsSource,
+  onUpdateCanvas,
+  onUpdateLayer,
+  onUpdateLayerLive,
+  onAlignSelection,
+  onDuplicateSelected,
+  onDeleteSelected,
+  onBringToFront,
+  onSendToBack,
+  onFitImageToCanvas,
+  onBatchOpacity,
+  mobileMode = false,
+  onClose,
+}) => {
+  const selectedLayer = selectedLayers.length === 1 ? selectedLayers[0] : null;
+  const isMulti = selectedLayers.length > 1;
+
+  const activeFontMeta = useMemo(() => {
+    if (!selectedLayer || selectedLayer.type !== 'text') return undefined;
+    return fonts.find((f) => f.family === selectedLayer.fontFamily);
+  }, [fonts, selectedLayer]);
+
+  const availableWeights = useMemo(() => {
+    const base = activeFontMeta?.weights;
+    if (base && base.length > 0) return base;
+    return [300, 400, 500, 600, 700, 800];
+  }, [activeFontMeta]);
+
+  const renderCanvasSettings = () => (
+    <div className="space-y-5">
+      <div>
+        <SectionTitle>Dimensi Kanvas Aktif</SectionTitle>
+        <div className="rounded-lg bg-[#1A1F1A] border border-[#242C24] p-3 flex items-center justify-between text-xs">
+          <span className="text-[#98A695]">Resolusi Export</span>
+          <span className="font-mono tabular-nums text-[#F3F6F1]">
+            {canvas.width} × {canvas.height} px
+          </span>
+        </div>
+      </div>
+
+      <div className="pt-4 border-t border-[#242C24] space-y-3">
+        <div className="flex items-center justify-between">
+          <SectionTitle>Latar Kanvas</SectionTitle>
+          <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCanvas({
+                  backgroundGradient: { ...canvas.backgroundGradient, enabled: false },
+                })
+              }
+              className={`px-2 py-1 text-[10px] rounded transition-colors cursor-pointer ${
+                !canvas.backgroundGradient.enabled
+                  ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                  : 'text-[#637061] hover:text-[#CBD5C8]'
+              }`}
+            >
+              Solid
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateCanvas({
+                  backgroundGradient: { ...canvas.backgroundGradient, enabled: true },
+                })
+              }
+              className={`px-2 py-1 text-[10px] rounded transition-colors cursor-pointer ${
+                canvas.backgroundGradient.enabled
+                  ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                  : 'text-[#637061] hover:text-[#CBD5C8]'
+              }`}
+            >
+              Gradasi
+            </button>
+          </div>
+        </div>
+
+        {!canvas.backgroundGradient.enabled ? (
+          <div className="space-y-3">
+            <label className="flex items-center justify-between gap-2 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+              <span className="text-xs text-[#98A695]">Warna Dasar</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={canvas.backgroundColor}
+                  onChange={(e) => onUpdateCanvas({ backgroundColor: e.target.value })}
+                  className="w-4 h-4 bg-transparent border-0 cursor-pointer p-0"
+                />
+                <span className="text-[11px] font-mono text-[#F3F6F1] uppercase">
+                  {canvas.backgroundColor}
+                </span>
+              </div>
+            </label>
+            <div className="grid grid-cols-6 gap-1.5">
+              {SOLID_BACKGROUNDS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onUpdateCanvas({ backgroundColor: hex })}
+                  className={`h-7 rounded border transition-transform hover:scale-105 cursor-pointer ${
+                    canvas.backgroundColor.toLowerCase() === hex.toLowerCase()
+                      ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
+                      : 'border-white/15'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                  title={hex}
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[10px] text-[#637061]">Dari</span>
+                <input
+                  type="color"
+                  value={canvas.backgroundGradient.from}
+                  onChange={(e) =>
+                    onUpdateCanvas({
+                      backgroundGradient: {
+                        ...canvas.backgroundGradient,
+                        from: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+              </label>
+              <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[10px] text-[#637061]">Ke</span>
+                <input
+                  type="color"
+                  value={canvas.backgroundGradient.to}
+                  onChange={(e) =>
+                    onUpdateCanvas({
+                      backgroundGradient: {
+                        ...canvas.backgroundGradient,
+                        to: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+              </label>
+            </div>
+            <div>
+              <div className="flex items-center justify-between text-[11px] text-[#98A695] mb-1">
+                <span>Sudut</span>
+                <span className="font-mono tabular-nums">{canvas.backgroundGradient.angle}°</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={360}
+                value={canvas.backgroundGradient.angle}
+                onChange={(e) =>
+                  onUpdateCanvas({
+                    backgroundGradient: {
+                      ...canvas.backgroundGradient,
+                      angle: Number(e.target.value),
+                    },
+                  })
+                }
+                className="studio-range"
+              />
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {GRADIENT_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() =>
+                    onUpdateCanvas({
+                      backgroundGradient: {
+                        enabled: true,
+                        from: preset.from,
+                        to: preset.to,
+                        angle: preset.angle,
+                      },
+                    })
+                  }
+                  className="h-8 rounded-md border border-white/15 hover:border-[#84CC16] transition-colors cursor-pointer"
+                  style={{
+                    background: `linear-gradient(${preset.angle}deg, ${preset.from}, ${preset.to})`,
+                  }}
+                  title={preset.name}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="pt-4 border-t border-[#242C24] text-[11px] text-[#637061] leading-relaxed">
+        Tahan <span className="text-[#CBD5C8] font-mono">Shift</span> atau seret area kosong di kanvas untuk memilih banyak layer sekaligus.
+      </div>
+    </div>
+  );
+
+  const renderMultiSettings = () => {
+    const avgOpacity =
+      selectedLayers.reduce((sum, l) => sum + l.opacity, 0) / Math.max(1, selectedLayers.length);
+
+    return (
+      <div className="space-y-4">
+        <div className="rounded-lg bg-[#1A1F1A] border border-[#242C24] p-3">
+          <div className="text-xs font-medium text-[#F3F6F1]">
+            {selectedLayers.length} layer terpilih
+          </div>
+          <p className="text-[11px] text-[#98A695] mt-0.5">
+            Geser bersama di kanvas atau ratakan posisinya di bawah ini.
+          </p>
+        </div>
+
+        <AlignToolbar count={selectedLayers.length} onAlign={onAlignSelection} />
+
+        <div className="pt-3 border-t border-[#242C24]">
+          <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <span>Opasitas Bersama</span>
+            <span className="font-mono tabular-nums">{Math.round(avgOpacity * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={1}
+            step={0.01}
+            value={avgOpacity}
+            onChange={(e) => onBatchOpacity(Number(e.target.value))}
+            className="studio-range"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#242C24]">
+          <button
+            type="button"
+            onClick={onDuplicateSelected}
+            className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#F3F6F1] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Duplikat
+          </button>
+          <button
+            type="button"
+            onClick={onDeleteSelected}
+            className="h-8 rounded-md bg-[#2A1619] hover:bg-[#3B1D22] border border-[#7F1D1D]/60 text-xs font-medium text-[#FCA5A5] flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Hapus Semua
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderTextSettings = (layer: TextLayer) => {
+    const curveAngle = layer.curveAngle ?? 0;
+
+    return (
+      <div className="space-y-4">
+        <div>
+          <SectionTitle>Isi Teks</SectionTitle>
+          <textarea
+            rows={3}
+            value={layer.text}
+            onChange={(e) => onUpdateLayerLive(layer.id, { text: e.target.value })}
+            className="w-full rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none p-2.5 text-xs text-[#F3F6F1] leading-relaxed resize-y"
+          />
+        </div>
+
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <div className="pl-0.5">
+            <SectionTitle>Google Fonts</SectionTitle>
+          </div>
+          <GoogleFontPicker
+            fonts={fonts}
+            loading={fontsLoading}
+            source={fontsSource}
+            value={layer.fontFamily}
+            onChange={(family, meta) => {
+              const patch: Partial<TextLayer> = { fontFamily: family };
+              if (meta && meta.weights.length > 0 && !meta.weights.includes(layer.fontWeight)) {
+                const nearest = meta.weights.reduce((prev, curr) =>
+                  Math.abs(curr - layer.fontWeight) < Math.abs(prev - layer.fontWeight) ? curr : prev
+                );
+                patch.fontWeight = nearest;
+              }
+              onUpdateLayer(layer.id, patch);
+            }}
+          />
+
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={layer.fontWeight}
+              onChange={(e) => onUpdateLayer(layer.id, { fontWeight: Number(e.target.value) })}
+              className="h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
+            >
+              {availableWeights.map((w) => (
+                <option key={w} value={w} className="bg-[#131713]">
+                  {w === 300
+                    ? '300 Light'
+                    : w === 400
+                      ? '400 Regular'
+                      : w === 500
+                        ? '500 Medium'
+                        : w === 600
+                          ? '600 SemiBold'
+                          : w === 700
+                            ? '700 Bold'
+                            : w === 800
+                              ? '800 ExtraBold'
+                              : w === 900
+                                ? '900 Black'
+                                : `${w}`}
+                </option>
+              ))}
+            </select>
+            <NumberField
+              label="px"
+              value={layer.fontSize}
+              min={8}
+              max={400}
+              onChange={(val) => onUpdateLayer(layer.id, { fontSize: Math.max(8, val) })}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-1">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+              {(
+                [
+                  ['left', AlignLeft],
+                  ['center', AlignCenter],
+                  ['right', AlignRight],
+                ] as const
+              ).map(([align, Icon]) => (
+                <button
+                  key={align}
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { textAlign: align })}
+                  className={`p-1.5 rounded transition-colors cursor-pointer ${
+                    layer.textAlign === align
+                      ? 'bg-[#84CC16] text-[#0A0D07]'
+                      : 'text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                  title={`Rata ${align}`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLayer(layer.id, {
+                  fontStyle: layer.fontStyle === 'italic' ? 'normal' : 'italic',
+                })
+              }
+              className={`h-8 px-2.5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                layer.fontStyle === 'italic'
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+              }`}
+              title="Miring"
+            >
+              <Italic className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+              {(['none', 'uppercase', 'lowercase'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { textTransform: t })}
+                  className={`px-1.5 py-1 text-[10px] rounded font-mono transition-colors cursor-pointer ${
+                    layer.textTransform === t
+                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                      : 'text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                  title={t}
+                >
+                  {t === 'none' ? 'Aa' : t === 'uppercase' ? 'AA' : 'aa'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Jarak Baris</span>
+                <span className="font-mono tabular-nums">{layer.lineHeight.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.7}
+                max={2.4}
+                step={0.05}
+                value={layer.lineHeight}
+                onChange={(e) => onUpdateLayerLive(layer.id, { lineHeight: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Spasi Huruf</span>
+                <span className="font-mono tabular-nums">{layer.letterSpacing}</span>
+              </div>
+              <input
+                type="range"
+                min={-8}
+                max={24}
+                step={0.5}
+                value={layer.letterSpacing}
+                onChange={(e) =>
+                  onUpdateLayerLive(layer.id, { letterSpacing: Number(e.target.value) })
+                }
+                className="studio-range"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Curved / Circular Text Effect */}
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[#98A695]">
+              Efek Lengkung (Curved Text)
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-[#A3E635]">
+              {curveAngle > 0 ? `+${curveAngle}°` : `${curveAngle}°`}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={-360}
+            max={360}
+            step={5}
+            value={curveAngle}
+            onChange={(e) => onUpdateLayerLive(layer.id, { curveAngle: Number(e.target.value) })}
+            className="studio-range"
+          />
+          <div className="grid grid-cols-5 gap-1">
+            {CURVE_PRESETS.map((preset) => {
+              const isActive = Math.abs(curveAngle - preset.angle) < 3;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { curveAngle: preset.angle })}
+                  className={`h-7 rounded text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                      : 'bg-[#090B09] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-[#637061] leading-snug">
+            Positif melengkung ke atas, negatif ke bawah, <span className="font-mono text-[#CBD5C8]">±360°</span> membentuk lingkaran penuh.
+          </p>
+        </div>
+
+        <div className="pt-3 border-t border-[#242C24]">
+          <GradientFillEditor
+            solidLabel="Warna Teks"
+            solidValue={layer.fill}
+            gradient={layer.fillGradient}
+            onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
+            onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+          />
+        </div>
+
+        {/* Text Outline / Stroke */}
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[#98A695]">Garis Tepi (Outline)</span>
+            <input
+              type="checkbox"
+              checked={layer.strokeWidth > 0}
+              onChange={(e) =>
+                onUpdateLayer(layer.id, {
+                  strokeWidth: e.target.checked ? 4 : 0,
+                  stroke: layer.stroke || '#000000',
+                })
+              }
+              className="accent-[#84CC16] cursor-pointer"
+            />
+          </div>
+          {layer.strokeWidth > 0 && (
+            <div className="space-y-2">
+              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[11px] text-[#98A695]">Warna Outline</span>
+                <input
+                  type="color"
+                  value={layer.stroke.startsWith('#') ? layer.stroke : '#000000'}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+              </label>
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Ketebalan Outline</span>
+                  <span className="font-mono tabular-nums">{layer.strokeWidth}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={24}
+                  step={0.5}
+                  value={layer.strokeWidth}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
+                  }
+                  className="studio-range"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <div className="flex items-center justify-between">
+            <SectionTitle>Latar Kotak Teks</SectionTitle>
+            <input
+              type="checkbox"
+              checked={layer.backgroundOpacity > 0}
+              onChange={(e) =>
+                onUpdateLayer(layer.id, {
+                  backgroundOpacity: e.target.checked ? 0.75 : 0,
+                })
+              }
+              className="accent-[#84CC16] cursor-pointer"
+            />
+          </div>
+          {layer.backgroundOpacity > 0 && (
+            <div className="space-y-2">
+              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[11px] text-[#98A695]">Warna Latar</span>
+                <input
+                  type="color"
+                  value={layer.backgroundColor}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { backgroundColor: e.target.value })}
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+              </label>
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Opasitas Latar</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(layer.backgroundOpacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.05}
+                  value={layer.backgroundOpacity}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, { backgroundOpacity: Number(e.target.value) })
+                  }
+                  className="studio-range"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <NumberField
+                  label="Pad"
+                  value={layer.backgroundPadding}
+                  min={0}
+                  max={80}
+                  onChange={(v) => onUpdateLayer(layer.id, { backgroundPadding: v })}
+                />
+                <NumberField
+                  label="Rad"
+                  value={layer.backgroundRadius}
+                  min={0}
+                  max={60}
+                  onChange={(v) => onUpdateLayer(layer.id, { backgroundRadius: v })}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderImageSettings = (layer: ImageLayer) => {
+    const cropScale = layer.cropScale ?? 1;
+    const cropX = layer.cropX ?? 0;
+    const cropY = layer.cropY ?? 0;
+    const hue = layer.hue ?? 0;
+    const activePreset = layer.filterPreset ?? 'none';
+
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => onFitImageToCanvas(layer.id)}
+            className="col-span-3 h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#F3F6F1] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Maximize className="w-3.5 h-3.5" />
+            Penuhi Ukuran Kanvas
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateLayer(layer.id, { flipX: !layer.flipX })}
+            className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+              layer.flipX
+                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+            }`}
+            title="Balik Horizontal"
+          >
+            <FlipHorizontal2 className="w-3.5 h-3.5" />
+            Balik H
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateLayer(layer.id, { flipY: !layer.flipY })}
+            className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+              layer.flipY
+                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+            }`}
+            title="Balik Vertikal"
+          >
+            <FlipVertical2 className="w-3.5 h-3.5" />
+            Balik V
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateLayer(layer.id, {
+                cropScale: 1,
+                cropX: 0,
+                cropY: 0,
+              })
+            }
+            className="h-8 rounded-md bg-[#1A1F1A] border border-[#242C24] text-[11px] text-[#CBD5C8] hover:text-[#F3F6F1] flex items-center justify-center gap-1 cursor-pointer"
+            title="Reset Crop"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Crop
+          </button>
+        </div>
+
+        {/* Photo Frame Mask Shape */}
+        <div className="pt-3 border-t border-[#242C24]">
+          <SectionTitle>Bingkai Foto (Mask Shape)</SectionTitle>
+          <div className="grid grid-cols-4 gap-1.5">
+            {FRAME_SHAPES.map((fs) => {
+              const active = (layer.frameShape || 'none') === fs.id;
+              return (
+                <button
+                  key={fs.id}
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { frameShape: fs.id })}
+                  className={`h-8 px-1 rounded-md border text-[10px] font-medium truncate transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                  }`}
+                  title={fs.label}
+                >
+                  {fs.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Filter Presets */}
+        <div className="pt-3 border-t border-[#242C24]">
+          <SectionTitle>Preset Tone Foto</SectionTitle>
+          <div className="grid grid-cols-4 gap-1.5">
+            {PHOTO_FILTER_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() =>
+                  onUpdateLayer(layer.id, {
+                    filterPreset: preset.id,
+                    brightness: preset.brightness,
+                    contrast: preset.contrast,
+                    saturation: preset.saturation,
+                    hue: preset.hue,
+                    blur: preset.blur,
+                    grayscale: preset.grayscale,
+                  })
+                }
+                className={`rounded-md p-1 border text-center transition-colors cursor-pointer ${
+                  activePreset === preset.id
+                    ? 'border-[#84CC16] bg-[#84CC16]/15'
+                    : 'border-[#242C24] bg-[#090B09] hover:border-[#313B31]'
+                }`}
+              >
+                <div className="h-6 rounded-sm mb-1" style={{ background: preset.swatch }} />
+                <span className="text-[10px] text-[#CBD5C8] block truncate">{preset.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Crop & Reframe Controls */}
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <SectionTitle>Crop & Reframe di Dalam Bingkai</SectionTitle>
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Zoom Foto</span>
+              <span className="font-mono tabular-nums">{cropScale.toFixed(2)}×</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={3}
+              step={0.05}
+              value={cropScale}
+              onChange={(e) => onUpdateLayerLive(layer.id, { cropScale: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Geser X</span>
+                <span className="font-mono tabular-nums">{Math.round(cropX * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={-0.5}
+                max={0.5}
+                step={0.02}
+                value={cropX}
+                onChange={(e) => onUpdateLayerLive(layer.id, { cropX: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Geser Y</span>
+                <span className="font-mono tabular-nums">{Math.round(cropY * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={-0.5}
+                max={0.5}
+                step={0.02}
+                value={cropY}
+                onChange={(e) => onUpdateLayerLive(layer.id, { cropY: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Fine Adjustments */}
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <div className="flex items-center justify-between">
+            <SectionTitle>Penyesuaian Warna</SectionTitle>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLayer(layer.id, {
+                  filterPreset: 'none',
+                  brightness: 0,
+                  contrast: 0,
+                  saturation: 0,
+                  hue: 0,
+                  blur: 0,
+                  grayscale: false,
+                  cornerRadius: 0,
+                })
+              }
+              className="inline-flex items-center gap-1 text-[11px] text-[#A3E635] hover:underline cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Hangat / Dingin (Hue)</span>
+              <span className="font-mono tabular-nums">{Math.round(hue)}°</span>
+            </div>
+            <input
+              type="range"
+              min={-60}
+              max={60}
+              step={1}
+              value={hue}
+              onChange={(e) =>
+                onUpdateLayerLive(layer.id, { hue: Number(e.target.value), filterPreset: 'none' })
+              }
+              className="studio-range"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Kecerahan</span>
+              <span className="font-mono tabular-nums">{Math.round(layer.brightness * 100)}</span>
+            </div>
+            <input
+              type="range"
+              min={-0.6}
+              max={0.6}
+              step={0.02}
+              value={layer.brightness}
+              onChange={(e) =>
+                onUpdateLayerLive(layer.id, {
+                  brightness: Number(e.target.value),
+                  filterPreset: 'none',
+                })
+              }
+              className="studio-range"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Kontras</span>
+              <span className="font-mono tabular-nums">{Math.round(layer.contrast)}</span>
+            </div>
+            <input
+              type="range"
+              min={-60}
+              max={60}
+              step={1}
+              value={layer.contrast}
+              onChange={(e) =>
+                onUpdateLayerLive(layer.id, {
+                  contrast: Number(e.target.value),
+                  filterPreset: 'none',
+                })
+              }
+              className="studio-range"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Saturasi</span>
+              <span className="font-mono tabular-nums">{Math.round(layer.saturation * 50)}</span>
+            </div>
+            <input
+              type="range"
+              min={-2}
+              max={2}
+              step={0.05}
+              value={layer.saturation}
+              onChange={(e) =>
+                onUpdateLayerLive(layer.id, {
+                  saturation: Number(e.target.value),
+                  filterPreset: 'none',
+                })
+              }
+              className="studio-range"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Blur</span>
+              <span className="font-mono tabular-nums">{Math.round(layer.blur)}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={30}
+              step={1}
+              value={layer.blur}
+              onChange={(e) => onUpdateLayerLive(layer.id, { blur: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+              <span>Sudut Melengkung</span>
+              <span className="font-mono tabular-nums">{Math.round(layer.cornerRadius)}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={160}
+              step={2}
+              value={layer.cornerRadius}
+              onChange={(e) =>
+                onUpdateLayerLive(layer.id, { cornerRadius: Number(e.target.value) })
+              }
+              className="studio-range"
+            />
+          </div>
+
+          <label className="flex items-center justify-between text-xs text-[#CBD5C8] pt-1 cursor-pointer">
+            <span>Hitam Putih (Grayscale)</span>
+            <input
+              type="checkbox"
+              checked={layer.grayscale}
+              onChange={(e) =>
+                onUpdateLayer(layer.id, {
+                  grayscale: e.target.checked,
+                  filterPreset: e.target.checked ? 'noir' : 'none',
+                })
+              }
+              className="accent-[#84CC16] cursor-pointer"
+            />
+          </label>
+        </div>
+      </div>
+    );
+  };
+
+  const renderShapeSettings = (layer: ShapeLayer) => (
+    <div className="space-y-4">
+      <GradientFillEditor
+        solidLabel="Isi Bentuk"
+        solidValue={layer.fill}
+        gradient={layer.fillGradient}
+        onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
+        onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+      />
+      {layer.type !== 'line' && (
+        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+          <SectionTitle>Garis Tepi & Sudut</SectionTitle>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField
+              label="Tebal"
+              value={layer.strokeWidth}
+              min={0}
+              max={40}
+              onChange={(v) =>
+                onUpdateLayer(layer.id, {
+                  strokeWidth: Math.max(0, v),
+                  stroke: layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke,
+                })
+              }
+            />
+            {layer.type === 'rect' && (
+              <NumberField
+                label="Sudut"
+                value={layer.cornerRadius}
+                min={0}
+                max={200}
+                onChange={(v) => onUpdateLayer(layer.id, { cornerRadius: Math.max(0, v) })}
+              />
+            )}
+          </div>
+          {layer.strokeWidth > 0 && (
+            <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+              <span className="text-[11px] text-[#98A695]">Warna Tepi</span>
+              <input
+                type="color"
+                value={layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke}
+                onChange={(e) => onUpdateLayer(layer.id, { stroke: e.target.value })}
+                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+              />
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <aside
+      className={
+        mobileMode
+          ? 'w-full h-full bg-[#131713] flex flex-col overflow-hidden'
+          : 'hidden lg:flex w-[286px] shrink-0 h-full border-l border-[#242C24] bg-[#131713] flex-col overflow-hidden'
+      }
+    >
+      <div className="h-11 px-4 border-b border-[#242C24] flex items-center justify-between shrink-0">
+        <h2
+          className="text-xs font-semibold tracking-wide text-[#F3F6F1]"
+          style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
+        >
+          {isMulti
+            ? `${selectedLayers.length} Layer Terpilih`
+            : selectedLayer
+              ? selectedLayer.type === 'text'
+                ? 'Properti Teks'
+                : selectedLayer.type === 'image'
+                  ? 'Properti Foto'
+                  : 'Properti Bentuk'
+              : 'Pengaturan Kanvas'}
+        </h2>
+        <div className="flex items-center gap-1">
+          {selectedLayer && (
+            <>
+              <button
+                type="button"
+                onClick={() => onUpdateLayer(selectedLayer.id, { locked: !selectedLayer.locked })}
+                className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+                title={selectedLayer.locked ? 'Buka kunci' : 'Kunci layer'}
+              >
+                {selectedLayer.locked ? (
+                  <Lock className="w-3.5 h-3.5 text-[#F59E0B]" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onDuplicateSelected}
+                className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+                title="Duplikat layer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onDeleteSelected}
+                className="p-1.5 rounded-md text-[#98A695] hover:text-[#EF4444] hover:bg-[#2A1619] cursor-pointer"
+                title="Hapus layer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+          {mobileMode && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 -mr-1 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+              aria-label="Tutup properti"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto studio-scroll no-scrollbar-x px-4 py-4 space-y-5">
+        {isMulti ? (
+          renderMultiSettings()
+        ) : !selectedLayer ? (
+          renderCanvasSettings()
+        ) : (
+          <>
+            <AlignToolbar count={1} onAlign={onAlignSelection} />
+
+            <div className="pt-3 border-t border-[#242C24]">
+              {selectedLayer.type === 'text' && renderTextSettings(selectedLayer)}
+              {selectedLayer.type === 'image' && renderImageSettings(selectedLayer)}
+              {(selectedLayer.type === 'rect' ||
+                selectedLayer.type === 'circle' ||
+                selectedLayer.type === 'line' ||
+                selectedLayer.type === 'arrow' ||
+                selectedLayer.type === 'star' ||
+                selectedLayer.type === 'badge') &&
+                renderShapeSettings(selectedLayer)}
+            </div>
+
+            {/* Unified Effects: Blend Mode & Drop Shadow */}
+            <div className="pt-4 border-t border-[#242C24] space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#98A695]">Mode Campur</span>
+                <select
+                  value={selectedLayer.blendMode || 'source-over'}
+                  onChange={(e) =>
+                    onUpdateLayer(selectedLayer.id, { blendMode: e.target.value as BlendMode })
+                  }
+                  className="h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
+                >
+                  {BLEND_MODES.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-[#131713]">
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <DropShadowEditor
+                layer={selectedLayer}
+                onUpdate={(patch) => onUpdateLayer(selectedLayer.id, patch)}
+                onUpdateLive={(patch) => onUpdateLayerLive(selectedLayer.id, patch)}
+              />
+            </div>
+
+            {/* Common Transform & Layer Order */}
+            <div className="pt-4 border-t border-[#242C24] space-y-3">
+              <SectionTitle>Posisi & Ukuran</SectionTitle>
+              <div className="grid grid-cols-2 gap-2">
+                <NumberField
+                  label="X"
+                  value={Math.round(selectedLayer.x)}
+                  onChange={(v) => onUpdateLayer(selectedLayer.id, { x: v })}
+                />
+                <NumberField
+                  label="Y"
+                  value={Math.round(selectedLayer.y)}
+                  onChange={(v) => onUpdateLayer(selectedLayer.id, { y: v })}
+                />
+                <NumberField
+                  label="W"
+                  value={Math.round(selectedLayer.width)}
+                  min={12}
+                  onChange={(v) => onUpdateLayer(selectedLayer.id, { width: Math.max(12, v) })}
+                />
+                <NumberField
+                  label="H"
+                  value={Math.round(selectedLayer.height)}
+                  min={2}
+                  onChange={(v) => onUpdateLayer(selectedLayer.id, { height: Math.max(2, v) })}
+                />
+                <NumberField
+                  label="°"
+                  value={Math.round(selectedLayer.rotation)}
+                  min={-360}
+                  max={360}
+                  onChange={(v) => onUpdateLayer(selectedLayer.id, { rotation: v })}
+                />
+                <div className="flex items-center justify-between gap-1.5 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                  <span className="text-[10px] text-[#637061]">α</span>
+                  <span className="text-xs font-mono tabular-nums text-[#F3F6F1]">
+                    {Math.round(selectedLayer.opacity * 100)}%
+                  </span>
+                </div>
+              </div>
+              <div>
+                <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+                  <span>Opasitas Layer</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(selectedLayer.opacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1}
+                  step={0.01}
+                  value={selectedLayer.opacity}
+                  onChange={(e) =>
+                    onUpdateLayerLive(selectedLayer.id, { opacity: Number(e.target.value) })
+                  }
+                  className="studio-range"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onBringToFront(selectedLayer.id)}
+                  className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowUpToLine className="w-3.5 h-3.5" />
+                  Terdepan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendToBack(selectedLayer.id)}
+                  className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  Terbelakang
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};
