@@ -74,6 +74,7 @@ export interface BaseLayer {
   opacity: number;
   visible: boolean;
   locked: boolean;
+  groupId?: string;
   blendMode?: BlendMode;
   shadowEnabled?: boolean;
   shadowColor?: string;
@@ -252,4 +253,33 @@ export interface TextTemplate {
   isCustom?: boolean;
   source?: 'cloud' | 'local';
   createdAt?: number;
+}
+
+export interface SavedProjectMeta {
+  id: string;
+  title: string;
+  slideCount: number;
+  width: number;
+  height: number;
+  thumbnailDataUrl: string;
+  activeSlideId: string;
+  createdAt: number;
+  updatedAt: number;
+  source?: 'cloud' | 'local';
+}
+
+export interface SavedProject extends SavedProjectMeta {
+  slides: Slide[];
+}
+
+export interface BrandKit {
+  brandName: string;
+  colors: string[];
+  primaryFont: string;
+  secondaryFont: string;
+  logoSrc?: string;
+  logoWidth?: number;
+  logoHeight?: number;
+  updatedAt: number;
+  source?: 'cloud' | 'local';
 }

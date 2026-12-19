@@ -155,17 +155,102 @@ export async function ensureFontsLoaded(
   }
 }
 
+const BUNDLED_FALLBACK_FONTS: GoogleFontMeta[] = (
+  [
+    ['Plus Jakarta Sans', 'Sans Serif', [300, 400, 500, 600, 700, 800], true],
+    ['DM Sans', 'Sans Serif', [400, 500, 600, 700], true],
+    ['Manrope', 'Sans Serif', [300, 400, 500, 600, 700, 800], false],
+    ['Bricolage Grotesque', 'Display', [400, 500, 600, 700, 800], false],
+    ['Outfit', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], false],
+    ['Sora', 'Sans Serif', [300, 400, 500, 600, 700, 800], false],
+    ['Urbanist', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Poppins', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Montserrat', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Roboto', 'Sans Serif', [300, 400, 500, 700, 900], true],
+    ['Open Sans', 'Sans Serif', [300, 400, 500, 600, 700, 800], true],
+    ['Lato', 'Sans Serif', [300, 400, 700, 900], true],
+    ['Nunito', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Raleway', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Work Sans', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Archivo', 'Sans Serif', [400, 500, 600, 700, 800, 900], true],
+    ['Barlow Condensed', 'Sans Serif', [400, 500, 600, 700, 800, 900], true],
+    ['Space Grotesk', 'Sans Serif', [300, 400, 500, 600, 700], false],
+    ['Syne', 'Display', [400, 500, 600, 700, 800], false],
+    ['Public Sans', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Be Vietnam Pro', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Lexend', 'Sans Serif', [300, 400, 500, 600, 700, 800, 900], false],
+    ['Playfair Display', 'Serif', [400, 500, 600, 700, 800, 900], true],
+    ['Fraunces', 'Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Cormorant Garamond', 'Serif', [300, 400, 500, 600, 700], true],
+    ['Bodoni Moda', 'Serif', [400, 500, 600, 700, 800, 900], true],
+    ['Instrument Serif', 'Serif', [400], true],
+    ['Lora', 'Serif', [400, 500, 600, 700], true],
+    ['Merriweather', 'Serif', [300, 400, 700, 900], true],
+    ['Source Serif 4', 'Serif', [300, 400, 500, 600, 700, 800, 900], true],
+    ['Cinzel', 'Serif', [400, 500, 600, 700, 800, 900], false],
+    ['Bebas Neue', 'Display', [400], false],
+    ['Oswald', 'Display', [300, 400, 500, 600, 700], false],
+    ['Anton', 'Display', [400], false],
+    ['Big Shoulders Display', 'Display', [400, 500, 600, 700, 800, 900], false],
+    ['Unbounded', 'Display', [300, 400, 500, 600, 700, 800, 900], false],
+    ['Abril Fatface', 'Display', [400], false],
+    ['Caveat', 'Handwriting', [400, 500, 600, 700], false],
+    ['Dancing Script', 'Handwriting', [400, 500, 600, 700], false],
+    ['Pacifico', 'Handwriting', [400], false],
+    ['Great Vibes', 'Handwriting', [400], false],
+    ['JetBrains Mono', 'Monospace', [400, 500, 600, 700], true],
+    ['IBM Plex Mono', 'Monospace', [300, 400, 500, 600, 700], true],
+    ['Space Mono', 'Monospace', [400, 700], true],
+  ] as const
+).map((entry, idx) => ({
+  family: entry[0],
+  category: entry[1],
+  weights: [...entry[2]],
+  popularity: idx + 1,
+  hasItalic: Boolean(entry[3]),
+}));
+
+async function tryFetchFontJson(url: string): Promise<{
+  fonts: GoogleFontMeta[];
+  source: 'live' | 'fallback';
+} | null> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return null;
+    const data = (await response.json()) as {
+      fonts?: GoogleFontMeta[];
+      source?: 'live' | 'fallback';
+    };
+    if (!Array.isArray(data.fonts) || data.fonts.length === 0) return null;
+    return {
+      fonts: data.fonts,
+      source: data.source === 'live' ? 'live' : 'fallback',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchGoogleFontsCatalog(): Promise<{
   fonts: GoogleFontMeta[];
   source: 'live' | 'fallback';
 }> {
-  const response = await fetch('/api/fonts');
-  if (!response.ok) {
-    throw new Error('Gagal memuat katalog Google Fonts.');
+  const isGitHubPages =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io');
+
+  if (!isGitHubPages) {
+    const liveFromApi = await tryFetchFontJson('/api/fonts');
+    if (liveFromApi) return liveFromApi;
   }
-  const data = (await response.json()) as {
-    fonts: GoogleFontMeta[];
-    source: 'live' | 'fallback';
+
+  const base = import.meta.env.BASE_URL || './';
+  const staticCatalog = await tryFetchFontJson(`${base}fonts-catalog.json`);
+  if (staticCatalog) return staticCatalog;
+
+  return {
+    fonts: BUNDLED_FALLBACK_FONTS,
+    source: 'fallback',
   };
-  return data;
 }

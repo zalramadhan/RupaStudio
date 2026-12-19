@@ -23,9 +23,16 @@ import {
   AlignHorizontalSpaceAround,
   AlignVerticalSpaceAround,
   X,
+  Pipette,
+  Plus,
+  Group,
+  Ungroup,
+  Palette,
+  Layers,
 } from 'lucide-react';
 import type {
   BlendMode,
+  BrandKit,
   CanvasConfig,
   CanvasLayer,
   GoogleFontMeta,
@@ -41,11 +48,14 @@ import { GoogleFontPicker } from './GoogleFontPicker';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
+  slideCount: number;
   selectedLayers: CanvasLayer[];
   fonts: GoogleFontMeta[];
   fontsLoading: boolean;
   fontsSource: 'live' | 'fallback';
+  brandKit: BrandKit;
   onUpdateCanvas: (patch: Partial<CanvasConfig>) => void;
+  onApplyBackgroundToAllSlides: () => void;
   onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
   onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
   onAlignSelection: (action: AlignAction) => void;
@@ -55,6 +65,10 @@ interface RightInspectorProps {
   onSendToBack: (id: string) => void;
   onFitImageToCanvas: (id: string) => void;
   onBatchOpacity: (opacity: number) => void;
+  onSaveCustomSwatch: (hex: string) => void;
+  onGroupSelected: () => void;
+  onUngroupSelected: () => void;
+  onOpenBrandKit: () => void;
   mobileMode?: boolean;
   onClose?: () => void;
 }
@@ -104,9 +118,19 @@ const GradientFillEditor: React.FC<{
   solidLabel: string;
   solidValue: string;
   gradient?: GradientFill;
+  brandColors?: string[];
+  onSaveSwatch?: (hex: string) => void;
   onSolidChange: (hex: string) => void;
   onGradientChange: (next: GradientFill) => void;
-}> = ({ solidLabel, solidValue, gradient, onSolidChange, onGradientChange }) => {
+}> = ({
+  solidLabel,
+  solidValue,
+  gradient,
+  brandColors,
+  onSaveSwatch,
+  onSolidChange,
+  onGradientChange,
+}) => {
   const g = gradient || DEFAULT_GRADIENT;
   return (
     <div className="space-y-2.5">
@@ -139,7 +163,13 @@ const GradientFillEditor: React.FC<{
       </div>
 
       {!g.enabled ? (
-        <ColorField label="Warna" value={solidValue} onChange={onSolidChange} />
+        <ColorField
+          label="Warna"
+          value={solidValue}
+          onChange={onSolidChange}
+          brandColors={brandColors}
+          onSaveSwatch={onSaveSwatch}
+        />
       ) : (
         <div className="space-y-2.5">
           <div className="grid grid-cols-2 gap-2">
@@ -343,44 +373,120 @@ const NumberField: React.FC<{
   </label>
 );
 
+const pickWithEyeDropper = async (onPick: (hex: string) => void) => {
+  const EyeDropperCtor = (
+    window as unknown as {
+      EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> };
+    }
+  ).EyeDropper;
+  if (!EyeDropperCtor) return;
+  try {
+    const eye = new EyeDropperCtor();
+    const res = await eye.open();
+    if (res?.sRGBHex) onPick(res.sRGBHex);
+  } catch {
+    // user cancelled
+  }
+};
+
+const supportsEyeDropper =
+  typeof window !== 'undefined' &&
+  'EyeDropper' in (window as unknown as Record<string, unknown>);
+
 const ColorField: React.FC<{
   label: string;
   value: string;
+  brandColors?: string[];
+  onSaveSwatch?: (hex: string) => void;
   onChange: (color: string) => void;
-}> = ({ label, value, onChange }) => (
-  <div className="space-y-1.5">
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-[11px] text-[#98A695]">{label}</span>
-      <label className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-        <input
-          type="color"
-          value={value.startsWith('#') && value.length === 7 ? value : '#ffffff'}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
-        />
-        <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">
-          {value.slice(0, 7)}
-        </span>
-      </label>
+}> = ({ label, value, brandColors, onSaveSwatch, onChange }) => {
+  const normalizedHex =
+    value.startsWith('#') && (value.length === 7 || value.length === 4)
+      ? value.toUpperCase()
+      : '#FFFFFF';
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-[#98A695]">{label}</span>
+        <div className="flex items-center gap-1">
+          {supportsEyeDropper && (
+            <button
+              type="button"
+              onClick={() => void pickWithEyeDropper(onChange)}
+              className="h-7 w-7 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#84CC16] flex items-center justify-center text-[#98A695] hover:text-[#A3E635] transition-colors cursor-pointer"
+              title="Ambil warna dari layar (Eyedropper)"
+              aria-label="Eyedropper"
+            >
+              <Pipette className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onSaveSwatch && (
+            <button
+              type="button"
+              onClick={() => onSaveSwatch(normalizedHex)}
+              className="h-7 w-7 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#84CC16] flex items-center justify-center text-[#98A695] hover:text-[#A3E635] transition-colors cursor-pointer"
+              title="Simpan warna ke Brand Kit"
+              aria-label="Simpan swatch warna"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <label className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+            <input
+              type="color"
+              value={value.startsWith('#') && value.length === 7 ? value : '#ffffff'}
+              onChange={(e) => onChange(e.target.value)}
+              className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+            />
+            <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">
+              {value.slice(0, 7)}
+            </span>
+          </label>
+        </div>
+      </div>
+
+      {brandColors && brandColors.length > 0 && (
+        <div className="space-y-1">
+          <span className="text-[10px] text-[#637061]">Brand Kit</span>
+          <div className="flex flex-wrap gap-1.5">
+            {brandColors.map((swatch) => (
+              <button
+                key={swatch}
+                type="button"
+                onClick={() => onChange(swatch)}
+                className={`w-5 h-5 rounded border transition-transform hover:scale-105 cursor-pointer ${
+                  value.toLowerCase() === swatch.toLowerCase()
+                    ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
+                    : 'border-white/20'
+                }`}
+                style={{ backgroundColor: swatch }}
+                title={swatch}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-6 gap-1.5">
+        {QUICK_SWATCHES.map((swatch) => (
+          <button
+            key={swatch}
+            type="button"
+            onClick={() => onChange(swatch)}
+            className={`h-5 rounded border transition-transform hover:scale-105 cursor-pointer ${
+              value.toLowerCase() === swatch.toLowerCase()
+                ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
+                : 'border-white/15'
+            }`}
+            style={{ backgroundColor: swatch }}
+            title={swatch}
+          />
+        ))}
+      </div>
     </div>
-    <div className="grid grid-cols-6 gap-1.5">
-      {QUICK_SWATCHES.map((swatch) => (
-        <button
-          key={swatch}
-          type="button"
-          onClick={() => onChange(swatch)}
-          className={`h-5 rounded border transition-transform hover:scale-105 cursor-pointer ${
-            value.toLowerCase() === swatch.toLowerCase()
-              ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
-              : 'border-white/15'
-          }`}
-          style={{ backgroundColor: swatch }}
-          title={swatch}
-        />
-      ))}
-    </div>
-  </div>
-);
+  );
+};
 
 const AlignToolbar: React.FC<{
   count: number;
@@ -435,11 +541,14 @@ const AlignToolbar: React.FC<{
 
 export const RightInspector: React.FC<RightInspectorProps> = ({
   canvas,
+  slideCount,
   selectedLayers,
   fonts,
   fontsLoading,
   fontsSource,
+  brandKit,
   onUpdateCanvas,
+  onApplyBackgroundToAllSlides,
   onUpdateLayer,
   onUpdateLayerLive,
   onAlignSelection,
@@ -449,6 +558,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSendToBack,
   onFitImageToCanvas,
   onBatchOpacity,
+  onSaveCustomSwatch,
+  onGroupSelected,
+  onUngroupSelected,
+  onOpenBrandKit,
   mobileMode = false,
   onClose,
 }) => {
@@ -517,20 +630,74 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
         {!canvas.backgroundGradient.enabled ? (
           <div className="space-y-3">
-            <label className="flex items-center justify-between gap-2 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+            <div className="flex items-center justify-between gap-2 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24]">
               <span className="text-xs text-[#98A695]">Warna Dasar</span>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={canvas.backgroundColor}
-                  onChange={(e) => onUpdateCanvas({ backgroundColor: e.target.value })}
-                  className="w-4 h-4 bg-transparent border-0 cursor-pointer p-0"
-                />
-                <span className="text-[11px] font-mono text-[#F3F6F1] uppercase">
-                  {canvas.backgroundColor}
-                </span>
+              <div className="flex items-center gap-1.5">
+                {supportsEyeDropper && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void pickWithEyeDropper((hex) => onUpdateCanvas({ backgroundColor: hex }))
+                    }
+                    className="p-1 rounded text-[#98A695] hover:text-[#A3E635] cursor-pointer"
+                    title="Eyedropper"
+                    aria-label="Eyedropper latar kanvas"
+                  >
+                    <Pipette className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSaveCustomSwatch(canvas.backgroundColor)}
+                  className="p-1 rounded text-[#98A695] hover:text-[#A3E635] cursor-pointer"
+                  title="Simpan warna ke Brand Kit"
+                  aria-label="Simpan warna latar"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="color"
+                    value={canvas.backgroundColor}
+                    onChange={(e) => onUpdateCanvas({ backgroundColor: e.target.value })}
+                    className="w-4 h-4 bg-transparent border-0 cursor-pointer p-0"
+                  />
+                  <span className="text-[11px] font-mono text-[#F3F6F1] uppercase">
+                    {canvas.backgroundColor}
+                  </span>
+                </label>
               </div>
-            </label>
+            </div>
+            {brandKit.colors.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-[#637061]">Warna Brand Kit</span>
+                  <button
+                    type="button"
+                    onClick={onOpenBrandKit}
+                    className="text-[10px] text-[#A3E635] hover:underline cursor-pointer"
+                  >
+                    Kelola
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {brandKit.colors.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => onUpdateCanvas({ backgroundColor: hex })}
+                      className={`w-6 h-6 rounded border transition-transform hover:scale-105 cursor-pointer ${
+                        canvas.backgroundColor.toLowerCase() === hex.toLowerCase()
+                          ? 'border-[#84CC16] ring-1 ring-[#84CC16]'
+                          : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                      title={hex}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-6 gap-1.5">
               {SOLID_BACKGROUNDS.map((hex) => (
                 <button
@@ -630,6 +797,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
         )}
+
+        {slideCount > 1 && (
+          <button
+            type="button"
+            onClick={onApplyBackgroundToAllSlides}
+            className="w-full h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[11px] font-medium text-[#A3E635] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Terapkan latar ke semua slide ({slideCount})
+          </button>
+        )}
       </div>
 
       <div className="pt-4 border-t border-[#242C24] text-[11px] text-[#637061] leading-relaxed">
@@ -642,6 +820,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const avgOpacity =
       selectedLayers.reduce((sum, l) => sum + l.opacity, 0) / Math.max(1, selectedLayers.length);
 
+    const anyGrouped = selectedLayers.some((l) => Boolean(l.groupId));
+
     return (
       <div className="space-y-4">
         <div className="rounded-lg bg-[#1A1F1A] border border-[#242C24] p-3">
@@ -649,8 +829,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             {selectedLayers.length} layer terpilih
           </div>
           <p className="text-[11px] text-[#98A695] mt-0.5">
-            Geser bersama di kanvas atau ratakan posisinya di bawah ini.
+            Geser bersama di kanvas, gabungkan grup, atau ratakan posisinya di bawah ini.
           </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onGroupSelected}
+            className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[11px] font-medium text-[#A3E635] flex items-center justify-center gap-1.5 cursor-pointer"
+            title="Grup Layer (Ctrl+G)"
+          >
+            <Group className="w-3.5 h-3.5" />
+            Grup Layer
+          </button>
+          <button
+            type="button"
+            onClick={onUngroupSelected}
+            disabled={!anyGrouped}
+            className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-40 text-[11px] font-medium text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
+            title="Pisahkan Grup (Ctrl+Shift+G)"
+          >
+            <Ungroup className="w-3.5 h-3.5" />
+            Pisahkan
+          </button>
         </div>
 
         <AlignToolbar count={selectedLayers.length} onAlign={onAlignSelection} />
@@ -709,9 +911,49 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="pl-0.5">
+          <div className="flex items-center justify-between pl-0.5">
             <SectionTitle>Google Fonts</SectionTitle>
+            <button
+              type="button"
+              onClick={onOpenBrandKit}
+              className="inline-flex items-center gap-1 text-[10px] text-[#A3E635] hover:underline mb-2 cursor-pointer"
+            >
+              <Palette className="w-3 h-3" />
+              Brand Kit
+            </button>
           </div>
+          {(brandKit.primaryFont || brandKit.secondaryFont) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {brandKit.primaryFont && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.primaryFont })}
+                  className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
+                    layer.fontFamily === brandKit.primaryFont
+                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                  }`}
+                  title={`Font Utama: ${brandKit.primaryFont}`}
+                >
+                  {brandKit.primaryFont}
+                </button>
+              )}
+              {brandKit.secondaryFont && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.secondaryFont })}
+                  className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
+                    layer.fontFamily === brandKit.secondaryFont
+                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                  }`}
+                  title={`Font Sekunder: ${brandKit.secondaryFont}`}
+                >
+                  {brandKit.secondaryFont}
+                </button>
+              )}
+            </div>
+          )}
           <GoogleFontPicker
             fonts={fonts}
             loading={fontsLoading}
@@ -909,6 +1151,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             solidLabel="Warna Teks"
             solidValue={layer.fill}
             gradient={layer.fillGradient}
+            brandColors={brandKit.colors}
+            onSaveSwatch={onSaveCustomSwatch}
             onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
             onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
           />
@@ -1364,6 +1608,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         solidLabel="Isi Bentuk"
         solidValue={layer.fill}
         gradient={layer.fillGradient}
+        brandColors={brandKit.colors}
+        onSaveSwatch={onSaveCustomSwatch}
         onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
         onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
       />
@@ -1435,6 +1681,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <div className="flex items-center gap-1">
           {selectedLayer && (
             <>
+              {selectedLayer.groupId && (
+                <button
+                  type="button"
+                  onClick={onUngroupSelected}
+                  className="p-1.5 rounded-md text-[#A3E635] hover:bg-[#1A1F1A] cursor-pointer"
+                  title="Pisahkan Grup (Ctrl+Shift+G)"
+                >
+                  <Ungroup className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onUpdateLayer(selectedLayer.id, { locked: !selectedLayer.locked })}

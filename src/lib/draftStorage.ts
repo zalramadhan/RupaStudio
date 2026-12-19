@@ -1,4 +1,11 @@
-import type { SavedElement, Slide, TextTemplate } from '../types/editor';
+import type {
+  BrandKit,
+  SavedElement,
+  SavedProject,
+  SavedProjectMeta,
+  Slide,
+  TextTemplate,
+} from '../types/editor';
 
 export interface SavedDraft {
   version: 1;
@@ -9,14 +16,18 @@ export interface SavedDraft {
 }
 
 const DB_NAME = 'rupa-studio-local-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_NAME = 'drafts';
 const ELEMENTS_STORE = 'saved-elements';
 const TEMPLATES_STORE = 'custom-templates';
+const PROJECTS_STORE = 'saved-projects';
+const BRAND_KIT_STORE = 'brand-kit';
 const ACTIVE_KEY = 'active-draft';
+const BRAND_KIT_KEY = 'default';
 const FALLBACK_STORAGE_KEY = 'rupa_studio_active_draft_v1';
 const FALLBACK_ELEMENTS_KEY = 'rupa_studio_saved_elements_v1';
 const FALLBACK_TEMPLATES_KEY = 'rupa_studio_custom_templates_v1';
+const FALLBACK_BRAND_KIT_KEY = 'rupa_studio_brand_kit_v1';
 
 function openDraftDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -35,6 +46,12 @@ function openDraftDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(TEMPLATES_STORE)) {
         db.createObjectStore(TEMPLATES_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(PROJECTS_STORE)) {
+        db.createObjectStore(PROJECTS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(BRAND_KIT_STORE)) {
+        db.createObjectStore(BRAND_KIT_STORE);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -249,6 +266,122 @@ export async function deleteCustomTemplateLocal(id: string): Promise<void> {
       );
     } catch {
       // ignore
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Saved Multi-Slide Projects (local IndexedDB)
+// ---------------------------------------------------------------------------
+
+export async function loadLocalProjectsMeta(): Promise<SavedProjectMeta[]> {
+  try {
+    const db = await openDraftDb();
+    const list = await new Promise<SavedProject[]>((resolve, reject) => {
+      const tx = db.transaction(PROJECTS_STORE, 'readonly');
+      const req = tx.objectStore(PROJECTS_STORE).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return list
+      .map(({ slides: _slides, ...meta }) => meta)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadLocalProject(id: string): Promise<SavedProject | null> {
+  try {
+    const db = await openDraftDb();
+    const record = await new Promise<SavedProject | undefined>((resolve, reject) => {
+      const tx = db.transaction(PROJECTS_STORE, 'readonly');
+      const req = tx.objectStore(PROJECTS_STORE).get(id);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return record || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalProject(project: SavedProject): Promise<void> {
+  try {
+    const db = await openDraftDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(PROJECTS_STORE, 'readwrite');
+      tx.objectStore(PROJECTS_STORE).put(project);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore quota
+  }
+}
+
+export async function deleteLocalProject(id: string): Promise<void> {
+  try {
+    const db = await openDraftDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(PROJECTS_STORE, 'readwrite');
+      tx.objectStore(PROJECTS_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // ignore
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Brand Kit (local IndexedDB + localStorage fallback)
+// ---------------------------------------------------------------------------
+
+export async function loadLocalBrandKit(): Promise<BrandKit | null> {
+  try {
+    const db = await openDraftDb();
+    const record = await new Promise<BrandKit | undefined>((resolve, reject) => {
+      const tx = db.transaction(BRAND_KIT_STORE, 'readonly');
+      const req = tx.objectStore(BRAND_KIT_STORE).get(BRAND_KIT_KEY);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (record && typeof record === 'object') return record;
+  } catch {
+    // fallback
+  }
+
+  try {
+    const raw = localStorage.getItem(FALLBACK_BRAND_KIT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BrandKit;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLocalBrandKit(kit: BrandKit): Promise<void> {
+  try {
+    const db = await openDraftDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BRAND_KIT_STORE, 'readwrite');
+      tx.objectStore(BRAND_KIT_STORE).put(kit, BRAND_KIT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    try {
+      localStorage.setItem(FALLBACK_BRAND_KIT_KEY, JSON.stringify(kit));
+    } catch {
+      // ignore quota
     }
   }
 }

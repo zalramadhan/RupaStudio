@@ -21,15 +21,22 @@ import {
   ArrowUpToLine,
   LogIn,
   LogOut,
+  FolderOpen,
+  Palette,
 } from 'lucide-react';
+import JSZip from 'jszip';
+import { jsPDF } from 'jspdf';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type {
+  BrandKit,
   BuiltinTemplateCategory,
   CanvasConfig,
   CanvasLayer,
   GoogleFontMeta,
   ImageLayer,
   SavedElement,
+  SavedProject,
+  SavedProjectMeta,
   ShapeLayer,
   Slide,
   TextLayer,
@@ -41,6 +48,9 @@ import { RightInspector } from './components/RightInspector';
 import { SlideDeckBar } from './components/SlideDeckBar';
 import { BrandMark } from './components/BrandMark';
 import { ExportModal, SaveTemplateModal, type ExportOptions } from './components/Modals';
+import { ProjectsModal } from './components/ProjectsModal';
+import { BrandKitModal } from './components/BrandKitModal';
+import { CanvasContextMenu, type ContextMenuState } from './components/CanvasContextMenu';
 import { fetchGoogleFontsCatalog, loadGoogleFont } from './lib/googleFonts';
 import { compressElementForCloud, compressImageFile } from './lib/imageUtils';
 import { buildTemplateFromSlide, instantiateTemplate, makeLayerId } from './lib/templates';
@@ -53,24 +63,45 @@ import {
   clearDraft,
   deleteCustomTemplateLocal,
   deleteElementItem,
+  deleteLocalProject,
   loadCustomTemplates,
   loadDraft,
+  loadLocalBrandKit,
+  loadLocalProject,
+  loadLocalProjectsMeta,
   loadSavedElements,
   saveCustomTemplateLocal,
   saveDraft,
   saveElementItem,
+  saveLocalBrandKit,
+  saveLocalProject,
 } from './lib/draftStorage';
 import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   deleteCloudElement,
+  deleteCloudProject,
   deleteCloudTemplate,
+  fetchCloudBrandKit,
   fetchCloudElements,
+  fetchCloudProjectsMeta,
   fetchCloudTemplates,
+  loadCloudProject,
   migrateLocalAssetsToCloud,
+  renameCloudProject,
+  saveCloudBrandKit,
   saveCloudElement,
+  saveCloudProject,
   saveCloudTemplate,
 } from './lib/cloudLibrary';
 import type { SamplePhoto } from './lib/presets';
+
+const DEFAULT_BRAND_KIT: BrandKit = {
+  brandName: '',
+  colors: [],
+  primaryFont: 'Plus Jakarta Sans',
+  secondaryFont: 'DM Sans',
+  updatedAt: Date.now(),
+};
 
 const INITIAL_CANVAS: CanvasConfig = {
   width: 1080,
@@ -154,6 +185,15 @@ export default function App() {
   );
   const [exportOpen, setExportOpen] = useState(false);
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projects, setProjects] = useState<SavedProjectMeta[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsSaving, setProjectsSaving] = useState(false);
+  const [brandKit, setBrandKit] = useState<BrandKit>(DEFAULT_BRAND_KIT);
+  const [brandKitOpen, setBrandKitOpen] = useState(false);
+  const [clipboardLayers, setClipboardLayers] = useState<CanvasLayer[]>([]);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savedElements, setSavedElements] = useState<SavedElement[]>([]);
   const [customTemplates, setCustomTemplates] = useState<TextTemplate[]>([]);
@@ -260,12 +300,18 @@ export default function App() {
     loadCustomTemplates().then((items) => {
       if (active) setCustomTemplates(items);
     });
+    loadLocalProjectsMeta().then((items) => {
+      if (active) setProjects(items);
+    });
+    loadLocalBrandKit().then((kit) => {
+      if (active && kit) setBrandKit(kit);
+    });
     return () => {
       active = false;
     };
   }, [showToast]);
 
-  // Sync elements & custom templates with Firebase Firestore when signed in
+  // Sync elements, custom templates, projects & Brand Kit with Firebase Firestore when signed in
   useEffect(() => {
     let active = true;
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -274,21 +320,29 @@ export default function App() {
 
       if (!user) {
         setCloudLoading(false);
-        const [localEls, localTpls] = await Promise.all([
+        setProjectsLoading(false);
+        const [localEls, localTpls, localPrjs, localKit] = await Promise.all([
           loadSavedElements(),
           loadCustomTemplates(),
+          loadLocalProjectsMeta(),
+          loadLocalBrandKit(),
         ]);
         if (!active) return;
         setSavedElements(localEls);
         setCustomTemplates(localTpls);
+        setProjects(localPrjs);
+        if (localKit) setBrandKit(localKit);
         return;
       }
 
       setCloudLoading(true);
+      setProjectsLoading(true);
       try {
-        let [cloudTpls, cloudEls] = await Promise.all([
+        let [cloudTpls, cloudEls, cloudPrjs, cloudKit] = await Promise.all([
           fetchCloudTemplates(user.uid),
           fetchCloudElements(user.uid),
+          fetchCloudProjectsMeta(user.uid),
+          fetchCloudBrandKit(user.uid),
         ]);
 
         if (!migratedUidsRef.current.has(user.uid)) {
@@ -321,6 +375,11 @@ export default function App() {
         if (!active) return;
         setCustomTemplates(cloudTpls);
         setSavedElements(cloudEls);
+        setProjects(cloudPrjs);
+        if (cloudKit) {
+          setBrandKit(cloudKit);
+          void saveLocalBrandKit(cloudKit);
+        }
 
         // Refresh local cache quietly for faster startup offline
         for (const el of cloudEls.slice(0, 30)) {
@@ -334,7 +393,10 @@ export default function App() {
           showToast('Gagal memuat koleksi cloud. Menampilkan data lokal.', 'error');
         }
       } finally {
-        if (active) setCloudLoading(false);
+        if (active) {
+          setCloudLoading(false);
+          setProjectsLoading(false);
+        }
       }
     });
 
@@ -557,8 +619,19 @@ export default function App() {
 
   const handleSidebarSelectLayer = useCallback(
     (id: string, additive = false) => {
-      if (additive) handleToggleSelectLayer(id);
-      else handleSelectLayers([id]);
+      if (additive) {
+        handleToggleSelectLayer(id);
+        return;
+      }
+      const target = layersRef.current.find((l) => l.id === id);
+      if (target?.groupId) {
+        const grouped = layersRef.current
+          .filter((l) => l.groupId === target.groupId && l.visible)
+          .map((l) => l.id);
+        handleSelectLayers(grouped);
+      } else {
+        handleSelectLayers([id]);
+      }
     },
     [handleSelectLayers, handleToggleSelectLayer]
   );
@@ -593,6 +666,7 @@ export default function App() {
     const fresh = createSlide(1);
     setSlides([fresh]);
     setActiveSlideId(fresh.id);
+    setActiveProjectId(null);
     setSelectedLayerIds([]);
     setUndoStack([]);
     setRedoStack([]);
@@ -852,6 +926,343 @@ export default function App() {
       setActiveLayers(current);
     },
     [pushUndo, setActiveLayers]
+  );
+
+  const handleApplyBackgroundToAllSlides = useCallback(() => {
+    const bgColor = canvas.backgroundColor;
+    const bgGrad = { ...canvas.backgroundGradient };
+    setSlides((prev) =>
+      prev.map((s) => ({
+        ...s,
+        canvas: {
+          ...s.canvas,
+          backgroundColor: bgColor,
+          backgroundGradient: { ...bgGrad },
+        },
+      }))
+    );
+    showToast(`Latar diterapkan ke semua ${slidesRef.current.length} slide.`);
+  }, [canvas.backgroundColor, canvas.backgroundGradient, showToast]);
+
+  const handleRenameLayer = useCallback(
+    (id: string, name: string) => {
+      const clean = name.trim().slice(0, 60);
+      if (!clean) return;
+      handleCommitLayerUpdate(id, { name: clean });
+    },
+    [handleCommitLayerUpdate]
+  );
+
+  const handleGroupSelected = useCallback(() => {
+    if (selectedLayerIds.length < 2) return;
+    const newGroupId = `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const idSet = new Set(selectedLayerIds);
+    pushUndo();
+    setActiveLayers((prev) =>
+      prev.map((l) => (idSet.has(l.id) ? ({ ...l, groupId: newGroupId } as CanvasLayer) : l))
+    );
+    showToast(`${selectedLayerIds.length} layer digabungkan ke grup.`);
+  }, [pushUndo, selectedLayerIds, setActiveLayers, showToast]);
+
+  const handleUngroupSelected = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    const selectedGroupIds = new Set(
+      layersRef.current
+        .filter((l) => selectedLayerIds.includes(l.id) && l.groupId)
+        .map((l) => l.groupId as string)
+    );
+    if (selectedGroupIds.size === 0) return;
+    pushUndo();
+    setActiveLayers((prev) =>
+      prev.map((l) => {
+        if (l.groupId && selectedGroupIds.has(l.groupId)) {
+          const next = { ...l } as CanvasLayer;
+          delete next.groupId;
+          return next;
+        }
+        return l;
+      })
+    );
+    showToast('Grup layer dipisahkan.');
+  }, [pushUndo, selectedLayerIds, setActiveLayers, showToast]);
+
+  const handleCopyLayers = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    const items = layersRef.current
+      .filter((l) => selectedLayerIds.includes(l.id))
+      .map((l) => ({ ...l } as CanvasLayer));
+    if (items.length === 0) return;
+    setClipboardLayers(items);
+    showToast(items.length > 1 ? `${items.length} layer disalin.` : 'Layer disalin.');
+  }, [selectedLayerIds, showToast]);
+
+  const handleCutLayers = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    const items = layersRef.current
+      .filter((l) => selectedLayerIds.includes(l.id))
+      .map((l) => ({ ...l } as CanvasLayer));
+    if (items.length === 0) return;
+    setClipboardLayers(items);
+    handleDeleteSelected();
+    showToast(items.length > 1 ? `${items.length} layer dipotong.` : 'Layer dipotong.');
+  }, [handleDeleteSelected, selectedLayerIds, showToast]);
+
+  const handlePasteLayers = useCallback(() => {
+    if (clipboardLayers.length === 0) return;
+    pushUndo();
+    const groupMap = new Map<string, string>();
+    const pasted: CanvasLayer[] = clipboardLayers.map((src) => {
+      let nextGroupId: string | undefined;
+      if (src.groupId) {
+        nextGroupId = groupMap.get(src.groupId);
+        if (!nextGroupId) {
+          nextGroupId = `grp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+          groupMap.set(src.groupId, nextGroupId);
+        }
+      }
+      return {
+        ...src,
+        id: makeLayerId(src.type === 'text' ? 'txt' : src.type === 'image' ? 'img' : 'shp'),
+        groupId: nextGroupId,
+        x: Math.round(src.x + 24),
+        y: Math.round(src.y + 24),
+        locked: false,
+      } as CanvasLayer;
+    });
+    setActiveLayers((prev) => [...prev, ...pasted]);
+    handleSelectLayers(pasted.map((l) => l.id));
+    showToast(pasted.length > 1 ? `${pasted.length} layer ditempel.` : 'Layer ditempel.');
+  }, [clipboardLayers, handleSelectLayers, pushUndo, setActiveLayers, showToast]);
+
+  // Saved Projects (Cloud + Local IndexedDB)
+  const handleSaveProject = useCallback(
+    async (asNew: boolean) => {
+      setProjectsSaving(true);
+      try {
+        let thumb = '';
+        if (stageHandleRef.current) {
+          try {
+            const thumbScale = Math.min(0.4, 360 / Math.max(1, canvas.width));
+            thumb = await stageHandleRef.current.exportToDataUrl({
+              format: 'jpeg',
+              quality: 0.65,
+              scale: Math.max(0.15, thumbScale),
+            });
+          } catch {
+            thumb = '';
+          }
+        }
+
+        const isUpdatingExisting = !asNew && Boolean(activeProjectId);
+        const targetId = isUpdatingExisting
+          ? (activeProjectId as string)
+          : `prj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const now = Date.now();
+        const existingMeta = projects.find((p) => p.id === targetId);
+        const projectObj: SavedProject = {
+          id: targetId,
+          title: title.trim() || 'Desain Tanpa Judul',
+          slideCount: slidesRef.current.length,
+          width: slidesRef.current[0].canvas.width,
+          height: slidesRef.current[0].canvas.height,
+          thumbnailDataUrl: thumb,
+          activeSlideId: activeSlideIdRef.current,
+          createdAt: existingMeta?.createdAt || now,
+          updatedAt: now,
+          source: authUser ? 'cloud' : 'local',
+          slides: slidesRef.current,
+        };
+
+        let meta: SavedProjectMeta;
+        if (authUser) {
+          meta = await saveCloudProject(authUser.uid, projectObj, isUpdatingExisting);
+          await saveLocalProject({ ...projectObj, ...meta, source: 'cloud' });
+        } else {
+          await saveLocalProject(projectObj);
+          const { slides: _s, ...localMeta } = projectObj;
+          meta = localMeta;
+        }
+
+        setActiveProjectId(meta.id);
+        setProjects((prev) => [meta, ...prev.filter((p) => p.id !== meta.id)]);
+        showToast(
+          authUser
+            ? `Proyek “${meta.title}” disimpan ke cloud.`
+            : `Proyek “${meta.title}” disimpan lokal.`
+        );
+      } catch (err) {
+        showToast((err as Error).message || 'Gagal menyimpan proyek.', 'error');
+      } finally {
+        setProjectsSaving(false);
+      }
+    },
+    [activeProjectId, authUser, canvas.width, projects, showToast, title]
+  );
+
+  const handleOpenProject = useCallback(
+    async (id: string) => {
+      setProjectsLoading(true);
+      try {
+        let loaded: SavedProject | null = null;
+        if (authUser) {
+          loaded = await loadCloudProject(authUser.uid, id);
+        }
+        if (!loaded) {
+          loaded = await loadLocalProject(id);
+        }
+        if (!loaded || loaded.slides.length === 0) {
+          showToast('Proyek tidak ditemukan.', 'error');
+          return;
+        }
+        const targetSlide =
+          loaded.slides.find((s) => s.id === loaded!.activeSlideId) || loaded.slides[0];
+        setTitle(loaded.title || 'Desain Tanpa Judul');
+        setSlides(loaded.slides);
+        setActiveSlideId(targetSlide.id);
+        setActiveProjectId(loaded.id);
+        setSelectedLayerIds([]);
+        setUndoStack([]);
+        setRedoStack([]);
+        userZoomedRef.current = false;
+        setZoom(computeFitZoom(targetSlide.canvas.width, targetSlide.canvas.height, desktopDrawerOpen));
+        setProjectsOpen(false);
+        showToast(`Proyek “${loaded.title}” dibuka.`);
+      } catch (err) {
+        showToast((err as Error).message || 'Gagal membuka proyek.', 'error');
+      } finally {
+        setProjectsLoading(false);
+      }
+    },
+    [authUser, desktopDrawerOpen, showToast]
+  );
+
+  const handleRenameProject = useCallback(
+    async (id: string, nextTitle: string) => {
+      const clean = nextTitle.trim().slice(0, 80) || 'Desain Tanpa Judul';
+      try {
+        if (authUser) {
+          await renameCloudProject(authUser.uid, id, clean);
+        }
+        const local = await loadLocalProject(id);
+        if (local) {
+          await saveLocalProject({ ...local, title: clean, updatedAt: Date.now() });
+        }
+        setProjects((prev) =>
+          prev.map((p) => (p.id === id ? { ...p, title: clean, updatedAt: Date.now() } : p))
+        );
+        if (activeProjectId === id) setTitle(clean);
+        showToast('Nama proyek diperbarui.');
+      } catch {
+        showToast('Gagal mengubah nama proyek.', 'error');
+      }
+    },
+    [activeProjectId, authUser, showToast]
+  );
+
+  const handleDeleteProject = useCallback(
+    async (id: string) => {
+      try {
+        if (authUser) {
+          await deleteCloudProject(authUser.uid, id);
+        }
+        await deleteLocalProject(id);
+        setProjects((prev) => prev.filter((p) => p.id !== id));
+        if (activeProjectId === id) setActiveProjectId(null);
+        showToast('Proyek dihapus.');
+      } catch {
+        showToast('Gagal menghapus proyek.', 'error');
+      }
+    },
+    [activeProjectId, authUser, showToast]
+  );
+
+  // Brand Kit handlers
+  const handleSaveBrandKit = useCallback(
+    async (nextKit: BrandKit) => {
+      let saved = nextKit;
+      if (authUser) {
+        saved = await saveCloudBrandKit(authUser.uid, nextKit);
+      } else {
+        saved = { ...nextKit, updatedAt: Date.now(), source: 'local' };
+      }
+      await saveLocalBrandKit(saved);
+      setBrandKit(saved);
+      showToast(authUser ? 'Brand Kit disimpan ke cloud.' : 'Brand Kit disimpan lokal.');
+    },
+    [authUser, showToast]
+  );
+
+  const handleSaveCustomSwatch = useCallback(
+    (hex: string) => {
+      const clean = hex.trim().toUpperCase();
+      if (!/^#[0-9A-F]{6}$/.test(clean)) return;
+      if (brandKit.colors.includes(clean)) {
+        showToast(`${clean} sudah ada di Brand Kit.`);
+        return;
+      }
+      if (brandKit.colors.length >= 24) {
+        showToast('Maksimal 24 warna di Brand Kit.', 'error');
+        return;
+      }
+      const nextKit: BrandKit = {
+        ...brandKit,
+        colors: [...brandKit.colors, clean],
+        updatedAt: Date.now(),
+      };
+      setBrandKit(nextKit);
+      void saveLocalBrandKit(nextKit);
+      if (authUser) {
+        void saveCloudBrandKit(authUser.uid, nextKit).catch(() => {});
+      }
+      showToast(`Warna ${clean} disimpan ke Brand Kit.`);
+    },
+    [authUser, brandKit, showToast]
+  );
+
+  const handleInsertBrandLogo = useCallback(
+    (logoSrc: string, naturalWidth: number, naturalHeight: number, name: string) => {
+      const maxDim = Math.min(canvas.width, canvas.height) * 0.22;
+      const ratio = Math.min(maxDim / Math.max(1, naturalWidth), maxDim / Math.max(1, naturalHeight), 1);
+      const width = Math.max(48, Math.round(naturalWidth * ratio));
+      const height = Math.max(48, Math.round(naturalHeight * ratio));
+
+      const imgLayer: ImageLayer = {
+        id: makeLayerId('img'),
+        type: 'image',
+        name: name || 'Logo Brand',
+        src: logoSrc,
+        naturalWidth,
+        naturalHeight,
+        x: Math.round((canvas.width - width) / 2),
+        y: Math.round((canvas.height - height) / 2),
+        width,
+        height,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        cornerRadius: 0,
+        frameShape: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        hue: 0,
+        blur: 0,
+        grayscale: false,
+        flipX: false,
+        flipY: false,
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'none',
+      };
+      pushUndo();
+      setActiveLayers((prev) => [...prev, imgLayer]);
+      handleSelectLayers([imgLayer.id]);
+      setBrandKitOpen(false);
+      showToast('Logo brand ditambahkan ke kanvas.');
+    },
+    [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
 
   // Add Text Preset
@@ -1426,7 +1837,7 @@ export default function App() {
     document.body.removeChild(link);
   };
 
-  // Export PNG / JPG / WebP (Active Slide or All Slides)
+  // Export PNG / JPG / WebP (Active Slide, Separate Files, ZIP Archive, or Multi-page PDF)
   const handleExport = useCallback(
     async (
       { format, quality, scale, transparentBg, scope }: ExportOptions,
@@ -1441,6 +1852,32 @@ export default function App() {
       const ext = format === 'jpeg' ? 'jpg' : format;
 
       if (scope === 'active' || slidesRef.current.length <= 1) {
+        if (scope === 'pdf') {
+          const dataUrl = await stageHandleRef.current.exportToDataUrl({
+            format: format === 'webp' ? 'jpeg' : format,
+            quality: format === 'png' ? 1 : quality,
+            scale,
+            transparentBg: false,
+          });
+          const orientation = canvas.width >= canvas.height ? 'landscape' : 'portrait';
+          const pdf = new jsPDF({
+            orientation,
+            unit: 'px',
+            format: [canvas.width, canvas.height],
+          });
+          pdf.addImage(
+            dataUrl,
+            format === 'png' ? 'PNG' : 'JPEG',
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          );
+          pdf.save(`${safeName}.pdf`);
+          showToast('Desain berhasil diunduh sebagai PDF.');
+          return;
+        }
+
         const dataUrl = await stageHandleRef.current.exportToDataUrl({
           format,
           quality,
@@ -1458,6 +1895,79 @@ export default function App() {
 
       const originalSlideId = activeSlideIdRef.current;
       const allSlides = slidesRef.current;
+
+      if (scope === 'zip') {
+        const zip = new JSZip();
+        for (let i = 0; i < allSlides.length; i++) {
+          const s = allSlides[i];
+          onProgress?.(i + 1, allSlides.length);
+          setActiveSlideId(s.id);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 140)))
+          );
+          const blob = await stageHandleRef.current.exportToBlob({
+            format,
+            quality,
+            scale,
+            transparentBg,
+          });
+          zip.file(
+            `${safeName}-slide-${String(i + 1).padStart(2, '0')}-${s.canvas.width * scale}x${s.canvas.height * scale}.${ext}`,
+            blob
+          );
+        }
+        setActiveSlideId(originalSlideId);
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(zipBlob);
+        triggerDownload(url, `${safeName}-${allSlides.length}-slide.zip`);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+        showToast(`${allSlides.length} slide berhasil dikemas dalam ZIP.`);
+        return;
+      }
+
+      if (scope === 'pdf') {
+        const pdfFormat: 'png' | 'jpeg' = format === 'png' ? 'png' : 'jpeg';
+        const first = allSlides[0].canvas;
+        const pdf = new jsPDF({
+          orientation: first.width >= first.height ? 'landscape' : 'portrait',
+          unit: 'px',
+          format: [first.width, first.height],
+        });
+
+        for (let i = 0; i < allSlides.length; i++) {
+          const s = allSlides[i];
+          onProgress?.(i + 1, allSlides.length);
+          setActiveSlideId(s.id);
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 140)))
+          );
+          const dataUrl = await stageHandleRef.current.exportToDataUrl({
+            format: pdfFormat,
+            quality: pdfFormat === 'png' ? 1 : quality,
+            scale,
+            transparentBg: false,
+          });
+          if (i > 0) {
+            pdf.addPage(
+              [s.canvas.width, s.canvas.height],
+              s.canvas.width >= s.canvas.height ? 'landscape' : 'portrait'
+            );
+          }
+          pdf.addImage(
+            dataUrl,
+            pdfFormat === 'png' ? 'PNG' : 'JPEG',
+            0,
+            0,
+            s.canvas.width,
+            s.canvas.height
+          );
+        }
+        setActiveSlideId(originalSlideId);
+        pdf.save(`${safeName}-${allSlides.length}-slide.pdf`);
+        showToast(`Carousel ${allSlides.length} slide diunduh sebagai PDF.`);
+        return;
+      }
+
       for (let i = 0; i < allSlides.length; i++) {
         const s = allSlides[i];
         onProgress?.(i + 1, allSlides.length);
@@ -1539,12 +2049,34 @@ export default function App() {
         handleDuplicateSelected();
         return;
       }
+      if (mod && e.key.toLowerCase() === 'c' && selectedLayerIds.length > 0) {
+        e.preventDefault();
+        handleCopyLayers();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'x' && selectedLayerIds.length > 0) {
+        e.preventDefault();
+        handleCutLayers();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'v' && clipboardLayers.length > 0) {
+        e.preventDefault();
+        handlePasteLayers();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroupSelected();
+        else handleGroupSelected();
+        return;
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerIds.length > 0) {
         e.preventDefault();
         handleDeleteSelected();
         return;
       }
       if (e.key === 'Escape') {
+        setContextMenu(null);
         handleSelectLayers([]);
         return;
       }
@@ -1567,11 +2099,17 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    clipboardLayers.length,
+    handleCopyLayers,
+    handleCutLayers,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handleGroupSelected,
+    handlePasteLayers,
     handleRedo,
     handleSelectLayers,
     handleUndo,
+    handleUngroupSelected,
     handleUpdateLayerLocal,
     selectedLayerIds,
   ]);
@@ -1754,6 +2292,26 @@ export default function App() {
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => setProjectsOpen(true)}
+            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title="Galeri Proyek Tersimpan"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[#A3E635]" />
+            <span className="hidden md:inline">Proyek</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBrandKitOpen(true)}
+            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title="Brand Kit (Warna, Font & Logo)"
+          >
+            <Palette className="w-3.5 h-3.5 text-[#A3E635]" />
+            <span className="hidden md:inline">Brand</span>
+          </button>
+
           {authUser ? (
             <div className="flex items-center gap-1 h-8 pl-1.5 pr-1 rounded-lg bg-[#1A1F1A] border border-[#242C24] shrink-0">
               {authUser.photoURL ? (
@@ -1788,7 +2346,7 @@ export default function App() {
               onClick={handleSignInGoogle}
               disabled={authBusy}
               className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-50 text-xs font-medium text-[#A3E635] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              title="Masuk Google untuk sinkronisasi elemen & template lintas perangkat"
+              title="Masuk Google untuk sinkronisasi elemen, template & proyek lintas perangkat"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Masuk</span>
@@ -1798,11 +2356,11 @@ export default function App() {
           <button
             type="button"
             onClick={handleResetCanvas}
-            className="h-8 px-2 lg:px-3 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             title="Kanvas Baru (hapus draf)"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Kanvas Baru</span>
+            <span className="hidden xl:inline">Baru</span>
           </button>
 
           <button
@@ -1866,6 +2424,9 @@ export default function App() {
           onToggleLock={handleToggleLock}
           onMoveLayer={handleMoveLayer}
           onReorderLayer={handleReorderLayer}
+          onRenameLayer={handleRenameLayer}
+          onGroupSelected={handleGroupSelected}
+          onUngroupSelected={handleUngroupSelected}
           onDuplicateLayer={handleDuplicateLayer}
           onDeleteLayer={handleDeleteLayer}
         />
@@ -1902,6 +2463,7 @@ export default function App() {
             onFitZoom={handleFitZoom}
             onToggleGrid={() => setShowGrid((prev) => !prev)}
             onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+            onContextMenu={setContextMenu}
           />
 
           <SlideDeckBar
@@ -1919,11 +2481,14 @@ export default function App() {
         {/* Desktop Right Inspector */}
         <RightInspector
           canvas={canvas}
+          slideCount={slides.length}
           selectedLayers={selectedLayers}
           fonts={fonts}
           fontsLoading={fontsLoading}
           fontsSource={fontsSource}
+          brandKit={brandKit}
           onUpdateCanvas={handleUpdateCanvas}
+          onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
           onUpdateLayer={handleCommitLayerUpdate}
           onUpdateLayerLive={handleUpdateLayerLive}
           onAlignSelection={handleAlignSelection}
@@ -1933,6 +2498,10 @@ export default function App() {
           onSendToBack={handleSendToBack}
           onFitImageToCanvas={handleFitImageToCanvas}
           onBatchOpacity={handleBatchOpacity}
+          onSaveCustomSwatch={handleSaveCustomSwatch}
+          onGroupSelected={handleGroupSelected}
+          onUngroupSelected={handleUngroupSelected}
+          onOpenBrandKit={() => setBrandKitOpen(true)}
         />
       </div>
 
@@ -2049,6 +2618,9 @@ export default function App() {
                 onToggleLock={handleToggleLock}
                 onMoveLayer={handleMoveLayer}
                 onReorderLayer={handleReorderLayer}
+                onRenameLayer={handleRenameLayer}
+                onGroupSelected={handleGroupSelected}
+                onUngroupSelected={handleUngroupSelected}
                 onDuplicateLayer={handleDuplicateLayer}
                 onDeleteLayer={handleDeleteLayer}
               />
@@ -2059,11 +2631,14 @@ export default function App() {
                 mobileMode
                 onClose={() => setMobileSheet(null)}
                 canvas={canvas}
+                slideCount={slides.length}
                 selectedLayers={selectedLayers}
                 fonts={fonts}
                 fontsLoading={fontsLoading}
                 fontsSource={fontsSource}
+                brandKit={brandKit}
                 onUpdateCanvas={handleUpdateCanvas}
+                onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
                 onUpdateLayer={handleCommitLayerUpdate}
                 onUpdateLayerLive={handleUpdateLayerLive}
                 onAlignSelection={handleAlignSelection}
@@ -2073,6 +2648,10 @@ export default function App() {
                 onSendToBack={handleSendToBack}
                 onFitImageToCanvas={handleFitImageToCanvas}
                 onBatchOpacity={handleBatchOpacity}
+                onSaveCustomSwatch={handleSaveCustomSwatch}
+                onGroupSelected={handleGroupSelected}
+                onUngroupSelected={handleUngroupSelected}
+                onOpenBrandKit={() => setBrandKitOpen(true)}
               />
             )}
           </div>
@@ -2124,6 +2703,73 @@ export default function App() {
         layers={layers}
         cloudConnected={Boolean(authUser)}
         onSave={handleSaveCustomTemplate}
+      />
+
+      {/* PROJECTS GALLERY MODAL */}
+      <ProjectsModal
+        open={projectsOpen}
+        onClose={() => setProjectsOpen(false)}
+        projects={projects}
+        activeProjectId={activeProjectId}
+        activeTitle={title}
+        loading={projectsLoading}
+        saving={projectsSaving}
+        cloudConnected={Boolean(authUser)}
+        onSaveCurrent={handleSaveProject}
+        onOpenProject={handleOpenProject}
+        onRenameProject={handleRenameProject}
+        onDeleteProject={handleDeleteProject}
+        onNewProject={async () => {
+          await handleResetCanvas();
+          setProjectsOpen(false);
+        }}
+        onSignInGoogle={handleSignInGoogle}
+      />
+
+      {/* BRAND KIT MODAL */}
+      <BrandKitModal
+        open={brandKitOpen}
+        onClose={() => setBrandKitOpen(false)}
+        brandKit={brandKit}
+        fonts={fonts}
+        fontsLoading={fontsLoading}
+        fontsSource={fontsSource}
+        cloudConnected={Boolean(authUser)}
+        onSaveBrandKit={handleSaveBrandKit}
+        onInsertLogo={handleInsertBrandLogo}
+      />
+
+      {/* CANVAS RIGHT-CLICK CONTEXT MENU */}
+      <CanvasContextMenu
+        menu={contextMenu}
+        selectedCount={selectedLayers.length}
+        canGroup={selectedLayers.length >= 2}
+        canUngroup={selectedLayers.some((l) => Boolean(l.groupId))}
+        hasClipboard={clipboardLayers.length > 0}
+        isLocked={selectedLayers.length === 1 ? Boolean(selectedLayers[0].locked) : false}
+        onClose={() => setContextMenu(null)}
+        onCopy={handleCopyLayers}
+        onCut={handleCutLayers}
+        onPaste={handlePasteLayers}
+        onDuplicate={handleDuplicateSelected}
+        onGroup={handleGroupSelected}
+        onUngroup={handleUngroupSelected}
+        onBringForward={() => {
+          if (selectedLayerIds.length > 0) handleMoveLayer(selectedLayerIds[0], 'up');
+        }}
+        onSendBackward={() => {
+          if (selectedLayerIds.length > 0) handleMoveLayer(selectedLayerIds[0], 'down');
+        }}
+        onBringToFront={() => {
+          if (selectedLayerIds.length > 0) handleBringToFront(selectedLayerIds[0]);
+        }}
+        onSendToBack={() => {
+          if (selectedLayerIds.length > 0) handleSendToBack(selectedLayerIds[0]);
+        }}
+        onToggleLock={() => {
+          if (selectedLayerIds.length === 1) handleToggleLock(selectedLayerIds[0]);
+        }}
+        onDelete={handleDeleteSelected}
       />
 
       {/* TOAST */}

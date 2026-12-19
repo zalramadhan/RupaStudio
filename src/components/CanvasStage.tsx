@@ -86,6 +86,7 @@ interface CanvasStageProps {
   onFitZoom: () => void;
   onToggleGrid: () => void;
   onToggleSafeZones: () => void;
+  onContextMenu?: (pos: { x: number; y: number; targetLayerId: string | null }) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,6 +1122,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onFitZoom,
       onToggleGrid,
       onToggleSafeZones,
+      onContextMenu,
     },
     ref
   ) => {
@@ -1365,6 +1367,18 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             height={displayH}
             scaleX={zoom}
             scaleY={zoom}
+            onContextMenu={(e) => {
+              e.evt.preventDefault();
+              const clickedEmpty =
+                e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
+              if (clickedEmpty) {
+                onContextMenu?.({
+                  x: e.evt.clientX,
+                  y: e.evt.clientY,
+                  targetLayerId: null,
+                });
+              }
+            }}
             onMouseDown={(e) => {
               const clickedEmpty =
                 e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
@@ -1450,6 +1464,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               {layers.map((layer) => {
                 if (!layer.visible) return null;
 
+                const expandGroupIds = (id: string): string[] => {
+                  if (!layer.groupId) return [id];
+                  return layers
+                    .filter((l) => l.groupId === layer.groupId && l.visible)
+                    .map((l) => l.id);
+                };
+
                 const commonProps = {
                   id: layer.id,
                   x: layer.x,
@@ -1462,19 +1483,31 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     if (e.evt.shiftKey) {
                       onToggleSelectLayer(layer.id);
                     } else if (!selectedLayerIds.includes(layer.id)) {
-                      onSelectLayers([layer.id]);
+                      onSelectLayers(expandGroupIds(layer.id));
                     }
                   },
                   onTap: (e: Konva.KonvaEventObject<Event>) => {
                     e.cancelBubble = true;
-                    onSelectLayers([layer.id]);
+                    onSelectLayers(expandGroupIds(layer.id));
+                  },
+                  onContextMenu: (e: Konva.KonvaEventObject<PointerEvent>) => {
+                    e.evt.preventDefault();
+                    e.cancelBubble = true;
+                    if (!selectedLayerIds.includes(layer.id)) {
+                      onSelectLayers(expandGroupIds(layer.id));
+                    }
+                    onContextMenu?.({
+                      x: e.evt.clientX,
+                      y: e.evt.clientY,
+                      targetLayerId: layer.id,
+                    });
                   },
                   onDragStart: () => {
                     dragStartSnapshotRef.current = layers.map((l) => ({ ...l }));
                     const startPositions = new Map<string, { x: number; y: number }>();
                     const activeIds = selectedLayerIds.includes(layer.id)
                       ? selectedLayerIds
-                      : [layer.id];
+                      : expandGroupIds(layer.id);
                     for (const id of activeIds) {
                       const found = layers.find((l) => l.id === id);
                       if (found) startPositions.set(id, { x: found.x, y: found.y });
@@ -1490,7 +1523,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
                     const activeIds = selectedLayerIds.includes(layer.id)
                       ? selectedLayerIds
-                      : [layer.id];
+                      : expandGroupIds(layer.id);
 
                     const bypassSnap = Boolean(e.evt && 'altKey' in e.evt && e.evt.altKey);
 
@@ -1567,7 +1600,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
                     const activeIds = selectedLayerIds.includes(layer.id)
                       ? selectedLayerIds
-                      : [layer.id];
+                      : expandGroupIds(layer.id);
                     const origin = multiDragStartPosRef.current.get(layer.id);
 
                     if (activeIds.length > 1 && origin) {

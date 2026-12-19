@@ -29,6 +29,10 @@ import {
   BookmarkPlus,
   Cloud,
   HardDrive,
+  Group,
+  Ungroup,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -90,6 +94,9 @@ interface LeftSidebarProps {
   onToggleLock: (id: string) => void;
   onMoveLayer: (id: string, direction: 'up' | 'down') => void;
   onReorderLayer: (fromLayerIndex: number, toLayerIndex: number) => void;
+  onRenameLayer: (id: string, name: string) => void;
+  onGroupSelected: () => void;
+  onUngroupSelected: () => void;
   onDuplicateLayer: (id: string) => void;
   onDeleteLayer: (id: string) => void;
 }
@@ -163,6 +170,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onToggleLock,
   onMoveLayer,
   onReorderLayer,
+  onRenameLayer,
+  onGroupSelected,
+  onUngroupSelected,
   onDuplicateLayer,
   onDeleteLayer,
 }) => {
@@ -172,6 +182,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [customH, setCustomH] = useState(String(canvas.height));
   const [dragTopIdx, setDragTopIdx] = useState<number | null>(null);
   const [dropTopIdx, setDropTopIdx] = useState<number | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   React.useEffect(() => {
     setCustomW(String(canvas.width));
@@ -799,18 +811,46 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               ) : (
                 <>
+                  {selectedLayerIds.length >= 1 && (
+                    <div className="flex items-center gap-1.5 pb-1">
+                      {selectedLayerIds.length >= 2 && (
+                        <button
+                          type="button"
+                          onClick={onGroupSelected}
+                          className="flex-1 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Group className="w-3 h-3" />
+                          Grup ({selectedLayerIds.length})
+                        </button>
+                      )}
+                      {layers.some((l) => selectedLayerIds.includes(l.id) && l.groupId) && (
+                        <button
+                          type="button"
+                          onClick={onUngroupSelected}
+                          className="flex-1 h-7 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Ungroup className="w-3 h-3" />
+                          Pisahkan Grup
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <p className="text-[10px] text-[#637061] pb-1">
-                    Seret ikon pegangan untuk mengatur urutan. Tahan Shift saat klik untuk multi-pilih.
+                    Klik dua kali nama untuk ubah nama. Seret pegangan untuk ubah urutan.
                   </p>
                   {layersTopToBottom.map((layer, topIdx) => {
                     const isSelected = selectedLayerIds.includes(layer.id);
                     const isDragging = dragTopIdx === topIdx;
                     const isDropTarget =
                       dragTopIdx !== null && dropTopIdx === topIdx && dragTopIdx !== topIdx;
+                    const isRenaming = renamingId === layer.id;
+                    const displayLabel =
+                      layer.name || (layer.type === 'text' ? layer.text.replace(/\n/g, ' ') : layer.type);
+
                     return (
                       <div
                         key={layer.id}
-                        draggable
+                        draggable={!isRenaming}
                         onDragStart={(e) => {
                           setDragTopIdx(topIdx);
                           e.dataTransfer.effectAllowed = 'move';
@@ -863,91 +903,157 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           {layer.type === 'star' && <Star className="w-3.5 h-3.5" />}
                           {layer.type === 'badge' && <BadgeCheck className="w-3.5 h-3.5" />}
                         </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs text-[#F3F6F1] truncate">
-                            {layer.type === 'text' ? layer.text.replace(/\n/g, ' ') : layer.name}
+                        <div
+                          className="min-w-0 flex-1"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            setRenamingId(layer.id);
+                            setRenameDraft(displayLabel);
+                          }}
+                        >
+                          {isRenaming ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const nextName = renameDraft.trim();
+                                if (nextName) onRenameLayer(layer.id, nextName.slice(0, 60));
+                                setRenamingId(null);
+                              }}
+                              className="flex items-center gap-1"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                autoFocus
+                                maxLength={60}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onBlur={() => {
+                                  const nextName = renameDraft.trim();
+                                  if (nextName) onRenameLayer(layer.id, nextName.slice(0, 60));
+                                  setRenamingId(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') setRenamingId(null);
+                                }}
+                                className="w-full h-6 px-1.5 rounded bg-[#090B09] border border-[#84CC16] text-[11px] text-[#F3F6F1] outline-none"
+                              />
+                              <button
+                                type="submit"
+                                className="p-0.5 text-[#A3E635] cursor-pointer"
+                                aria-label="Simpan nama layer"
+                              >
+                                <Check className="w-3 h-3" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="flex items-center gap-1 min-w-0">
+                              <div className="text-xs text-[#F3F6F1] truncate">{displayLabel}</div>
+                              {layer.groupId && (
+                                <Group
+                                  className="w-3 h-3 text-[#A3E635]/80 shrink-0"
+                                  aria-label="Dalam grup"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        {!isRenaming && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingId(layer.id);
+                                setRenameDraft(displayLabel);
+                              }}
+                              className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
+                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                              }`}
+                              title="Ubah nama layer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onMoveLayer(layer.id, 'up');
+                              }}
+                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                              title="Naikkan layer"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onMoveLayer(layer.id, 'down');
+                              }}
+                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                              title="Turunkan layer"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleVisibility(layer.id);
+                              }}
+                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                              title={layer.visible ? 'Sembunyikan' : 'Tampilkan'}
+                            >
+                              {layer.visible ? (
+                                <Eye className="w-3 h-3" />
+                              ) : (
+                                <EyeOff className="w-3 h-3 text-[#F59E0B]" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onToggleLock(layer.id);
+                              }}
+                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                              title={layer.locked ? 'Buka kunci' : 'Kunci layer'}
+                            >
+                              {layer.locked ? (
+                                <Lock className="w-3 h-3 text-[#F59E0B]" />
+                              ) : (
+                                <Unlock className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDuplicateLayer(layer.id);
+                              }}
+                              className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
+                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                              }`}
+                              title="Duplikat"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteLayer(layer.id);
+                              }}
+                              className={`p-1 text-[#637061] hover:text-[#EF4444] cursor-pointer ${
+                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                              }`}
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onMoveLayer(layer.id, 'up');
-                            }}
-                            className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                            title="Naikkan layer"
-                          >
-                            <ArrowUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onMoveLayer(layer.id, 'down');
-                            }}
-                            className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                            title="Turunkan layer"
-                          >
-                            <ArrowDown className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleVisibility(layer.id);
-                            }}
-                            className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                            title={layer.visible ? 'Sembunyikan' : 'Tampilkan'}
-                          >
-                            {layer.visible ? (
-                              <Eye className="w-3 h-3" />
-                            ) : (
-                              <EyeOff className="w-3 h-3 text-[#F59E0B]" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleLock(layer.id);
-                            }}
-                            className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                            title={layer.locked ? 'Buka kunci' : 'Kunci layer'}
-                          >
-                            {layer.locked ? (
-                              <Lock className="w-3 h-3 text-[#F59E0B]" />
-                            ) : (
-                              <Unlock className="w-3 h-3" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDuplicateLayer(layer.id);
-                            }}
-                            className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
-                              mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
-                            }`}
-                            title="Duplikat"
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteLayer(layer.id);
-                            }}
-                            className={`p-1 text-[#637061] hover:text-[#EF4444] cursor-pointer ${
-                              mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
-                            }`}
-                            title="Hapus"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
+                        )}
                       </div>
                     );
                   })}

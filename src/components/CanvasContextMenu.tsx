@@ -1,0 +1,190 @@
+import React, { useEffect, useRef } from 'react';
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
+  ClipboardPaste,
+  Copy,
+  Group,
+  Lock,
+  Scissors,
+  Trash2,
+  Ungroup,
+  Unlock,
+} from 'lucide-react';
+
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  targetLayerId: string | null;
+}
+
+interface CanvasContextMenuProps {
+  menu: ContextMenuState | null;
+  selectedCount: number;
+  canGroup: boolean;
+  canUngroup: boolean;
+  hasClipboard: boolean;
+  isLocked: boolean;
+  onClose: () => void;
+  onCopy: () => void;
+  onCut: () => void;
+  onPaste: () => void;
+  onDuplicate: () => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onBringForward: () => void;
+  onSendBackward: () => void;
+  onBringToFront: () => void;
+  onSendToBack: () => void;
+  onToggleLock: () => void;
+  onDelete: () => void;
+}
+
+export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
+  menu,
+  selectedCount,
+  canGroup,
+  canUngroup,
+  hasClipboard,
+  isLocked,
+  onClose,
+  onCopy,
+  onCut,
+  onPaste,
+  onDuplicate,
+  onGroup,
+  onUngroup,
+  onBringForward,
+  onSendBackward,
+  onBringToFront,
+  onSendToBack,
+  onToggleLock,
+  onDelete,
+}) => {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menu, onClose]);
+
+  if (!menu) return null;
+
+  const menuW = 208;
+  const menuH = selectedCount > 0 ? 330 : 60;
+  const left = Math.min(menu.x, window.innerWidth - menuW - 8);
+  const top = Math.min(menu.y, window.innerHeight - menuH - 8);
+
+  const run = (fn: () => void) => {
+    fn();
+    onClose();
+  };
+
+  return (
+    <div
+      ref={menuRef}
+      style={{ left: Math.max(8, left), top: Math.max(8, top), width: menuW }}
+      className="fixed z-50 rounded-xl bg-[#131713] border border-[#2D382B] shadow-[0_18px_50px_rgba(0,0,0,0.75)] py-1.5 text-xs text-[#E3E9E0]"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {selectedCount > 0 && (
+        <>
+          <MenuItem icon={Copy} label="Salin" hint="Ctrl+C" onClick={() => run(onCopy)} />
+          <MenuItem icon={Scissors} label="Potong" hint="Ctrl+X" onClick={() => run(onCut)} />
+        </>
+      )}
+      <MenuItem
+        icon={ClipboardPaste}
+        label="Tempel"
+        hint="Ctrl+V"
+        disabled={!hasClipboard}
+        onClick={() => run(onPaste)}
+      />
+      {selectedCount > 0 && (
+        <>
+          <MenuItem icon={Copy} label="Duplikat" hint="Ctrl+D" onClick={() => run(onDuplicate)} />
+          <Divider />
+          {canGroup && (
+            <MenuItem icon={Group} label="Grup Layer" hint="Ctrl+G" onClick={() => run(onGroup)} />
+          )}
+          {canUngroup && (
+            <MenuItem
+              icon={Ungroup}
+              label="Pisahkan Grup"
+              hint="Ctrl+Shift+G"
+              onClick={() => run(onUngroup)}
+            />
+          )}
+          {(canGroup || canUngroup) && <Divider />}
+          {selectedCount === 1 && (
+            <>
+              <MenuItem icon={ArrowUpToLine} label="Ke Depan" onClick={() => run(onBringToFront)} />
+              <MenuItem icon={ArrowUp} label="Naik 1 Layer" onClick={() => run(onBringForward)} />
+              <MenuItem icon={ArrowDown} label="Turun 1 Layer" onClick={() => run(onSendBackward)} />
+              <MenuItem icon={ArrowDownToLine} label="Ke Belakang" onClick={() => run(onSendToBack)} />
+              <Divider />
+              <MenuItem
+                icon={isLocked ? Unlock : Lock}
+                label={isLocked ? 'Buka Kunci' : 'Kunci Layer'}
+                onClick={() => run(onToggleLock)}
+              />
+            </>
+          )}
+          <Divider />
+          <MenuItem
+            icon={Trash2}
+            label={selectedCount > 1 ? `Hapus (${selectedCount})` : 'Hapus'}
+            hint="Del"
+            danger
+            onClick={() => run(onDelete)}
+          />
+        </>
+      )}
+    </div>
+  );
+};
+
+const Divider = () => <div className="my-1 border-t border-[#242C24]" />;
+
+const MenuItem: React.FC<{
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  hint?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}> = ({ icon: Icon, label, hint, danger, disabled, onClick }) => (
+  <button
+    type="button"
+    disabled={disabled}
+    onClick={onClick}
+    className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left transition-colors ${
+      disabled
+        ? 'opacity-35 cursor-not-allowed'
+        : danger
+          ? 'text-[#FCA5A5] hover:bg-[#2A1619] cursor-pointer'
+          : 'hover:bg-[#1E251E] hover:text-[#A3E635] cursor-pointer'
+    }`}
+  >
+    <span className="inline-flex items-center gap-2">
+      <Icon className="w-3.5 h-3.5" />
+      {label}
+    </span>
+    {hint && <span className="text-[10px] font-mono text-[#637061]">{hint}</span>}
+  </button>
+);

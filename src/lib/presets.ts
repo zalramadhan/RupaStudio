@@ -76,12 +76,14 @@ export interface SamplePhoto {
   height: number;
 }
 
+const ASSET_BASE = import.meta.env.BASE_URL || './';
+
 export const SAMPLE_PHOTOS: SamplePhoto[] = [
   {
     id: 'sample-coffee',
     title: 'Kopi Pour-Over Editorial',
     category: 'Kuliner',
-    src: '/src/assets/images/sample_coffee_editorial_1797672185038.jpg',
+    src: `${ASSET_BASE}src/assets/images/sample_coffee_editorial_1797672185038.jpg`,
     width: 1200,
     height: 900,
   },
@@ -89,7 +91,7 @@ export const SAMPLE_PHOTOS: SamplePhoto[] = [
     id: 'sample-fashion',
     title: 'Potret Studio Beton',
     category: 'Fashion',
-    src: '/src/assets/images/sample_fashion_portrait_1797672184875.jpg',
+    src: `${ASSET_BASE}src/assets/images/sample_fashion_portrait_1797672184875.jpg`,
     width: 900,
     height: 1200,
   },
@@ -97,7 +99,7 @@ export const SAMPLE_PHOTOS: SamplePhoto[] = [
     id: 'sample-skincare',
     title: 'Botol Serum Amber',
     category: 'Produk',
-    src: '/src/assets/images/sample_product_skincare_1797672184427.jpg',
+    src: `${ASSET_BASE}src/assets/images/sample_product_skincare_1797672184427.jpg`,
     width: 1080,
     height: 1080,
   },
@@ -105,7 +107,7 @@ export const SAMPLE_PHOTOS: SamplePhoto[] = [
     id: 'sample-arch',
     title: 'Paviliun Senja Biru',
     category: 'Arsitektur',
-    src: '/src/assets/images/sample_architecture_night_1797672184224.jpg',
+    src: `${ASSET_BASE}src/assets/images/sample_architecture_night_1797672184224.jpg`,
     width: 1600,
     height: 900,
   },

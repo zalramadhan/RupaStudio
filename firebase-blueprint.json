@@ -175,6 +175,80 @@
         }
       },
       "required": ["ownerId", "index", "data", "createdAt"]
+    },
+    "ProjectDoc": {
+      "title": "ProjectDoc",
+      "description": "Metadata and compact preview thumbnail for a saved multi-slide design project.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slideCount": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "thumbnailDataUrl": { "type": "string", "maxLength": 180000 },
+        "activeSlideId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "slideCount",
+        "width",
+        "height",
+        "thumbnailDataUrl",
+        "activeSlideId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectSlideDoc": {
+      "title": "ProjectSlideDoc",
+      "description": "Individual slide payload for a saved project with image data URLs replaced by asset keys when large.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "canvas": { "type": "object" },
+        "layersJson": { "type": "string", "maxLength": 550000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "order", "name", "canvas", "layersJson", "updatedAt"]
+    },
+    "ProjectAssetChunkDoc": {
+      "title": "ProjectAssetChunkDoc",
+      "description": "Ordered base64 data URL chunk for an embedded image used in a saved project.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assetKey": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "index": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 240000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "assetKey", "index", "data", "createdAt"]
+    },
+    "BrandKitDoc": {
+      "title": "BrandKitDoc",
+      "description": "Saved brand identity palette, primary/secondary fonts, and compact logo data URL.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "brandName": { "type": "string", "maxLength": 60 },
+        "colors": { "type": "array", "description": "Hex color swatches (max 24)." },
+        "primaryFont": { "type": "string", "maxLength": 80 },
+        "secondaryFont": { "type": "string", "maxLength": 80 },
+        "logoSrc": { "type": "string", "maxLength": 240000 },
+        "logoWidth": { "type": "number" },
+        "logoHeight": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "brandName", "colors", "primaryFont", "secondaryFont", "logoSrc", "updatedAt"]
     }
   },
   "firestore": {
@@ -189,6 +263,22 @@
     "/users/{userId}/elements/{elementId}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/ElementChunkDoc" },
       "description": "Ordered data URL chunks for a parent saved element belonging to userId."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectDoc" },
+      "description": "Private saved design project metadata belonging to userId."
+    },
+    "/users/{userId}/projects/{projectId}/slides/{slideId}": {
+      "schema": { "$ref": "#/entities/ProjectSlideDoc" },
+      "description": "Slides inside a private saved project."
+    },
+    "/users/{userId}/projects/{projectId}/assets/{chunkId}": {
+      "schema": { "$ref": "#/entities/ProjectAssetChunkDoc" },
+      "description": "Chunked image assets referenced by slides inside a saved project."
+    },
+    "/users/{userId}/brandKit/{kitId}": {
+      "schema": { "$ref": "#/entities/BrandKitDoc" },
+      "description": "Private Brand Kit document (default) belonging to userId."
     }
   }
 }

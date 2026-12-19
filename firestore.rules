@@ -55,6 +55,17 @@ service cloud.firestore {
         && grad.angle >= 0 && grad.angle <= 360;
     }
 
+    function isValidCanvasMap(canvas) {
+      return canvas is map
+        && canvas.keys().hasAll(['width', 'height', 'presetId', 'backgroundColor', 'backgroundGradient'])
+        && canvas.keys().hasOnly(['width', 'height', 'presetId', 'backgroundColor', 'backgroundGradient'])
+        && (canvas.width is int || canvas.width is float) && canvas.width >= 200 && canvas.width <= 4096
+        && (canvas.height is int || canvas.height is float) && canvas.height >= 200 && canvas.height <= 4096
+        && canvas.presetId is string && canvas.presetId.size() <= 64
+        && canvas.backgroundColor is string && canvas.backgroundColor.size() >= 4 && canvas.backgroundColor.size() <= 32
+        && isValidGradient(canvas.backgroundGradient);
+    }
+
     function isValidCustomTemplate(data, userId, templateId) {
       return data.keys().hasAll([
           'id',
@@ -159,6 +170,102 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidProject(data, userId, projectId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'slideCount',
+          'width',
+          'height',
+          'thumbnailDataUrl',
+          'activeSlideId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'slideCount',
+          'width',
+          'height',
+          'thumbnailDataUrl',
+          'activeSlideId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == projectId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.slideCount is int && data.slideCount >= 1 && data.slideCount <= 30
+        && (data.width is int || data.width is float) && data.width >= 200 && data.width <= 4096
+        && (data.height is int || data.height is float) && data.height >= 200 && data.height <= 4096
+        && data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 180000
+        && data.activeSlideId is string && data.activeSlideId.size() >= 1 && data.activeSlideId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectSlide(data, userId, slideId) {
+      return data.keys().hasAll(['id', 'ownerId', 'order', 'name', 'canvas', 'layersJson', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'order', 'name', 'canvas', 'layersJson', 'updatedAt'])
+        && data.id is string && isValidId(data.id) && data.id == slideId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.order is int && data.order >= 0 && data.order < 30
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidCanvasMap(data.canvas)
+        && data.layersJson is string && data.layersJson.size() <= 550000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectAssetChunk(data, userId) {
+      return data.keys().hasAll(['ownerId', 'assetKey', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'assetKey', 'index', 'data', 'createdAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.assetKey is string && data.assetKey.size() >= 1 && data.assetKey.size() <= 80
+        && data.index is int && data.index >= 0 && data.index < 12
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 240000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBrandKit(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'brandName',
+          'colors',
+          'primaryFont',
+          'secondaryFont',
+          'logoSrc',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'brandName',
+          'colors',
+          'primaryFont',
+          'secondaryFont',
+          'logoSrc',
+          'logoWidth',
+          'logoHeight',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.brandName is string && data.brandName.size() <= 60
+        && data.colors is list && data.colors.size() <= 24
+        && (data.colors.size() == 0 || (data.colors[0] is string && data.colors[0].size() <= 32))
+        && data.primaryFont is string && data.primaryFont.size() <= 80
+        && data.secondaryFont is string && data.secondaryFont.size() <= 80
+        && data.logoSrc is string && data.logoSrc.size() <= 240000
+        && (!('logoWidth' in data) || ((data.logoWidth is int || data.logoWidth is float) && data.logoWidth >= 0 && data.logoWidth <= 4096))
+        && (!('logoHeight' in data) || ((data.logoHeight is int || data.logoHeight is float) && data.logoHeight >= 0 && data.logoHeight <= 4096))
+        && data.updatedAt is timestamp;
+    }
+
     match /users/{userId}/templates/{templateId} {
       allow get: if isOwner(userId) && isValidId(userId) && isValidId(templateId);
       allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
@@ -234,6 +341,96 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId)/elements/$(elementId))
           && get(/databases/$(database)/documents/users/$(userId)/elements/$(elementId)).data.ownerId == request.auth.uid;
       }
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId, projectId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId, projectId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+
+      match /slides/{slideId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(slideId)
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow create, update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(slideId)
+          && isValidProjectSlide(incoming(), userId, slideId)
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(slideId)
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+
+      match /assets/{chunkId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(chunkId)
+          && isValidProjectAssetChunk(incoming(), userId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(projectId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(projectId))
+          && get(/databases/$(database)/documents/users/$(userId)/projects/$(projectId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    match /users/{userId}/brandKit/{kitId} {
+      allow get: if isOwner(userId) && isValidId(userId) && kitId == 'default';
+      allow list: if false;
+      allow create, update: if isOwner(userId)
+        && isValidId(userId)
+        && kitId == 'default'
+        && isValidBrandKit(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isOwner(userId) && isValidId(userId) && kitId == 'default';
     }
   }
 }

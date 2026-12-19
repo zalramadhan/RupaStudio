@@ -7,7 +7,7 @@ export interface ExportOptions {
   quality: number;
   scale: 1 | 2 | 3;
   transparentBg: boolean;
-  scope: 'active' | 'all';
+  scope: 'active' | 'all' | 'zip' | 'pdf';
 }
 
 interface ExportModalProps {
@@ -38,7 +38,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [quality, setQuality] = useState(0.92);
   const [scale, setScale] = useState<1 | 2 | 3>(1);
   const [transparentBg, setTransparentBg] = useState(false);
-  const [scope, setScope] = useState<'active' | 'all'>('active');
+  const [scope, setScope] = useState<'active' | 'all' | 'zip' | 'pdf'>('active');
   const [exporting, setExporting] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
@@ -221,28 +221,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-[#CBD5C8]">Cakupan Slide</span>
               <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setScope('active')}
-                  className={`h-8 rounded-lg border text-xs transition-colors cursor-pointer ${
-                    scope === 'active'
-                      ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635] font-medium'
-                      : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  Slide Aktif (#{activeSlideIndex + 1})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScope('all')}
-                  className={`h-8 rounded-lg border text-xs transition-colors cursor-pointer ${
-                    scope === 'all'
-                      ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635] font-medium'
-                      : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  Semua Slide ({slideCount})
-                </button>
+                {(
+                  [
+                    ['active', `Slide Aktif (#${activeSlideIndex + 1})`, '1 file saja'],
+                    ['zip', `Semua Slide (ZIP)`, `${slideCount} file dalam 1 arsip`],
+                    ['pdf', `Carousel PDF`, 'Dokumen multi-halaman'],
+                    ['all', `Unduh Terpisah`, `${slideCount} file satu-satu`],
+                  ] as const
+                ).map(([id, lbl, hint]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setScope(id)}
+                    className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      scope === id
+                        ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium leading-tight">{lbl}</div>
+                    <div className="text-[9px] text-[#637061] mt-0.5">{hint}</div>
+                  </button>
+                ))}
               </div>
             </div>
           )}
@@ -289,9 +289,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
-                    {scope === 'all' && slideCount > 1
-                      ? `Unduh ${slideCount} ${format.toUpperCase()}`
-                      : `Unduh ${format.toUpperCase()}`}
+                    {scope === 'zip' && slideCount > 1
+                      ? `Unduh ZIP (${slideCount} slide)`
+                      : scope === 'pdf' && slideCount > 1
+                        ? `Unduh PDF (${slideCount} hal)`
+                        : scope === 'all' && slideCount > 1
+                          ? `Unduh ${slideCount} ${format.toUpperCase()}`
+                          : `Unduh ${format.toUpperCase()}`}
                   </>
                 )}
               </button>
