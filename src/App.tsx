@@ -153,7 +153,7 @@ function computeFitZoom(
   mobilePanelOpen = false
 ): number {
   const isDesktop = window.innerWidth >= 1024;
-  const leftW = isDesktop && leftVisible ? (drawerOpen ? 402 : 62) : 0;
+  const leftW = isDesktop && leftVisible ? (drawerOpen ? 318 : 54) : 0;
   const rightW = isDesktop && rightVisible ? 286 : 0;
   const sidebarW = leftW + rightW;
   const topBarH = isDesktop ? 56 : 52;
@@ -2720,6 +2720,7 @@ export default function App() {
             }}
             drawerOpen={desktopDrawerOpen}
             onToggleDrawer={() => setDesktopDrawerOpen((prev) => !prev)}
+            onHidePanel={() => setLeftPanelVisible(false)}
             canvas={canvas}
             layers={layers}
             selectedLayerIds={selectedLayerIds}

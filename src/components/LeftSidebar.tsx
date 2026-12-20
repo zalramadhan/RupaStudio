@@ -34,6 +34,7 @@ import {
   Pencil,
   Check,
   Sparkles,
+  PanelLeftClose,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -76,6 +77,7 @@ interface LeftSidebarProps {
   drawerOpen?: boolean;
   mobileMode?: boolean;
   onToggleDrawer?: () => void;
+  onHidePanel?: () => void;
   onCloseMobile?: () => void;
   onToggleSafeZones: () => void;
   onToggleGrid: () => void;
@@ -153,6 +155,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   drawerOpen = true,
   mobileMode = false,
   onToggleDrawer,
+  onHidePanel,
   onCloseMobile,
   onToggleSafeZones,
   onToggleGrid,
@@ -238,7 +241,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     >
       {/* Icon Rail (desktop only) */}
       {!mobileMode && (
-        <nav className="w-[62px] shrink-0 border-r border-[#242C24] py-2 flex flex-col items-center gap-1 bg-[#101310]">
+        <nav className="w-[54px] shrink-0 border-r border-[#242C24] py-2 flex flex-col items-center gap-1 bg-[#101310]">
           {RAIL_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id && drawerOpen;
@@ -247,27 +250,40 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleRailClick(item.id)}
-                className={`w-[50px] py-2 rounded-lg flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                className={`w-[44px] py-1.5 rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#84CC16]/15 text-[#A3E635]'
                     : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A]'
                 }`}
               >
-                <Icon className="w-[18px] h-[18px]" />
-                <span className="text-[10px] font-medium whitespace-nowrap">{item.label}</span>
+                <Icon className="w-[17px] h-[17px]" />
+                <span className="text-[9px] font-medium whitespace-nowrap">{item.label}</span>
               </button>
             );
           })}
+
+          {onHidePanel && (
+            <button
+              type="button"
+              onClick={onHidePanel}
+              className="mt-auto w-[44px] py-1.5 rounded-lg flex flex-col items-center justify-center gap-0.5 text-[#7D8C7B] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] transition-colors cursor-pointer"
+              title="Sembunyikan panel kiri (Ctrl+\)"
+              aria-label="Sembunyikan panel kiri"
+            >
+              <PanelLeftClose className="w-[16px] h-[16px]" />
+              <span className="text-[9px] font-medium whitespace-nowrap">Tutup</span>
+            </button>
+          )}
         </nav>
       )}
 
-      {/* Drawer Content (widened to 340px for roomy 2x2 template grid) */}
+      {/* Drawer Content (compact 264px width so canvas gets maximum room) */}
       <div
         className={
           mobileMode
             ? 'w-full h-full flex flex-col overflow-hidden'
             : `h-full flex flex-col overflow-hidden transition-[width,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                drawerOpen ? 'w-[340px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
+                drawerOpen ? 'w-[264px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
               }`
         }
       >
@@ -288,6 +304,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <span className="text-[11px] font-mono tabular-nums text-[#637061]">
                 {layers.length}
               </span>
+            )}
+            {!mobileMode && onHidePanel && (
+              <button
+                type="button"
+                onClick={onHidePanel}
+                className="p-1.5 -mr-1 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+                title="Sembunyikan panel kiri (Ctrl+\)"
+                aria-label="Sembunyikan panel kiri"
+              >
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              </button>
             )}
             {mobileMode && onCloseMobile && (
               <button
