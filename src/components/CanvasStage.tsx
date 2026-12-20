@@ -18,6 +18,7 @@ import {
   Group,
   Star,
   Shape,
+  Path,
 } from 'react-konva';
 import Konva from 'konva';
 import {
@@ -29,16 +30,35 @@ import {
   Maximize,
   Grid3X3,
   Frame,
+  Check,
 } from 'lucide-react';
 import type {
   CanvasConfig,
   CanvasLayer,
+  FieldBlurPin,
+  ImageBlurConfig,
   ImageLayer,
   ShapeLayer,
   TextLayer,
 } from '../types/editor';
 import { loadHtmlImage } from '../lib/imageUtils';
 import { ensureFontsLoaded } from '../lib/googleFonts';
+import {
+  buildFontCss,
+  fitTextLayerBox,
+  getTransformedText,
+  hasAdvancedTextStyling,
+  measureLineGlyphs,
+  measureStyledText,
+  parseKerningPairs,
+} from '../lib/textMetrics';
+import {
+  isBlurConfigActive,
+  makeBlurPinId,
+  normalizeBlurConfig,
+  renderBlurStudioCanvas,
+} from '../lib/blurEngine';
+import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
   computeImageCropRect,
   computeSmartSnap,
@@ -87,6 +107,13 @@ interface CanvasStageProps {
   onToggleGrid: () => void;
   onToggleSafeZones: () => void;
   onContextMenu?: (pos: { x: number; y: number; targetLayerId: string | null }) => void;
+  blurOverlayLayerId?: string | null;
+  activeBlurPinId?: string | null;
+  onSelectBlurPin?: (pinId: string | null) => void;
+  onUpdateBlurConfig?: (layerId: string, config: ImageBlurConfig, live?: boolean) => void;
+  onExitBlurOverlay?: () => void;
+  editTextRequestId?: string | null;
+  onClearEditTextRequest?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -192,16 +219,11 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   }, [layer.src]);
 
   const hue = layer.hue ?? 0;
-
-  const filters = useMemo(() => {
-    const activeFilters: Array<typeof Konva.Filters.Brighten> = [];
-    if (layer.brightness !== 0) activeFilters.push(Konva.Filters.Brighten);
-    if (layer.contrast !== 0) activeFilters.push(Konva.Filters.Contrast);
-    if (layer.saturation !== 0 || hue !== 0) activeFilters.push(Konva.Filters.HSL);
-    if (layer.blur > 0) activeFilters.push(Konva.Filters.Blur);
-    if (layer.grayscale) activeFilters.push(Konva.Filters.Grayscale);
-    return activeFilters;
-  }, [layer.brightness, layer.contrast, layer.saturation, hue, layer.blur, layer.grayscale]);
+  const blurCfg = useMemo(
+    () => normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig }),
+    [layer.blur, layer.blurConfig]
+  );
+  const useStudioBlur = isBlurConfigActive(blurCfg);
 
   const cropRect = useMemo(
     () => computeImageCropRect(layer),
@@ -216,6 +238,45 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     ]
   );
 
+  const flipX = Boolean(layer.flipX);
+  const flipY = Boolean(layer.flipY);
+
+  const studioBlurredCanvas = useMemo(() => {
+    if (!img || !useStudioBlur) return null;
+    try {
+      return renderBlurStudioCanvas(
+        img,
+        cropRect,
+        layer.width,
+        layer.height,
+        blurCfg,
+        flipX,
+        flipY,
+        false
+      );
+    } catch {
+      return null;
+    }
+  }, [
+    img,
+    useStudioBlur,
+    cropRect,
+    layer.width,
+    layer.height,
+    blurCfg,
+    flipX,
+    flipY,
+  ]);
+
+  const filters = useMemo(() => {
+    const activeFilters: Array<typeof Konva.Filters.Brighten> = [];
+    if (layer.brightness !== 0) activeFilters.push(Konva.Filters.Brighten);
+    if (layer.contrast !== 0) activeFilters.push(Konva.Filters.Contrast);
+    if (layer.saturation !== 0 || hue !== 0) activeFilters.push(Konva.Filters.HSL);
+    if (layer.grayscale) activeFilters.push(Konva.Filters.Grayscale);
+    return activeFilters;
+  }, [layer.brightness, layer.contrast, layer.saturation, hue, layer.grayscale]);
+
   useEffect(() => {
     const node = imageRef.current;
     if (!node || !img) return;
@@ -227,6 +288,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     node.getLayer()?.batchDraw();
   }, [
     img,
+    studioBlurredCanvas,
     filters,
     layer.width,
     layer.height,
@@ -236,7 +298,6 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     layer.contrast,
     layer.saturation,
     hue,
-    layer.blur,
     layer.grayscale,
     cropRect.x,
     cropRect.y,
@@ -251,11 +312,10 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
 
   if (!img) return null;
 
-  const flipX = Boolean(layer.flipX);
-  const flipY = Boolean(layer.flipY);
   const useClip = Boolean(
     (layer.frameShape && layer.frameShape !== 'none') || layer.cornerRadius > 0
   );
+  const usingCanvasSource = Boolean(studioBlurredCanvas);
 
   return (
     <Group
@@ -287,20 +347,19 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
       >
         <KonvaImage
           ref={imageRef}
-          x={flipX ? layer.width : 0}
-          y={flipY ? layer.height : 0}
-          scaleX={flipX ? -1 : 1}
-          scaleY={flipY ? -1 : 1}
-          image={img}
+          x={!usingCanvasSource && flipX ? layer.width : 0}
+          y={!usingCanvasSource && flipY ? layer.height : 0}
+          scaleX={!usingCanvasSource && flipX ? -1 : 1}
+          scaleY={!usingCanvasSource && flipY ? -1 : 1}
+          image={studioBlurredCanvas || img}
           width={layer.width}
           height={layer.height}
-          crop={cropRect}
+          crop={usingCanvasSource ? undefined : cropRect}
           filters={filters}
           brightness={layer.brightness}
           contrast={layer.contrast}
           saturation={layer.saturation}
           hue={hue}
-          blurRadius={layer.blur}
         />
       </Group>
     </Group>
@@ -330,13 +389,11 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
   const textRef = useRef<Konva.Text | null>(null);
   const [measuredHeight, setMeasuredHeight] = useState(layer.height);
 
-  const displayedText = useMemo(() => {
-    if (layer.textTransform === 'uppercase') return layer.text.toUpperCase();
-    if (layer.textTransform === 'lowercase') return layer.text.toLowerCase();
-    return layer.text;
-  }, [layer.text, layer.textTransform]);
-
+  const displayedText = useMemo(() => getTransformedText(layer), [layer]);
   const konvaFontStyle = `${layer.fontStyle === 'italic' ? 'italic ' : ''}${layer.fontWeight}`;
+  const curveAngle = layer.curveAngle ?? 0;
+  const isCurved = Math.abs(curveAngle) >= 2;
+  const useAdvanced = !isCurved && hasAdvancedTextStyling(layer);
 
   useEffect(() => {
     if (textRef.current) {
@@ -354,6 +411,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     layer.fontStyle,
     layer.lineHeight,
     layer.letterSpacing,
+    useAdvanced,
   ]);
 
   useEffect(() => {
@@ -361,12 +419,21 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     return () => onRegisterNode(layer.id, null);
   }, [layer.id, onRegisterNode]);
 
+  const advancedLayout = useMemo(() => {
+    if (!useAdvanced) return null;
+    return measureStyledText(layer, {
+      maxWrapWidth: layer.autoFitBox === false ? layer.width : undefined,
+    });
+  }, [useAdvanced, layer]);
+
   const hasBg = layer.backgroundOpacity > 0;
   const pad = layer.backgroundPadding || 0;
   const hasGradient = Boolean(layer.fillGradient?.enabled);
-  const curveAngle = layer.curveAngle ?? 0;
-  const isCurved = Math.abs(curveAngle) >= 2;
-  const textH = Math.max(layer.height, measuredHeight);
+  const textH = isCurved
+    ? layer.height
+    : useAdvanced && advancedLayout
+      ? Math.max(layer.fontSize * layer.lineHeight, advancedLayout.height)
+      : Math.max(layer.fontSize * layer.lineHeight, measuredHeight);
   const gradPts = hasGradient
     ? getBoxGradientPoints(layer.width, textH, layer.fillGradient?.angle ?? 90)
     : null;
@@ -374,58 +441,46 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
   const curvedTextGeometry = useMemo(() => {
     if (!isCurved) return null;
     const raw = displayedText.replace(/\r?\n/g, ' ').trim() || ' ';
-    const chars = Array.from(raw);
-    const fontStr = `${layer.fontStyle === 'italic' ? 'italic ' : ''}${layer.fontWeight} ${layer.fontSize}px "${layer.fontFamily}", sans-serif`;
+    const fontStr = buildFontCss(layer);
     const measureCanvas = document.createElement('canvas');
     const ctx = measureCanvas.getContext('2d');
     if (ctx) ctx.font = fontStr;
-    const spacing = layer.letterSpacing || 0;
-    const widths = chars.map((ch) => (ctx ? ctx.measureText(ch).width : layer.fontSize * 0.6));
-    const totalLen =
-      widths.reduce((acc, w) => acc + w, 0) + spacing * Math.max(0, chars.length - 1);
+    const manualPairs = parseKerningPairs(layer.kerningPairs);
+    const line = measureLineGlyphs(ctx, raw, layer, manualPairs);
     const clampedDeg = Math.max(-360, Math.min(360, curveAngle));
     const arcRad = (Math.abs(clampedDeg) * Math.PI) / 180;
-    // Keep radius roomy enough so 360° closes neatly without letters overlapping
-    const minFullCircleR = (totalLen + spacing + layer.fontSize * 0.45) / (Math.PI * 2);
-    const rawR = totalLen / Math.max(0.05, arcRad);
+    const minFullCircleR = (line.width + (layer.letterSpacing || 0) + layer.fontSize * 0.45) / (Math.PI * 2);
+    const rawR = line.width / Math.max(0.05, arcRad);
     const radius =
       Math.abs(clampedDeg) >= 340
         ? Math.max(layer.fontSize * 1.1, minFullCircleR)
         : Math.max(layer.fontSize * 0.9, rawR);
     const effectiveArcRad =
       Math.abs(clampedDeg) >= 340
-        ? (totalLen / Math.max(1, radius)) * (Math.abs(clampedDeg) / 360)
+        ? (line.width / Math.max(1, radius)) * (Math.abs(clampedDeg) / 360)
         : arcRad;
 
     const cx = layer.width / 2;
-    const cy = radius + layer.fontSize * 0.7;
+    const cy =
+      clampedDeg > 0
+        ? radius + layer.fontSize * 0.65
+        : Math.max(layer.fontSize * 0.75, textH / 2) - radius + layer.fontSize * 0.45;
     const boxSize = Math.ceil((radius + layer.fontSize * 0.9) * 2);
     return {
-      chars,
-      widths,
-      spacing,
+      chars: line.chars,
+      glyphWidths: line.glyphWidths,
+      advances: line.advances,
       fontStr,
-      totalLen,
+      totalLen: line.width,
       radius,
       effectiveArcRad,
       positive: clampedDeg > 0,
       cx,
-      cy: clampedDeg > 0 ? cy : Math.max(layer.fontSize * 0.9, textH / 2) - radius + layer.fontSize * 0.45,
-      hitWidth: Math.max(layer.width, boxSize),
-      hitHeight: Math.max(textH, Math.abs(clampedDeg) >= 200 ? boxSize : layer.fontSize * 1.8 + radius * (1 - Math.cos(Math.min(Math.PI, effectiveArcRad / 2)))),
+      cy,
+      hitWidth: Math.max(layer.width, Math.abs(clampedDeg) >= 180 ? boxSize : layer.width),
+      hitHeight: Math.max(textH, Math.abs(clampedDeg) >= 200 ? boxSize : textH),
     };
-  }, [
-    isCurved,
-    displayedText,
-    layer.fontStyle,
-    layer.fontWeight,
-    layer.fontSize,
-    layer.fontFamily,
-    layer.letterSpacing,
-    layer.width,
-    textH,
-    curveAngle,
-  ]);
+  }, [isCurved, displayedText, layer, textH, curveAngle]);
 
   return (
     <Group
@@ -443,7 +498,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           x={-pad}
           y={-pad / 2}
           width={layer.width + pad * 2}
-          height={Math.max(layer.fontSize * layer.lineHeight, measuredHeight) + pad}
+          height={textH + pad}
           fill={layer.backgroundColor}
           opacity={layer.backgroundOpacity}
           cornerRadius={layer.backgroundRadius}
@@ -457,7 +512,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
             x={(layer.width - curvedTextGeometry.hitWidth) / 2}
             y={
               curvedTextGeometry.positive
-                ? -layer.fontSize * 0.25
+                ? -layer.fontSize * 0.15
                 : curvedTextGeometry.cy + curvedTextGeometry.radius - curvedTextGeometry.hitHeight
             }
             width={curvedTextGeometry.hitWidth}
@@ -469,13 +524,26 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
             listening={false}
             sceneFunc={(context) => {
               const rawCtx = context._context;
-              const { chars, widths, spacing, fontStr, radius, effectiveArcRad, positive, cx, cy } =
-                curvedTextGeometry;
+              const {
+                chars,
+                glyphWidths,
+                advances,
+                fontStr,
+                radius,
+                effectiveArcRad,
+                positive,
+                cx,
+                cy,
+              } = curvedTextGeometry;
               rawCtx.save();
               rawCtx.font = fontStr;
               rawCtx.textAlign = 'center';
               rawCtx.textBaseline = 'middle';
               rawCtx.lineJoin = 'round';
+              if ('fontKerning' in rawCtx) {
+                (rawCtx as CanvasRenderingContext2D & { fontKerning: string }).fontKerning =
+                  layer.kerning === 'none' ? 'none' : 'normal';
+              }
 
               if (layer.shadowEnabled) {
                 rawCtx.shadowColor = layer.shadowColor || '#000000';
@@ -507,11 +575,16 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                 rawCtx.lineWidth = layer.strokeWidth;
               }
 
+              const sx = layer.textScaleX ?? 1;
+              const sy = layer.textScaleY ?? 1;
+              const baselineShift = layer.baselineShift ?? 0;
               let dist = 0;
+
               for (let i = 0; i < chars.length; i++) {
                 const ch = chars[i];
-                const w = widths[i];
-                const charCenter = dist + w / 2;
+                const gw = glyphWidths[i];
+                const adv = advances[i];
+                const charCenter = dist + gw / 2;
                 const ratio =
                   curvedTextGeometry.totalLen > 0
                     ? charCenter / curvedTextGeometry.totalLen
@@ -528,14 +601,112 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                 rawCtx.save();
                 rawCtx.translate(px, py);
                 rawCtx.rotate(rot);
-                if (layer.strokeWidth > 0) {
-                  rawCtx.strokeText(ch, 0, 0);
-                }
+                if (baselineShift) rawCtx.translate(0, -baselineShift);
+                if (sx !== 1 || sy !== 1) rawCtx.scale(sx, sy);
+                if (layer.strokeWidth > 0) rawCtx.strokeText(ch, 0, 0);
                 rawCtx.fillText(ch, 0, 0);
                 rawCtx.restore();
 
-                dist += w + spacing;
+                dist += adv;
               }
+              rawCtx.restore();
+            }}
+          />
+        </>
+      ) : useAdvanced && advancedLayout ? (
+        <>
+          <Rect
+            x={0}
+            y={0}
+            width={layer.width}
+            height={textH}
+            fill="rgba(0,0,0,0.001)"
+            listening={true}
+          />
+          <Shape
+            listening={false}
+            sceneFunc={(context) => {
+              const rawCtx = context._context;
+              const sx = Math.max(0.5, Math.min(2, layer.textScaleX ?? 1));
+              const sy = Math.max(0.5, Math.min(2, layer.textScaleY ?? 1));
+              const baselineShift = layer.baselineShift ?? 0;
+              const decoration = layer.textDecoration ?? 'none';
+
+              rawCtx.save();
+              rawCtx.font = buildFontCss(layer);
+              rawCtx.textAlign = 'left';
+              rawCtx.textBaseline = 'top';
+              rawCtx.lineJoin = 'round';
+              if ('fontKerning' in rawCtx) {
+                (rawCtx as CanvasRenderingContext2D & { fontKerning: string }).fontKerning =
+                  layer.kerning === 'none' ? 'none' : 'normal';
+              }
+
+              if (layer.shadowEnabled) {
+                rawCtx.shadowColor = layer.shadowColor || '#000000';
+                rawCtx.shadowBlur = layer.shadowBlur ?? 16;
+                rawCtx.shadowOffsetX = layer.shadowOffsetX ?? 0;
+                rawCtx.shadowOffsetY = layer.shadowOffsetY ?? 6;
+              } else {
+                rawCtx.shadowColor = 'transparent';
+                rawCtx.shadowBlur = 0;
+              }
+
+              let fillStyle: string | CanvasGradient = layer.fill;
+              if (hasGradient && layer.fillGradient && gradPts) {
+                const grad = rawCtx.createLinearGradient(
+                  gradPts.start.x,
+                  gradPts.start.y,
+                  gradPts.end.x,
+                  gradPts.end.y
+                );
+                grad.addColorStop(0, layer.fillGradient.from);
+                grad.addColorStop(1, layer.fillGradient.to);
+                fillStyle = grad;
+              }
+
+              rawCtx.fillStyle = fillStyle;
+              if (layer.strokeWidth > 0) {
+                rawCtx.strokeStyle = layer.stroke || '#000000';
+                rawCtx.lineWidth = layer.strokeWidth;
+              }
+
+              const unscaledBoxW = layer.width / sx;
+              rawCtx.scale(sx, sy);
+
+              advancedLayout.lines.forEach((line, lineIdx) => {
+                const baseY = lineIdx * advancedLayout.lineHeightPx - baselineShift / sy;
+                let cursorX = 0;
+                if (layer.textAlign === 'center') {
+                  cursorX = (unscaledBoxW - line.width) / 2;
+                } else if (layer.textAlign === 'right') {
+                  cursorX = unscaledBoxW - line.width;
+                }
+                const startX = cursorX;
+
+                for (let i = 0; i < line.chars.length; i++) {
+                  const ch = line.chars[i];
+                  if (layer.strokeWidth > 0) rawCtx.strokeText(ch, cursorX, baseY);
+                  rawCtx.fillText(ch, cursorX, baseY);
+                  cursorX += line.advances[i];
+                }
+
+                if (decoration !== 'none' && line.width > 1) {
+                  rawCtx.save();
+                  rawCtx.strokeStyle = fillStyle;
+                  rawCtx.lineWidth = Math.max(1.5, layer.fontSize * 0.065);
+                  const decY =
+                    decoration === 'underline'
+                      ? baseY + layer.fontSize * 1.06
+                      : baseY + layer.fontSize * 0.56;
+                  rawCtx.beginPath();
+                  rawCtx.moveTo(startX, decY);
+                  rawCtx.lineTo(startX + line.width, decY);
+                  rawCtx.stroke();
+                  rawCtx.restore();
+                }
+              });
+
               rawCtx.restore();
             }}
           />
@@ -781,6 +952,73 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({ layer, commonProps, onRegisterNod
             ctx.fillStrokeShape(shape);
           }}
         />
+      </Group>
+    );
+  }
+
+  if (layer.type === 'icon') {
+    const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
+    const sx = layer.width / 24;
+    const sy = layer.height / 24;
+    const avgScale = Math.max(0.01, (sx + sy) / 2);
+    const iconGradPts =
+      hasGradient && layer.fillGradient
+        ? getBoxGradientPoints(24, 24, layer.fillGradient.angle ?? 135)
+        : null;
+    const iconFillProps =
+      hasGradient && layer.fillGradient && iconGradPts
+        ? {
+            fillLinearGradientStartPoint: iconGradPts.start,
+            fillLinearGradientEndPoint: iconGradPts.end,
+            fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
+          }
+        : { fill: layer.fill };
+
+    const strokeColor = layer.strokeWidth > 0 ? layer.stroke : undefined;
+    const compensatedStroke = layer.strokeWidth > 0 ? layer.strokeWidth / avgScale : 0;
+
+    return (
+      <Group
+        ref={(n) => {
+          ref.current = n;
+        }}
+        {...commonProps}
+        {...fxProps}
+        width={layer.width}
+        height={layer.height}
+      >
+        <Group scaleX={sx} scaleY={sy}>
+          {def ? (
+            def.paths.map((p, idx) =>
+              p.mode === 'stroke' ? (
+                <Path
+                  key={idx}
+                  data={p.d}
+                  fill="transparent"
+                  stroke={hasGradient && layer.fillGradient ? layer.fillGradient.from : layer.fill}
+                  strokeWidth={p.strokeOnlyWidth ?? 2}
+                  lineCap={p.strokeLinecap ?? 'round'}
+                  lineJoin={p.strokeLinejoin ?? 'round'}
+                />
+              ) : (
+                <Path
+                  key={idx}
+                  data={p.d}
+                  {...iconFillProps}
+                  opacity={p.fillOpacity ?? 1}
+                  stroke={strokeColor}
+                  strokeWidth={compensatedStroke}
+                  lineJoin="round"
+                  lineCap="round"
+                />
+              )
+            )
+          ) : (
+            <Rect width={24} height={24} cornerRadius={4} {...iconFillProps} />
+          )}
+        </Group>
+        {/* Transparent hit-area so empty interior of stroke icons remains easily draggable */}
+        <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0)" />
       </Group>
     );
   }
@@ -1096,6 +1334,295 @@ const SmartGuidesOverlay: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
+// Interactive Blur Studio Overlay (Field Pins, Radial Center, Tilt-Shift Band)
+// ---------------------------------------------------------------------------
+
+interface BlurStudioOverlayProps {
+  layer: ImageLayer;
+  zoom: number;
+  activePinId: string | null;
+  onSelectPin: (pinId: string | null) => void;
+  onUpdateBlurConfig: (layerId: string, config: ImageBlurConfig, live?: boolean) => void;
+  onExit: () => void;
+}
+
+const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
+  layer,
+  zoom,
+  activePinId,
+  onSelectPin,
+  onUpdateBlurConfig,
+  onExit,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    kind: 'pin' | 'radial' | 'tilt';
+    pinId?: string;
+    moved: boolean;
+  } | null>(null);
+
+  const cfg = useMemo(() => normalizeBlurConfig(layer), [layer]);
+  const dispW = layer.width * zoom;
+  const dispH = layer.height * zoom;
+  const minDisp = Math.min(dispW, dispH);
+
+  const toNormalized = useCallback((clientX: number, clientY: number) => {
+    const el = containerRef.current;
+    if (!el) return { nx: 0.5, ny: 0.5 };
+    const rect = el.getBoundingClientRect();
+    // Convert screen coords into local unrotated box space around center
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const rad = (-(layer.rotation || 0) * Math.PI) / 180;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    const nx = Math.max(0, Math.min(1, lx / Math.max(1, dispW) + 0.5));
+    const ny = Math.max(0, Math.min(1, ly / Math.max(1, dispH) + 0.5));
+    return { nx, ny };
+  }, [dispH, dispW, layer.rotation]);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const ds = dragStateRef.current;
+      if (!ds) return;
+      ds.moved = true;
+      const { nx, ny } = toNormalized(e.clientX, e.clientY);
+
+      if (ds.kind === 'pin' && ds.pinId) {
+        const nextPins = cfg.pins.map((p) =>
+          p.id === ds.pinId
+            ? { ...p, nx: Math.round(nx * 1000) / 1000, ny: Math.round(ny * 1000) / 1000 }
+            : p
+        );
+        onUpdateBlurConfig(layer.id, { ...cfg, pins: nextPins }, true);
+      } else if (ds.kind === 'radial') {
+        onUpdateBlurConfig(
+          layer.id,
+          { ...cfg, centerX: Math.round(nx * 1000) / 1000, centerY: Math.round(ny * 1000) / 1000 },
+          true
+        );
+      } else if (ds.kind === 'tilt') {
+        const rad = ((cfg.angle || 0) * Math.PI) / 180;
+        const dx = nx - 0.5;
+        const dy = ny - 0.5;
+        const proj = dx * Math.sin(rad) + dy * Math.cos(rad);
+        const focusPos = Math.max(0.05, Math.min(0.95, 0.5 + proj));
+        onUpdateBlurConfig(layer.id, { ...cfg, focusPos: Math.round(focusPos * 1000) / 1000 }, true);
+      }
+    };
+
+    const onUp = () => {
+      dragStateRef.current = null;
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [cfg, layer.id, onUpdateBlurConfig, toNormalized]);
+
+  const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (cfg.mode !== 'field') return;
+    const { nx, ny } = toNormalized(e.clientX, e.clientY);
+    const newPin: FieldBlurPin = {
+      id: makeBlurPinId(),
+      nx: Math.round(nx * 1000) / 1000,
+      ny: Math.round(ny * 1000) / 1000,
+      blur: 14,
+      falloff: 0.38,
+    };
+    const nextPins = [...cfg.pins, newPin];
+    onUpdateBlurConfig(layer.id, { ...cfg, pins: nextPins }, false);
+    onSelectPin(newPin.id);
+  };
+
+  if (cfg.mode !== 'field' && cfg.mode !== 'radial' && cfg.mode !== 'tilt-shift') {
+    return null;
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onClick={handleSurfaceClick}
+      className={`absolute z-30 border border-dashed border-[#A3E635]/80 ${
+        cfg.mode === 'field' ? 'cursor-crosshair' : 'cursor-default'
+      }`}
+      style={{
+        left: layer.x * zoom,
+        top: layer.y * zoom,
+        width: dispW,
+        height: dispH,
+        transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
+        transformOrigin: 'top left',
+      }}
+    >
+      {/* Floating Control Badge */}
+      <div
+        className="absolute -top-9 left-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#131713]/95 border border-[#84CC16]/60 shadow-xl backdrop-blur-md whitespace-nowrap"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className="text-[10px] font-medium text-[#A3E635]">
+          {cfg.mode === 'field'
+            ? 'Field Blur · Klik foto untuk tambah titik'
+            : cfg.mode === 'radial'
+              ? 'Radial Blur · Geser titik pusat'
+              : 'Tilt-Shift · Geser garis fokus'}
+        </span>
+        <button
+          type="button"
+          onClick={onExit}
+          className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-[10px] font-semibold cursor-pointer"
+        >
+          <Check className="w-2.5 h-2.5" />
+          Selesai
+        </button>
+      </div>
+
+      {/* Field Blur Pins */}
+      {cfg.mode === 'field' &&
+        cfg.pins.map((pin, idx) => {
+          const isSelected = pin.id === activePinId;
+          const isFocus = pin.blur <= 0.5;
+          const ringDiameter = Math.max(36, Math.min(minDisp * 1.4, pin.falloff * minDisp * 1.35));
+          return (
+            <div
+              key={pin.id}
+              className="absolute"
+              style={{
+                left: `${pin.nx * 100}%`,
+                top: `${pin.ny * 100}%`,
+                transform: 'translate(-50%, -50%)',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectPin(pin.id);
+              }}
+            >
+              {/* Falloff Radius Ring */}
+              <div
+                className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed transition-opacity ${
+                  isSelected
+                    ? isFocus
+                      ? 'border-[#A3E635]/85 opacity-100'
+                      : 'border-white/75 opacity-95'
+                    : 'border-white/40 opacity-50'
+                }`}
+                style={{ width: ringDiameter, height: ringDiameter }}
+              />
+              {/* Draggable Pin Handle */}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                  onSelectPin(pin.id);
+                  dragStateRef.current = { kind: 'pin', pinId: pin.id, moved: false };
+                }}
+                className={`relative w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform cursor-grab active:cursor-grabbing ${
+                  isFocus
+                    ? 'bg-[#0A0D07]/85 border-[#A3E635] text-[#A3E635]'
+                    : 'bg-[#131713]/85 border-white/90 text-white'
+                } ${isSelected ? 'scale-110 ring-2 ring-[#84CC16]/50' : ''}`}
+                title={`Pin ${idx + 1}: ${isFocus ? 'Fokus (0px)' : `Blur ${Math.round(pin.blur)}px`}`}
+              >
+                <span className="text-[9px] font-mono font-bold tabular-nums leading-none">
+                  {Math.round(pin.blur)}
+                </span>
+              </button>
+            </div>
+          );
+        })}
+
+      {/* Radial Blur Center Pin */}
+      {cfg.mode === 'radial' && (
+        <div
+          className="absolute"
+          style={{
+            left: `${cfg.centerX * 100}%`,
+            top: `${cfg.centerY * 100}%`,
+            transform: 'translate(-50%, -50%)',
+          }}
+        >
+          <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-24 h-24 rounded-full border border-dashed border-[#A3E635]/60" />
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              dragStateRef.current = { kind: 'radial', moved: false };
+            }}
+            className="relative w-7 h-7 rounded-full bg-[#0A0D07]/90 border-2 border-[#A3E635] flex items-center justify-center shadow-lg cursor-grab active:cursor-grabbing"
+            title="Geser pusat radial blur"
+          >
+            <span className="w-2 h-2 rounded-full bg-[#A3E635]" />
+          </button>
+        </div>
+      )}
+
+      {/* Tilt-Shift Focus Band */}
+      {cfg.mode === 'tilt-shift' && (() => {
+        const rad = ((cfg.angle || 0) * Math.PI) / 180;
+        const offsetPx = (cfg.focusPos - 0.5) * Math.max(dispW, dispH) * 0.72;
+        const cx = dispW / 2 + Math.sin(rad) * offsetPx;
+        const cy = dispH / 2 + Math.cos(rad) * offsetPx;
+        const halfBand = Math.max(10, (cfg.focusWidth * dispH) / 2);
+        const halfFeather = Math.max(12, halfBand + (cfg.feather * dispH) / 2);
+        const lineLen = Math.hypot(dispW, dispH) * 1.4;
+        return (
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div
+              className="absolute"
+              style={{
+                left: cx,
+                top: cy,
+                width: lineLen,
+                height: 0,
+                transform: `translate(-50%, -50%) rotate(${-cfg.angle}deg)`,
+              }}
+            >
+              {/* Feather outer lines */}
+              <div
+                className="w-full border-t border-dashed border-white/55 absolute"
+                style={{ top: -halfFeather }}
+              />
+              <div
+                className="w-full border-t border-dashed border-white/55 absolute"
+                style={{ top: halfFeather }}
+              />
+              {/* Sharp focus band lines */}
+              <div
+                className="w-full border-t-2 border-[#A3E635]/90 absolute"
+                style={{ top: -halfBand }}
+              />
+              <div
+                className="w-full border-t-2 border-[#A3E635]/90 absolute"
+                style={{ top: halfBand }}
+              />
+              {/* Draggable Center Handle */}
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragStateRef.current = { kind: 'tilt', moved: false };
+                }}
+                className="pointer-events-auto absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-[#0A0D07]/90 border-2 border-[#A3E635] flex items-center justify-center shadow-lg cursor-grab active:cursor-grabbing"
+                title="Geser posisi garis fokus"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#A3E635]" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
 // Main CanvasStage Component
 // ---------------------------------------------------------------------------
 
@@ -1123,14 +1650,66 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onToggleGrid,
       onToggleSafeZones,
       onContextMenu,
+      blurOverlayLayerId,
+      activeBlurPinId,
+      onSelectBlurPin,
+      onUpdateBlurConfig,
+      onExitBlurOverlay,
+      editTextRequestId,
+      onClearEditTextRequest,
     },
     ref
   ) => {
     const stageRef = useRef<Konva.Stage | null>(null);
+    const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const transformerRef = useRef<Konva.Transformer | null>(null);
     const nodeMapRef = useRef<Map<string, Konva.Node>>(new Map());
     const dragStartSnapshotRef = useRef<CanvasLayer[] | null>(null);
     const multiDragStartPosRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+    const zoomRef = useRef(zoom);
+    const onZoomChangeRef = useRef(onZoomChange);
+    const pinchRafRef = useRef<number | null>(null);
+    const pinchStateRef = useRef<{
+      active: boolean;
+      startDist: number;
+      startZoom: number;
+      startMidX: number;
+      startMidY: number;
+      startScrollLeft: number;
+      startScrollTop: number;
+      pendingZoom: number | null;
+      pendingScrollLeft: number | null;
+      pendingScrollTop: number | null;
+    }>({
+      active: false,
+      startDist: 1,
+      startZoom: 1,
+      startMidX: 0,
+      startMidY: 0,
+      startScrollLeft: 0,
+      startScrollTop: 0,
+      pendingZoom: null,
+      pendingScrollLeft: null,
+      pendingScrollTop: null,
+    });
+
+    const [isTouchViewport, setIsTouchViewport] = useState(() =>
+      typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+    );
+
+    useEffect(() => {
+      zoomRef.current = zoom;
+    }, [zoom]);
+
+    useEffect(() => {
+      onZoomChangeRef.current = onZoomChange;
+    }, [onZoomChange]);
+
+    useEffect(() => {
+      const handleResize = () => setIsTouchViewport(window.innerWidth < 1024);
+      window.addEventListener('resize', handleResize);
+      return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     const [editingTextId, setEditingTextId] = useState<string | null>(null);
     const [editingDraft, setEditingDraft] = useState('');
@@ -1260,6 +1839,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       [renderStageDataUrl]
     );
 
+    // Allow triggering inline text editing externally (e.g. Enter key)
+    useEffect(() => {
+      if (!editTextRequestId) return;
+      const target = layers.find(
+        (l): l is TextLayer => l.id === editTextRequestId && l.type === 'text' && !l.locked
+      );
+      if (target) {
+        onSelectLayers([target.id]);
+        setEditingDraft(target.text);
+        setEditingTextId(target.id);
+      }
+      onClearEditTextRequest?.();
+    }, [editTextRequestId, layers, onClearEditTextRequest, onSelectLayers]);
+
     const editingLayer = useMemo(
       () =>
         editingTextId
@@ -1270,14 +1863,49 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       [editingTextId, layers]
     );
 
+    const blurOverlayLayer = useMemo(
+      () =>
+        blurOverlayLayerId
+          ? (layers.find((l) => l.id === blurOverlayLayerId && l.type === 'image') as
+              | ImageLayer
+              | undefined)
+          : undefined,
+      [blurOverlayLayerId, layers]
+    );
+
     const commitTextEdit = useCallback(() => {
       if (!editingLayer) {
         setEditingTextId(null);
         return;
       }
       const nextText = editingDraft.length > 0 ? editingDraft : 'Teks';
+      const patch: Partial<TextLayer> = {};
       if (nextText !== editingLayer.text) {
-        onCommitLayerUpdate(editingLayer.id, { text: nextText });
+        patch.text = nextText;
+      }
+      if (editingLayer.autoFitBox !== false) {
+        const fitted = fitTextLayerBox(editingLayer, {
+          overrideText: nextText,
+          preserveWrapWidth: false,
+        });
+        if (
+          Math.abs(fitted.width - editingLayer.width) > 1 ||
+          Math.abs(fitted.height - editingLayer.height) > 1
+        ) {
+          patch.width = fitted.width;
+          patch.height = fitted.height;
+        }
+      } else {
+        const fitted = fitTextLayerBox(editingLayer, {
+          overrideText: nextText,
+          preserveWrapWidth: true,
+        });
+        if (Math.abs(fitted.height - editingLayer.height) > 1) {
+          patch.height = fitted.height;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        onCommitLayerUpdate(editingLayer.id, patch);
       }
       setEditingTextId(null);
     }, [editingLayer, editingDraft, onCommitLayerUpdate]);
@@ -1293,6 +1921,113 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       },
       [zoom, onZoomChange]
     );
+
+    // Smooth two-finger pinch-to-zoom & pan for mobile/tablet touchscreens
+    useEffect(() => {
+      const el = scrollContainerRef.current;
+      if (!el) return;
+
+      const getTouchMetrics = (touches: TouchList) => {
+        const t1 = touches[0];
+        const t2 = touches[1];
+        const dx = t2.clientX - t1.clientX;
+        const dy = t2.clientY - t1.clientY;
+        return {
+          dist: Math.max(1, Math.hypot(dx, dy)),
+          midX: (t1.clientX + t2.clientX) / 2,
+          midY: (t1.clientY + t2.clientY) / 2,
+        };
+      };
+
+      const onTouchStart = (e: TouchEvent) => {
+        if (e.touches.length === 2) {
+          const { dist, midX, midY } = getTouchMetrics(e.touches);
+          const stage = stageRef.current;
+          if (stage && stage.isDragging()) {
+            stage.stopDrag();
+          }
+          // Cancel any active Konva shape drag when second finger lands
+          nodeMapRef.current.forEach((node) => {
+            if (node.isDragging()) node.stopDrag();
+          });
+          dragStartSnapshotRef.current = null;
+          multiDragStartPosRef.current.clear();
+
+          pinchStateRef.current = {
+            active: true,
+            startDist: dist,
+            startZoom: zoomRef.current,
+            startMidX: midX,
+            startMidY: midY,
+            startScrollLeft: el.scrollLeft,
+            startScrollTop: el.scrollTop,
+            pendingZoom: null,
+            pendingScrollLeft: null,
+            pendingScrollTop: null,
+          };
+        }
+      };
+
+      const onTouchMove = (e: TouchEvent) => {
+        const state = pinchStateRef.current;
+        if (!state.active || e.touches.length < 2) return;
+        e.preventDefault();
+
+        const { dist, midX, midY } = getTouchMetrics(e.touches);
+        const rawZoom = state.startZoom * (dist / state.startDist);
+        const clampedZoom = Math.max(0.14, Math.min(2.5, Math.round(rawZoom * 1000) / 1000));
+        const panDx = state.startMidX - midX;
+        const panDy = state.startMidY - midY;
+
+        state.pendingZoom = clampedZoom;
+        state.pendingScrollLeft = Math.max(0, state.startScrollLeft + panDx);
+        state.pendingScrollTop = Math.max(0, state.startScrollTop + panDy);
+
+        if (pinchRafRef.current === null) {
+          pinchRafRef.current = window.requestAnimationFrame(() => {
+            pinchRafRef.current = null;
+            const cur = pinchStateRef.current;
+            if (cur.pendingZoom !== null) {
+              onZoomChangeRef.current(cur.pendingZoom);
+              cur.pendingZoom = null;
+            }
+            if (cur.pendingScrollLeft !== null) {
+              el.scrollLeft = cur.pendingScrollLeft;
+              cur.pendingScrollLeft = null;
+            }
+            if (cur.pendingScrollTop !== null) {
+              el.scrollTop = cur.pendingScrollTop;
+              cur.pendingScrollTop = null;
+            }
+          });
+        }
+      };
+
+      const onTouchEnd = (e: TouchEvent) => {
+        if (e.touches.length < 2 && pinchStateRef.current.active) {
+          pinchStateRef.current.active = false;
+          if (pinchRafRef.current !== null) {
+            window.cancelAnimationFrame(pinchRafRef.current);
+            pinchRafRef.current = null;
+          }
+        }
+      };
+
+      el.addEventListener('touchstart', onTouchStart, { passive: true });
+      el.addEventListener('touchmove', onTouchMove, { passive: false });
+      el.addEventListener('touchend', onTouchEnd, { passive: true });
+      el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+      return () => {
+        el.removeEventListener('touchstart', onTouchStart);
+        el.removeEventListener('touchmove', onTouchMove);
+        el.removeEventListener('touchend', onTouchEnd);
+        el.removeEventListener('touchcancel', onTouchEnd);
+        if (pinchRafRef.current !== null) {
+          window.cancelAnimationFrame(pinchRafRef.current);
+          pinchRafRef.current = null;
+        }
+      };
+    }, []);
 
     const singleSelectedLayer = useMemo(() => {
       if (selectedLayerIds.length !== 1) return undefined;
@@ -1324,30 +2059,32 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const displayH = Math.round(canvas.height * zoom);
 
     return (
-      <div
-        onWheel={handleWheel}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('Files')) {
+      <div className="relative flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
+        <div
+          ref={scrollContainerRef}
+          onWheel={handleWheel}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setIsFileDraggingOver(true);
+            }
+          }}
+          onDragLeave={() => setIsFileDraggingOver(false)}
+          onDrop={(e) => {
             e.preventDefault();
-            setIsFileDraggingOver(true);
-          }
-        }}
-        onDragLeave={() => setIsFileDraggingOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIsFileDraggingOver(false);
-          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            onDropFiles(e.dataTransfer.files);
-          }
-        }}
-        className="relative flex-1 overflow-auto stage-grid-bg studio-scroll no-scrollbar-x flex items-center justify-center p-4 sm:p-8 lg:p-10 pb-24 lg:pb-12 select-none touch-manipulation"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
-            onSelectLayers([]);
-            setEditingTextId(null);
-          }
-        }}
-      >
+            setIsFileDraggingOver(false);
+            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+              onDropFiles(e.dataTransfer.files);
+            }
+          }}
+          className="relative flex-1 overflow-auto stage-grid-bg studio-scroll no-scrollbar-x flex items-center justify-center p-3 pb-14 sm:p-8 sm:pb-14 lg:p-10 lg:pb-12 select-none touch-none lg:touch-manipulation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              onSelectLayers([]);
+              setEditingTextId(null);
+            }
+          }}
+        >
         {isFileDraggingOver && (
           <div className="pointer-events-none absolute inset-4 z-40 rounded-xl border-2 border-dashed border-[#84CC16] bg-[#84CC16]/10 flex flex-col items-center justify-center gap-2 backdrop-blur-[2px]">
             <Upload className="w-8 h-8 text-[#A3E635]" />
@@ -1400,6 +2137,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               }
             }}
             onTouchStart={(e) => {
+              if (e.evt.touches && e.evt.touches.length >= 2) {
+                return;
+              }
               const clickedEmpty =
                 e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
@@ -1637,21 +2377,29 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     node.scaleY(1);
 
                     if (layer.type === 'text') {
-                      const uniformScale = Math.abs(scaleY - 1) > 0.01;
+                      const verticalScaled = Math.abs(scaleY - 1) > 0.01;
+                      const horizontalOnly = !verticalScaled && Math.abs(scaleX - 1) > 0.01;
                       const nextWidth = Math.max(40, Math.round(layer.width * scaleX));
-                      const nextFontSize = uniformScale
+                      const nextFontSize = verticalScaled
                         ? Math.max(10, Math.round(layer.fontSize * Math.abs(scaleY)))
                         : layer.fontSize;
-                      const nextHeight = Math.max(
-                        16,
-                        Math.round(layer.height * Math.abs(scaleY))
-                      );
+                      const nextAutoFit = horizontalOnly ? false : layer.autoFitBox ?? true;
+                      const previewLayer: TextLayer = {
+                        ...layer,
+                        width: nextWidth,
+                        fontSize: nextFontSize,
+                        autoFitBox: nextAutoFit,
+                      };
+                      const fitted = fitTextLayerBox(previewLayer, {
+                        preserveWrapWidth: horizontalOnly || nextAutoFit === false,
+                      });
                       onCommitLayerUpdate(layer.id, {
                         x: Math.round(node.x()),
                         y: Math.round(node.y()),
-                        width: nextWidth,
-                        height: nextHeight,
+                        width: horizontalOnly ? nextWidth : fitted.width,
+                        height: fitted.height,
                         fontSize: nextFontSize,
+                        autoFitBox: nextAutoFit,
                         rotation,
                       });
                     } else if (layer.type === 'circle') {
@@ -1745,9 +2493,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 anchorFill="#0A0D07"
                 anchorStroke="#A3E635"
                 anchorStrokeWidth={1.5}
-                anchorSize={10}
-                anchorCornerRadius={2}
-                rotateAnchorOffset={24}
+                anchorSize={isTouchViewport ? 15 : 10}
+                anchorCornerRadius={isTouchViewport ? 4 : 2}
+                rotateAnchorOffset={isTouchViewport ? 30 : 24}
                 boundBoxFunc={(oldBox, newBox) => {
                   if (newBox.width < 12 || newBox.height < 2) return oldBox;
                   return newBox;
@@ -1776,40 +2524,104 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             zoom={zoom}
           />
 
-          {/* Inline Textarea Editor on Double-Click */}
-          {editingLayer && (
-            <textarea
-              autoFocus
-              value={editingDraft}
-              onChange={(e) => setEditingDraft(e.target.value)}
-              onBlur={commitTextEdit}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setEditingTextId(null);
-                }
-              }}
-              className="absolute z-40 resize-none overflow-hidden bg-transparent outline-2 outline-[#84CC16] outline-dashed p-0 m-0"
-              style={{
-                left: editingLayer.x * zoom,
-                top: editingLayer.y * zoom,
-                width: Math.max(80, editingLayer.width * zoom),
-                minHeight: Math.max(36, editingLayer.height * zoom),
-                fontFamily: `"${editingLayer.fontFamily}", sans-serif`,
-                fontSize: editingLayer.fontSize * zoom,
-                fontWeight: editingLayer.fontWeight,
-                fontStyle: editingLayer.fontStyle,
-                textAlign: editingLayer.textAlign,
-                lineHeight: editingLayer.lineHeight,
-                letterSpacing: editingLayer.letterSpacing * zoom,
-                color: editingLayer.fill,
-                textTransform: editingLayer.textTransform,
-                transform: editingLayer.rotation
-                  ? `rotate(${editingLayer.rotation}deg)`
-                  : undefined,
-                transformOrigin: 'top left',
-              }}
+          {/* Interactive Blur Studio Overlay (Field Pins, Radial Center, Tilt-Shift Band) */}
+          {blurOverlayLayer && onSelectBlurPin && onUpdateBlurConfig && onExitBlurOverlay && (
+            <BlurStudioOverlay
+              layer={blurOverlayLayer}
+              zoom={zoom}
+              activePinId={activeBlurPinId || null}
+              onSelectPin={onSelectBlurPin}
+              onUpdateBlurConfig={onUpdateBlurConfig}
+              onExit={onExitBlurOverlay}
             />
           )}
+
+          {/* Inline Textarea Editor on Double-Click / Enter */}
+          {editingLayer && (() => {
+            const isCurved = Math.abs(editingLayer.curveAngle ?? 0) >= 2;
+            const liveMeasured = measureStyledText(editingLayer, {
+              overrideText: editingDraft || ' ',
+              maxWrapWidth:
+                !isCurved && editingLayer.autoFitBox === false ? editingLayer.width : undefined,
+            });
+            const editorW = isCurved
+              ? Math.max(200, Math.min(displayW - 24, Math.max(editingLayer.width * zoom, 260)))
+              : Math.max(
+                  60,
+                  (editingLayer.autoFitBox === false
+                    ? editingLayer.width
+                    : Math.max(editingLayer.width, liveMeasured.width)) * zoom + 8
+                );
+            const editorH = isCurved
+              ? Math.max(54, editingLayer.fontSize * zoom * 2.2)
+              : Math.max(editingLayer.fontSize * zoom * 1.25, liveMeasured.height * zoom + 4);
+            const leftPos = isCurved
+              ? Math.max(12, editingLayer.x * zoom + (editingLayer.width * zoom - editorW) / 2)
+              : editingLayer.x * zoom;
+            const topPos = isCurved
+              ? Math.max(12, editingLayer.y * zoom + (editingLayer.height * zoom - editorH) / 2)
+              : editingLayer.y * zoom;
+
+            return (
+              <div
+                className="absolute z-40"
+                style={{
+                  left: leftPos,
+                  top: topPos,
+                  width: editorW,
+                  transform:
+                    !isCurved && editingLayer.rotation
+                      ? `rotate(${editingLayer.rotation}deg)`
+                      : undefined,
+                  transformOrigin: 'top left',
+                }}
+              >
+                <textarea
+                  autoFocus
+                  value={editingDraft}
+                  onChange={(e) => setEditingDraft(e.target.value)}
+                  onBlur={commitTextEdit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingTextId(null);
+                    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      commitTextEdit();
+                    }
+                  }}
+                  onFocus={(e) => {
+                    const el = e.currentTarget;
+                    el.setSelectionRange(el.value.length, el.value.length);
+                  }}
+                  className={`block w-full resize-none overflow-hidden outline-2 outline-[#84CC16] outline-dashed rounded-sm m-0 ${
+                    isCurved
+                      ? 'bg-[#101310]/90 px-2.5 py-2 shadow-2xl border border-[#84CC16]/50'
+                      : 'bg-transparent p-0'
+                  }`}
+                  style={{
+                    height: editorH,
+                    fontFamily: `"${editingLayer.fontFamily}", sans-serif`,
+                    fontSize: isCurved
+                      ? Math.max(14, Math.min(28, editingLayer.fontSize * zoom))
+                      : editingLayer.fontSize * zoom,
+                    fontWeight: editingLayer.fontWeight,
+                    fontStyle: editingLayer.fontStyle,
+                    textAlign: isCurved ? 'center' : editingLayer.textAlign,
+                    lineHeight: isCurved ? 1.3 : editingLayer.lineHeight,
+                    letterSpacing: isCurved ? 0 : editingLayer.letterSpacing * zoom,
+                    color: isCurved ? '#F3F6F1' : editingLayer.fill,
+                    textTransform: editingLayer.textTransform,
+                  }}
+                />
+                <div className="pointer-events-none mt-1 flex items-center justify-end gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded bg-[#101310]/90 border border-[#242C24] text-[9px] font-mono text-[#98A695]">
+                    Ctrl+Enter simpan · Esc batal
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Empty Canvas Quick Onboarding */}
           {layers.length === 0 && (
@@ -1854,9 +2666,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             </div>
           )}
         </div>
+        </div>
 
-        {/* Floating Viewport Quick Bar (compact on mobile, helpful everywhere) */}
-        <div className="fixed lg:absolute bottom-[128px] lg:bottom-4 right-3 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
+        {/* Floating Viewport Quick Bar (anchored cleanly inside visible canvas area) */}
+        <div className="absolute bottom-2.5 right-2.5 lg:bottom-4 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
           <button
             type="button"
             onClick={onToggleGrid}

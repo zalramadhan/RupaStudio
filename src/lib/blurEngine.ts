@@ -1,0 +1,414 @@
+import type { FieldBlurPin, ImageBlurConfig, ImageLayer } from '../types/editor';
+
+export function makeBlurPinId(): string {
+  return `pin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+}
+
+export function createDefaultFieldPins(): FieldBlurPin[] {
+  return [
+    { id: 'pin-focus-center', nx: 0.5, ny: 0.48, blur: 0, falloff: 0.34 },
+    { id: 'pin-blur-edge', nx: 0.18, ny: 0.82, blur: 18, falloff: 0.48 },
+  ];
+}
+
+export const DEFAULT_BLUR_CONFIG: ImageBlurConfig = {
+  mode: 'none',
+  amount: 0,
+  angle: 0,
+  centerX: 0.5,
+  centerY: 0.5,
+  radialStyle: 'zoom',
+  focusPos: 0.5,
+  focusWidth: 0.28,
+  feather: 0.24,
+  pins: [],
+};
+
+export function normalizeBlurConfig(layer: Pick<ImageLayer, 'blur' | 'blurConfig'>): ImageBlurConfig {
+  if (layer.blurConfig) {
+    return {
+      ...DEFAULT_BLUR_CONFIG,
+      ...layer.blurConfig,
+      pins: Array.isArray(layer.blurConfig.pins) ? layer.blurConfig.pins : [],
+    };
+  }
+  if (layer.blur > 0) {
+    return {
+      ...DEFAULT_BLUR_CONFIG,
+      mode: 'gaussian',
+      amount: layer.blur,
+    };
+  }
+  return { ...DEFAULT_BLUR_CONFIG, pins: [] };
+}
+
+export function isBlurConfigActive(cfg: ImageBlurConfig): boolean {
+  if (cfg.mode === 'none') return false;
+  if (cfg.mode === 'field') return cfg.pins.some((p) => p.blur > 0.2);
+  return cfg.amount > 0.2;
+}
+
+function makeCanvas(w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+function drawCroppedBase(
+  img: HTMLImageElement,
+  cropRect: { x: number; y: number; width: number; height: number },
+  w: number,
+  h: number,
+  flipX: boolean,
+  flipY: boolean
+): HTMLCanvasElement {
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  ctx.save();
+  if (flipX || flipY) {
+    ctx.translate(flipX ? w : 0, flipY ? h : 0);
+    ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+  }
+  ctx.drawImage(img, cropRect.x, cropRect.y, cropRect.width, cropRect.height, 0, 0, w, h);
+  ctx.restore();
+  return c;
+}
+
+/**
+ * Draws a Gaussian-blurred version of `source` with edge clamping so borders stay opaque.
+ */
+function makeGaussianCanvas(source: HTMLCanvasElement, radius: number): HTMLCanvasElement {
+  const w = source.width;
+  const h = source.height;
+  const out = makeCanvas(w, h);
+  const ctx = out.getContext('2d');
+  if (!ctx) return out;
+  if (radius <= 0.2) {
+    ctx.drawImage(source, 0, 0);
+    return out;
+  }
+
+  const pad = Math.ceil(radius * 2);
+  const padded = makeCanvas(w + pad * 2, h + pad * 2);
+  const pCtx = padded.getContext('2d');
+  if (!pCtx) {
+    ctx.drawImage(source, 0, 0);
+    return out;
+  }
+
+  // Fill corners/edges by clamping source border pixels
+  pCtx.drawImage(source, pad, pad);
+  pCtx.drawImage(source, 0, 0, w, 1, pad, 0, w, pad); // top
+  pCtx.drawImage(source, 0, h - 1, w, 1, pad, pad + h, w, pad); // bottom
+  pCtx.drawImage(source, 0, 0, 1, h, 0, pad, pad, h); // left
+  pCtx.drawImage(source, w - 1, 0, 1, h, pad + w, pad, pad, h); // right
+  // corners
+  pCtx.drawImage(source, 0, 0, 1, 1, 0, 0, pad, pad);
+  pCtx.drawImage(source, w - 1, 0, 1, 1, pad + w, 0, pad, pad);
+  pCtx.drawImage(source, 0, h - 1, 1, 1, 0, pad + h, pad, pad);
+  pCtx.drawImage(source, w - 1, h - 1, 1, 1, pad + w, pad + h, pad, pad);
+
+  const supportsFilter = typeof (ctx as Partial<CanvasRenderingContext2D>).filter === 'string';
+  if (supportsFilter) {
+    ctx.save();
+    ctx.filter = `blur(${radius.toFixed(1)}px)`;
+    ctx.drawImage(padded, -pad, -pad);
+    ctx.restore();
+    return out;
+  }
+
+  // Fallback for rare engines without ctx.filter: iterative down/up sample blur
+  const steps = Math.max(1, Math.min(4, Math.round(radius / 5)));
+  const factor = Math.max(0.12, 1 / (1 + radius * 0.16));
+  let cur: HTMLCanvasElement = source;
+  for (let i = 0; i < steps; i++) {
+    const down = makeCanvas(Math.max(4, w * factor), Math.max(4, h * factor));
+    const dCtx = down.getContext('2d');
+    if (dCtx) {
+      dCtx.imageSmoothingEnabled = true;
+      dCtx.drawImage(cur, 0, 0, down.width, down.height);
+    }
+    const up = makeCanvas(w, h);
+    const uCtx = up.getContext('2d');
+    if (uCtx) {
+      uCtx.imageSmoothingEnabled = true;
+      uCtx.drawImage(down, 0, 0, w, h);
+    }
+    cur = up;
+  }
+  ctx.drawImage(cur, 0, 0);
+  return out;
+}
+
+/**
+ * Computes Photoshop-style Field Blur using inverse-distance weighted pin interpolation
+ * blended across pre-blurred depth levels for silky, accurate transitions.
+ */
+function renderFieldBlur(
+  base: HTMLCanvasElement,
+  pins: FieldBlurPin[],
+  scaleRatio: number
+): HTMLCanvasElement {
+  if (pins.length === 0) return base;
+  const w = base.width;
+  const h = base.height;
+  const minDim = Math.min(w, h);
+  const maxBlur = Math.max(...pins.map((p) => p.blur * scaleRatio), 0);
+  if (maxBlur <= 0.3) return base;
+
+  // Quantize blur stack into 4 progressive Gaussian levels for smooth bokeh interpolation
+  const levelCount = maxBlur > 18 ? 4 : maxBlur > 8 ? 3 : 2;
+  const levelRadii: number[] = [0];
+  for (let i = 1; i <= levelCount; i++) {
+    levelRadii.push((maxBlur * i) / levelCount);
+  }
+  const levelCanvases = levelRadii.map((r) => (r <= 0.2 ? base : makeGaussianCanvas(base, r)));
+  const levelData = levelCanvases.map((c) => c.getContext('2d')?.getImageData(0, 0, w, h).data || null);
+
+  // Render at working pixel grid for speed, then draw cleanly
+  const out = makeCanvas(w, h);
+  const outCtx = out.getContext('2d');
+  if (!outCtx) return base;
+  const outImg = outCtx.createImageData(w, h);
+  const outPx = outImg.data;
+
+  // Precompute pin coordinates in pixels
+  const pxPins = pins.map((p) => ({
+    x: p.nx * w,
+    y: p.ny * h,
+    blur: Math.max(0, p.blur * scaleRatio),
+    falloff: Math.max(24, (p.falloff || 0.35) * minDim),
+  }));
+
+  const maxLevelIdx = levelRadii.length - 1;
+  const baseData = levelData[0];
+  if (!baseData) return base;
+
+  // Single pin uses radial falloff from pin blur toward 0? In Photoshop Field Blur,
+  // a single pin applies uniform blur unless a second sharp (0px) pin anchors focus.
+  const isSinglePin = pxPins.length === 1;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let targetBlur = 0;
+      if (isSinglePin) {
+        targetBlur = pxPins[0].blur;
+      } else {
+        let sumW = 0;
+        let sumBlur = 0;
+        for (let k = 0; k < pxPins.length; k++) {
+          const pin = pxPins[k];
+          const dx = x - pin.x;
+          const dy = y - pin.y;
+          const dNorm = Math.sqrt(dx * dx + dy * dy) / pin.falloff;
+          // Smooth inverse-distance weight that strongly locks focus near each pin
+          const weight = 1 / (Math.pow(dNorm, 2.4) + 0.02);
+          sumW += weight;
+          sumBlur += weight * pin.blur;
+        }
+        targetBlur = sumW > 0 ? sumBlur / sumW : 0;
+      }
+
+      const pos = (targetBlur / Math.max(0.001, maxBlur)) * maxLevelIdx;
+      const idx0 = Math.max(0, Math.min(maxLevelIdx, Math.floor(pos)));
+      const idx1 = Math.max(0, Math.min(maxLevelIdx, idx0 + 1));
+      const t = Math.max(0, Math.min(1, pos - idx0));
+      const d0 = levelData[idx0] || baseData;
+      const d1 = levelData[idx1] || d0;
+
+      const offset = (y * w + x) * 4;
+      const invT = 1 - t;
+      outPx[offset] = d0[offset] * invT + d1[offset] * t;
+      outPx[offset + 1] = d0[offset + 1] * invT + d1[offset + 1] * t;
+      outPx[offset + 2] = d0[offset + 2] * invT + d1[offset + 2] * t;
+      outPx[offset + 3] = d0[offset + 3] * invT + d1[offset + 3] * t;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return out;
+}
+
+function renderMotionBlur(
+  base: HTMLCanvasElement,
+  distance: number,
+  angleDeg: number
+): HTMLCanvasElement {
+  const w = base.width;
+  const h = base.height;
+  const out = makeCanvas(w, h);
+  const ctx = out.getContext('2d');
+  if (!ctx) return base;
+
+  const rad = (angleDeg * Math.PI) / 180;
+  const dx = Math.cos(rad) * distance;
+  const dy = Math.sin(rad) * distance;
+  const samples = Math.max(9, Math.min(25, Math.round(distance * 0.9) | 1));
+
+  // Fill background first so edge alpha stays 1
+  ctx.drawImage(base, 0, 0);
+  ctx.globalAlpha = 1 / samples;
+  for (let i = 0; i < samples; i++) {
+    const t = i / (samples - 1) - 0.5;
+    ctx.drawImage(base, t * dx, t * dy);
+  }
+  ctx.globalAlpha = 1;
+  return out;
+}
+
+function renderRadialBlur(
+  base: HTMLCanvasElement,
+  amount: number,
+  centerX: number,
+  centerY: number,
+  style: 'zoom' | 'spin'
+): HTMLCanvasElement {
+  const w = base.width;
+  const h = base.height;
+  const out = makeCanvas(w, h);
+  const ctx = out.getContext('2d');
+  if (!ctx) return base;
+
+  const cx = centerX * w;
+  const cy = centerY * h;
+  const samples = 14;
+  ctx.drawImage(base, 0, 0);
+
+  if (style === 'zoom') {
+    const maxScaleDelta = Math.min(0.45, amount * 0.0085);
+    for (let i = 1; i <= samples; i++) {
+      const f = i / samples;
+      const s = 1 + f * maxScaleDelta;
+      ctx.save();
+      ctx.globalAlpha = (1 / (samples + 1)) * (1.15 - f * 0.35);
+      ctx.translate(cx, cy);
+      ctx.scale(s, s);
+      ctx.translate(-cx, -cy);
+      ctx.drawImage(base, 0, 0);
+      ctx.restore();
+    }
+  } else {
+    const maxAngle = (Math.min(28, amount * 0.65) * Math.PI) / 180;
+    for (let i = 0; i < samples; i++) {
+      const t = i / (samples - 1) - 0.5;
+      ctx.save();
+      ctx.globalAlpha = 1 / samples;
+      ctx.translate(cx, cy);
+      ctx.rotate(t * maxAngle);
+      ctx.translate(-cx, -cy);
+      ctx.drawImage(base, 0, 0);
+      ctx.restore();
+    }
+  }
+  ctx.globalAlpha = 1;
+  return out;
+}
+
+function renderTiltShiftBlur(
+  base: HTMLCanvasElement,
+  cfg: ImageBlurConfig,
+  scaleRatio: number
+): HTMLCanvasElement {
+  const w = base.width;
+  const h = base.height;
+  const radius = Math.max(0, cfg.amount * scaleRatio);
+  if (radius <= 0.3) return base;
+
+  const blurred = makeGaussianCanvas(base, radius);
+  const sharpMask = makeCanvas(w, h);
+  const mCtx = sharpMask.getContext('2d');
+  if (!mCtx) return blurred;
+
+  const rad = ((cfg.angle || 0) * Math.PI) / 180;
+  const cx = w / 2;
+  const cy = h / 2;
+  const span = Math.sqrt(w * w + h * h);
+  const focusCenter = (cfg.focusPos - 0.5) * Math.max(w, h) * 0.9;
+  const halfBand = Math.max(0.03, cfg.focusWidth / 2) * h;
+  const featherPx = Math.max(8, cfg.feather * h);
+
+  // Draw sharp image masked with soft band gradient
+  mCtx.save();
+  mCtx.translate(cx, cy);
+  mCtx.rotate(rad);
+  mCtx.translate(-cx, -cy);
+  mCtx.drawImage(base, 0, 0);
+  mCtx.restore();
+
+  // Build crisp sharp canvas with un-rotated base + rotated gradient mask
+  const masked = makeCanvas(w, h);
+  const mkCtx = masked.getContext('2d');
+  if (!mkCtx) return blurred;
+  mkCtx.drawImage(base, 0, 0);
+  mkCtx.globalCompositeOperation = 'destination-in';
+  mkCtx.save();
+  mkCtx.translate(cx, cy);
+  mkCtx.rotate(rad);
+  const gradY0 = focusCenter - halfBand - featherPx;
+  const gradY1 = focusCenter + halfBand + featherPx;
+  const grad = mkCtx.createLinearGradient(0, gradY0, 0, gradY1);
+  const totalLen = Math.max(1, gradY1 - gradY0);
+  const innerStart = Math.max(0, Math.min(0.49, featherPx / totalLen));
+  const innerEnd = Math.max(0.51, Math.min(1, 1 - featherPx / totalLen));
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(innerStart, 'rgba(0,0,0,1)');
+  grad.addColorStop(innerEnd, 'rgba(0,0,0,1)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  mkCtx.fillStyle = grad;
+  mkCtx.fillRect(-span, -span, span * 2, span * 2);
+  mkCtx.restore();
+
+  const out = makeCanvas(w, h);
+  const outCtx = out.getContext('2d');
+  if (!outCtx) return blurred;
+  outCtx.drawImage(blurred, 0, 0);
+  outCtx.drawImage(masked, 0, 0);
+  return out;
+}
+
+/**
+ * Generates an offscreen canvas with the selected Photoshop-style blur effect applied.
+ * Working dimensions are capped for silky interactive performance while remaining sharp for export.
+ */
+export function renderBlurStudioCanvas(
+  img: HTMLImageElement,
+  cropRect: { x: number; y: number; width: number; height: number },
+  targetW: number,
+  targetH: number,
+  config: ImageBlurConfig,
+  flipX: boolean,
+  flipY: boolean,
+  highQuality = false
+): HTMLCanvasElement {
+  const maxSide = highQuality ? 1400 : config.mode === 'field' ? 480 : 760;
+  const ratio = Math.min(1, maxSide / Math.max(1, targetW, targetH));
+  const workW = Math.max(24, Math.round(targetW * ratio));
+  const workH = Math.max(24, Math.round(targetH * ratio));
+  const scaleRatio = Math.max(0.25, workW / Math.max(1, targetW));
+
+  const base = drawCroppedBase(img, cropRect, workW, workH, flipX, flipY);
+
+  switch (config.mode) {
+    case 'gaussian':
+      return makeGaussianCanvas(base, config.amount * scaleRatio);
+    case 'field':
+      return renderFieldBlur(base, config.pins, scaleRatio);
+    case 'motion':
+      return renderMotionBlur(base, config.amount * scaleRatio * 1.6, config.angle);
+    case 'radial':
+      return renderRadialBlur(
+        base,
+        config.amount,
+        config.centerX,
+        config.centerY,
+        config.radialStyle
+      );
+    case 'tilt-shift':
+      return renderTiltShiftBlur(base, config, scaleRatio);
+    case 'none':
+    default:
+      return base;
+  }
+}

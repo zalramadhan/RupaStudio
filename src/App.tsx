@@ -2,8 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Undo2,
   Redo2,
-  ZoomIn,
-  ZoomOut,
   Maximize,
   Download,
   Frame,
@@ -23,6 +21,13 @@ import {
   LogOut,
   FolderOpen,
   Palette,
+  PanelLeft,
+  PanelRight,
+  ChevronLeft,
+  ChevronRight,
+  MoreHorizontal,
+  Check,
+  LayoutGrid,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
@@ -33,6 +38,7 @@ import type {
   CanvasConfig,
   CanvasLayer,
   GoogleFontMeta,
+  ImageBlurConfig,
   ImageLayer,
   SavedElement,
   SavedProject,
@@ -50,6 +56,7 @@ import { BrandMark } from './components/BrandMark';
 import { ExportModal, SaveTemplateModal, type ExportOptions } from './components/Modals';
 import { ProjectsModal } from './components/ProjectsModal';
 import { BrandKitModal } from './components/BrandKitModal';
+import { CarouselGridModal } from './components/CarouselGridModal';
 import { CanvasContextMenu, type ContextMenuState } from './components/CanvasContextMenu';
 import { fetchGoogleFontsCatalog, loadGoogleFont } from './lib/googleFonts';
 import { compressElementForCloud, compressImageFile } from './lib/imageUtils';
@@ -59,6 +66,8 @@ import {
   scaleLayersForResize,
   type AlignAction,
 } from './lib/layoutUtils';
+import { fitTextLayerBox } from './lib/textMetrics';
+import { VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
   deleteCustomTemplateLocal,
@@ -135,18 +144,62 @@ function createSlide(index: number, canvasOverride?: CanvasConfig): Slide {
 
 const INITIAL_SLIDE = createSlide(1);
 
-function computeFitZoom(canvasW: number, canvasH: number, drawerOpen = true): number {
+function computeFitZoom(
+  canvasW: number,
+  canvasH: number,
+  drawerOpen = true,
+  leftVisible = true,
+  rightVisible = true,
+  mobilePanelOpen = false
+): number {
   const isDesktop = window.innerWidth >= 1024;
-  const sidebarW = isDesktop ? (drawerOpen ? 402 : 62) + 286 : 0;
+  const leftW = isDesktop && leftVisible ? (drawerOpen ? 402 : 62) : 0;
+  const rightW = isDesktop && rightVisible ? 286 : 0;
+  const sidebarW = leftW + rightW;
   const topBarH = isDesktop ? 56 : 52;
-  const deckBarH = isDesktop ? 68 : 58;
+  const deckBarH = isDesktop ? 68 : mobilePanelOpen ? 0 : 58;
   const bottomNavH = isDesktop ? 0 : 60;
-  const padX = isDesktop ? 96 : 32;
-  const padY = isDesktop ? 88 : 64;
-  const availW = Math.max(220, window.innerWidth - sidebarW - padX);
-  const availH = Math.max(180, window.innerHeight - topBarH - deckBarH - bottomNavH - padY);
+  const workspaceH = Math.max(200, window.innerHeight - topBarH - bottomNavH);
+  const mobilePanelH = !isDesktop && mobilePanelOpen ? Math.round(workspaceH * 0.5) : 0;
+  const padX = isDesktop ? 96 : 24;
+  const padY = isDesktop ? 88 : mobilePanelOpen ? 56 : 64;
+  const availW = Math.max(180, window.innerWidth - sidebarW - padX);
+  const availH = Math.max(120, workspaceH - deckBarH - mobilePanelH - padY);
   const ratio = Math.min(availW / canvasW, availH / canvasH, 1);
   return Math.max(0.14, Math.round(ratio * 100) / 100);
+}
+
+const TEXT_AUTOFIT_KEYS = new Set([
+  'text',
+  'fontSize',
+  'fontFamily',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'wordSpacing',
+  'kerning',
+  'kerningPairs',
+  'textTransform',
+  'textScaleX',
+  'textScaleY',
+  'curveAngle',
+  'strokeWidth',
+]);
+
+function applyAutoFitPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>): Partial<CanvasLayer> {
+  if (layer.type !== 'text') return patch;
+  const nextLayer = { ...layer, ...patch } as TextLayer;
+  if (nextLayer.autoFitBox === false) return patch;
+  // Don't override explicit manual width/height changes unless typography props changed
+  const patchKeys = Object.keys(patch);
+  const hasTypographyChange = patchKeys.some((k) => TEXT_AUTOFIT_KEYS.has(k));
+  const explicitBoxOnly =
+    !hasTypographyChange && ('width' in patch || 'height' in patch);
+  if (explicitBoxOnly || !hasTypographyChange) return patch;
+
+  const fitted = fitTextLayerBox(nextLayer, { preserveWrapWidth: false });
+  return { ...patch, width: fitted.width, height: fitted.height };
 }
 
 const MOBILE_NAV_ITEMS: Array<{
@@ -173,6 +226,11 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<SidebarTab>('template');
   const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(true);
+  const [leftPanelVisible, setLeftPanelVisible] = useState(true);
+  const [rightPanelVisible, setRightPanelVisible] = useState(true);
+  const [blurOverlayLayerId, setBlurOverlayLayerId] = useState<string | null>(null);
+  const [activeBlurPinId, setActiveBlurPinId] = useState<string | null>(null);
+  const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
@@ -192,6 +250,9 @@ export default function App() {
   const [projectsSaving, setProjectsSaving] = useState(false);
   const [brandKit, setBrandKit] = useState<BrandKit>(DEFAULT_BRAND_KIT);
   const [brandKitOpen, setBrandKitOpen] = useState(false);
+  const [carouselGridOpen, setCarouselGridOpen] = useState(false);
+  const [topMenuOpen, setTopMenuOpen] = useState(false);
+  const topMenuRef = useRef<HTMLDivElement | null>(null);
   const [clipboardLayers, setClipboardLayers] = useState<CanvasLayer[]>([]);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -467,17 +528,35 @@ export default function App() {
     []
   );
 
+  const isMobilePanelOpen = Boolean(mobileSheet);
+
   const handleFitZoom = useCallback(() => {
     userZoomedRef.current = false;
-    setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
-  }, [canvas.width, canvas.height, desktopDrawerOpen]);
+    setZoom(
+      computeFitZoom(
+        canvas.width,
+        canvas.height,
+        desktopDrawerOpen,
+        leftPanelVisible,
+        rightPanelVisible,
+        isMobilePanelOpen
+      )
+    );
+  }, [
+    canvas.width,
+    canvas.height,
+    desktopDrawerOpen,
+    leftPanelVisible,
+    rightPanelVisible,
+    isMobilePanelOpen,
+  ]);
 
   const handleManualZoom = useCallback((nextZoom: number) => {
     userZoomedRef.current = true;
     setZoom(Math.max(0.14, Math.min(2.5, Math.round(nextZoom * 100) / 100)));
   }, []);
 
-  // Keep canvas fitted cleanly on viewport/orientation changes and drawer toggles
+  // Keep canvas fitted cleanly on viewport/orientation changes and panel toggles
   useEffect(() => {
     let rafId = 0;
     const onResize = () => {
@@ -487,7 +566,16 @@ export default function App() {
           setMobileSheet(null);
         }
         if (!userZoomedRef.current) {
-          setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
+          setZoom(
+            computeFitZoom(
+              canvas.width,
+              canvas.height,
+              desktopDrawerOpen,
+              leftPanelVisible,
+              rightPanelVisible,
+              window.innerWidth < 1024 && Boolean(mobileSheet)
+            )
+          );
         }
       });
     };
@@ -496,13 +584,59 @@ export default function App() {
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
     };
-  }, [canvas.width, canvas.height, desktopDrawerOpen]);
+  }, [
+    canvas.width,
+    canvas.height,
+    desktopDrawerOpen,
+    leftPanelVisible,
+    rightPanelVisible,
+    mobileSheet,
+  ]);
 
   useEffect(() => {
     if (!userZoomedRef.current && window.innerWidth >= 1024) {
-      setZoom(computeFitZoom(canvas.width, canvas.height, desktopDrawerOpen));
+      setZoom(
+        computeFitZoom(
+          canvas.width,
+          canvas.height,
+          desktopDrawerOpen,
+          leftPanelVisible,
+          rightPanelVisible,
+          false
+        )
+      );
     }
-  }, [desktopDrawerOpen, canvas.width, canvas.height]);
+  }, [desktopDrawerOpen, leftPanelVisible, rightPanelVisible, canvas.width, canvas.height]);
+
+  // Auto-fit canvas smoothly whenever mobile split-panel opens or closes
+  useEffect(() => {
+    if (window.innerWidth >= 1024) return;
+    userZoomedRef.current = false;
+    setZoom(
+      computeFitZoom(
+        canvas.width,
+        canvas.height,
+        desktopDrawerOpen,
+        leftPanelVisible,
+        rightPanelVisible,
+        isMobilePanelOpen
+      )
+    );
+  }, [
+    isMobilePanelOpen,
+    canvas.width,
+    canvas.height,
+    desktopDrawerOpen,
+    leftPanelVisible,
+    rightPanelVisible,
+  ]);
+
+  // Exit blur overlay when selection moves away from that layer
+  useEffect(() => {
+    if (blurOverlayLayerId && !selectedLayerIds.includes(blurOverlayLayerId)) {
+      setBlurOverlayLayerId(null);
+    }
+  }, [blurOverlayLayerId, selectedLayerIds]);
 
   // -------------------------------------------------------------------------
   // Slide Deck Actions
@@ -726,7 +860,11 @@ export default function App() {
   const handleUpdateLayerLocal = useCallback(
     (id: string, patch: Partial<CanvasLayer>) => {
       setActiveLayers((prev) =>
-        prev.map((l) => (l.id === id ? ({ ...l, ...patch } as CanvasLayer) : l))
+        prev.map((l) => {
+          if (l.id !== id) return l;
+          const nextPatch = applyAutoFitPatch(l, patch);
+          return { ...l, ...nextPatch } as CanvasLayer;
+        })
       );
     },
     [setActiveLayers]
@@ -748,10 +886,40 @@ export default function App() {
     (id: string, patch: Partial<CanvasLayer>, prevSnapshot?: CanvasLayer[]) => {
       pushUndo(prevSnapshot);
       setActiveLayers((prev) =>
-        prev.map((l) => (l.id === id ? ({ ...l, ...patch } as CanvasLayer) : l))
+        prev.map((l) => {
+          if (l.id !== id) return l;
+          const nextPatch = applyAutoFitPatch(l, patch);
+          return { ...l, ...nextPatch } as CanvasLayer;
+        })
       );
     },
     [pushUndo, setActiveLayers]
+  );
+
+  const handleFitTextBox = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find((l): l is TextLayer => l.id === id && l.type === 'text');
+      if (!target) return;
+      const fitted = fitTextLayerBox({ ...target, autoFitBox: true }, { preserveWrapWidth: false });
+      handleCommitLayerUpdate(id, {
+        width: fitted.width,
+        height: fitted.height,
+        autoFitBox: true,
+      });
+    },
+    [handleCommitLayerUpdate]
+  );
+
+  const handleUpdateBlurConfig = useCallback(
+    (layerId: string, config: ImageBlurConfig, live = false) => {
+      const patch: Partial<ImageLayer> = {
+        blurConfig: config,
+        blur: config.mode === 'gaussian' ? config.amount : 0,
+      };
+      if (live) handleUpdateLayerLive(layerId, patch);
+      else handleCommitLayerUpdate(layerId, patch);
+    },
+    [handleCommitLayerUpdate, handleUpdateLayerLive]
   );
 
   const handleCommitBatchUpdates = useCallback(
@@ -1364,7 +1532,12 @@ export default function App() {
         stroke: '#000000',
         strokeWidth: 0,
         curveAngle: 0,
+        autoFitBox: true,
       };
+      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
+      layer.width = fitted.width;
+      layer.height = fitted.height;
+      layer.x = Math.round((canvas.width - fitted.width) / 2);
 
       pushUndo();
       setActiveLayers((prev) => [...prev, layer]);
@@ -1586,6 +1759,38 @@ export default function App() {
         };
       }
 
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Add built-in vector icon / sticker
+  const handleAddVectorIcon = useCallback(
+    (iconId: string) => {
+      const def = VECTOR_ICON_MAP[iconId];
+      if (!def) return;
+      pushUndo();
+      const size = Math.round(Math.min(canvas.width, canvas.height) * 0.22);
+      const layer: ShapeLayer = {
+        id: makeLayerId('ico'),
+        type: 'icon',
+        iconId: def.id,
+        name: def.label,
+        x: Math.round((canvas.width - size) / 2),
+        y: Math.round((canvas.height - size) / 2),
+        width: size,
+        height: size,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        fill: def.defaultColor,
+        stroke: 'transparent',
+        strokeWidth: 0,
+        cornerRadius: 0,
+      };
       setActiveLayers((prev) => [...prev, layer]);
       handleSelectLayers([layer.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
@@ -2070,12 +2275,37 @@ export default function App() {
         else handleGroupSelected();
         return;
       }
+      if (e.key === 'Tab' && window.innerWidth >= 1024) {
+        e.preventDefault();
+        const shouldHide = leftPanelVisible || rightPanelVisible;
+        setLeftPanelVisible(!shouldHide);
+        setRightPanelVisible(!shouldHide);
+        return;
+      }
+      if (mod && e.key === '\\' && window.innerWidth >= 1024) {
+        e.preventDefault();
+        if (e.shiftKey) setRightPanelVisible((prev) => !prev);
+        else setLeftPanelVisible((prev) => !prev);
+        return;
+      }
+      if (e.key === 'Enter' && selectedLayerIds.length === 1) {
+        const targetLayer = layersRef.current.find((l) => l.id === selectedLayerIds[0]);
+        if (targetLayer && targetLayer.type === 'text' && !targetLayer.locked) {
+          e.preventDefault();
+          setEditTextRequestId(targetLayer.id);
+          return;
+        }
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerIds.length > 0) {
         e.preventDefault();
         handleDeleteSelected();
         return;
       }
       if (e.key === 'Escape') {
+        if (blurOverlayLayerId) {
+          setBlurOverlayLayerId(null);
+          return;
+        }
         setContextMenu(null);
         handleSelectLayers([]);
         return;
@@ -2099,6 +2329,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    blurOverlayLayerId,
     clipboardLayers.length,
     handleCopyLayers,
     handleCutLayers,
@@ -2111,8 +2342,29 @@ export default function App() {
     handleUndo,
     handleUngroupSelected,
     handleUpdateLayerLocal,
+    leftPanelVisible,
+    rightPanelVisible,
     selectedLayerIds,
   ]);
+
+  // Close top bar dropdown on outside click or Escape
+  useEffect(() => {
+    if (!topMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (topMenuRef.current && !topMenuRef.current.contains(e.target as Node)) {
+        setTopMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTopMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [topMenuOpen]);
 
   const selectedLayers = useMemo(
     () => layers.filter((l) => selectedLayerIds.includes(l.id)),
@@ -2150,9 +2402,10 @@ export default function App() {
         }}
       />
 
-      {/* TOP STUDIO BAR */}
+      {/* TOP STUDIO BAR (Super Clean) */}
       <header className="h-[52px] lg:h-14 shrink-0 px-3 lg:px-4 border-b border-[#242C24] bg-[#101310] flex items-center justify-between gap-2 lg:gap-4 z-30">
-        <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+        {/* Left: Logo + Design Title */}
+        <div className="flex items-center gap-2 lg:gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-2 shrink-0">
             <BrandMark size={26} />
             <span
@@ -2169,199 +2422,280 @@ export default function App() {
             maxLength={80}
             onChange={(e) => setTitle(e.target.value)}
             aria-label="Judul desain"
-            className="hidden sm:block w-36 md:w-52 lg:w-56 h-8 px-2 rounded-md bg-transparent hover:bg-[#1A1F1A] focus:bg-[#1A1F1A] border border-transparent focus:border-[#313B31] text-xs font-medium text-[#E3E9E0] outline-none truncate select-text"
+            className="hidden sm:block w-36 md:w-52 lg:w-64 h-8 px-2 rounded-md bg-transparent hover:bg-[#1A1F1A] focus:bg-[#1A1F1A] border border-transparent focus:border-[#313B31] text-xs font-medium text-[#E3E9E0] outline-none truncate select-text"
           />
         </div>
 
-        {/* Center (Desktop): Undo/Redo, Size, Grid, Safe Zone & Zoom */}
-        <div className="hidden lg:flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-0.5 pr-2 border-r border-[#242C24]">
-            <button
-              type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
-              title="Urungkan (Ctrl+Z)"
-            >
-              <Undo2 className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
-              title="Ulangi (Ctrl+Shift+Z)"
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-          </div>
-
+        {/* Center: Undo / Redo */}
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('size');
-              setDesktopDrawerOpen(true);
-            }}
-            className="px-2.5 py-1 rounded-md text-xs font-mono tabular-nums text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] whitespace-nowrap cursor-pointer"
-            title="Ubah ukuran kanvas sosial media"
+            onClick={handleUndo}
+            disabled={undoStack.length === 0}
+            className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
+            title="Urungkan (Ctrl+Z)"
+            aria-label="Urungkan"
           >
-            {canvas.width} × {canvas.height}
+            <Undo2 className="w-4 h-4" />
           </button>
-
           <button
             type="button"
-            onClick={() => setShowGrid((prev) => !prev)}
-            className={`px-2 py-1 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
-              showGrid
-                ? 'bg-[#84CC16]/20 text-[#A3E635] border border-[#84CC16]/45'
-                : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] border border-transparent'
-            }`}
-            title="Tampilkan garis grid presisi"
+            onClick={handleRedo}
+            disabled={redoStack.length === 0}
+            className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
+            title="Ulangi (Ctrl+Shift+Z)"
+            aria-label="Ulangi"
           >
-            <Grid3X3 className="w-3.5 h-3.5" />
-            <span>Grid</span>
+            <Redo2 className="w-4 h-4" />
           </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSafeZones((prev) => !prev)}
-            className={`px-2 py-1 rounded-md text-xs inline-flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
-              showSafeZones
-                ? 'bg-[#10B981]/20 text-[#6EE7B7] border border-[#10B981]/40'
-                : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] border border-transparent'
-            }`}
-            title="Tampilkan area aman sosial media"
-          >
-            <Frame className="w-3.5 h-3.5" />
-            <span>Safe Zone</span>
-          </button>
-
-          <div className="flex items-center gap-0.5 pl-2 border-l border-[#242C24]">
-            <button
-              type="button"
-              onClick={() => handleManualZoom(zoom - 0.1)}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-              title="Perkecil"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <span className="w-11 text-center text-xs font-mono tabular-nums text-[#CBD5C8]">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => handleManualZoom(zoom + 0.1)}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-              title="Perbesar"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleFitZoom}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-              title="Pas di layar"
-            >
-              <Maximize className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
 
-        {/* Right: Mobile Undo/Redo + New Canvas & Export */}
-        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
-          <div className="flex lg:hidden items-center gap-0.5 mr-0.5">
+        {/* Right: Grouped Menu Dropdown + Primary Export */}
+        <div className="flex items-center justify-end gap-1.5 lg:gap-2 shrink-0 flex-1">
+          <div className="relative" ref={topMenuRef}>
             <button
               type="button"
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
-              title="Urungkan"
-              aria-label="Urungkan"
+              onClick={() => setTopMenuOpen((prev) => !prev)}
+              aria-expanded={topMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Menu lainnya"
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                topMenuOpen
+                  ? 'bg-[#1E251E] border-[#84CC16]/60 text-[#A3E635]'
+                  : 'bg-[#1A1F1A] hover:bg-[#222922] border-[#242C24] text-[#E3E9E0]'
+              }`}
+              title="Menu lainnya"
             >
-              <Undo2 className="w-4 h-4" />
+              <MoreHorizontal className="w-4 h-4" />
+              <span className="hidden sm:inline">Menu</span>
             </button>
-            <button
-              type="button"
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 cursor-pointer"
-              title="Ulangi"
-              aria-label="Ulangi"
-            >
-              <Redo2 className="w-4 h-4" />
-            </button>
-          </div>
 
-          <button
-            type="button"
-            onClick={() => setProjectsOpen(true)}
-            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Galeri Proyek Tersimpan"
-          >
-            <FolderOpen className="w-3.5 h-3.5 text-[#A3E635]" />
-            <span className="hidden md:inline">Proyek</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setBrandKitOpen(true)}
-            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Brand Kit (Warna, Font & Logo)"
-          >
-            <Palette className="w-3.5 h-3.5 text-[#A3E635]" />
-            <span className="hidden md:inline">Brand</span>
-          </button>
-
-          {authUser ? (
-            <div className="flex items-center gap-1 h-8 pl-1.5 pr-1 rounded-lg bg-[#1A1F1A] border border-[#242C24] shrink-0">
-              {authUser.photoURL ? (
-                <img
-                  src={authUser.photoURL}
-                  alt={authUser.displayName || 'Akun'}
-                  referrerPolicy="no-referrer"
-                  className="w-5 h-5 rounded-full object-cover"
-                />
-              ) : (
-                <span className="w-5 h-5 rounded-full bg-[#84CC16]/20 text-[#A3E635] text-[10px] font-bold flex items-center justify-center">
-                  {(authUser.displayName || authUser.email || 'U').slice(0, 1).toUpperCase()}
-                </span>
-              )}
-              <span className="hidden xl:inline text-[11px] font-medium text-[#E3E9E0] max-w-[96px] truncate">
-                {authUser.displayName?.split(' ')[0] || authUser.email?.split('@')[0] || 'Akun'}
-              </span>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                disabled={authBusy}
-                className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#242C24] disabled:opacity-50 cursor-pointer"
-                title="Keluar dari sinkronisasi cloud"
-                aria-label="Keluar"
+            {topMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-[calc(100%+8px)] w-64 rounded-xl bg-[#131713] border border-[#242C24] shadow-2xl overflow-hidden py-1.5 z-50"
               >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleSignInGoogle}
-              disabled={authBusy}
-              className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-50 text-xs font-medium text-[#A3E635] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              title="Masuk Google untuk sinkronisasi elemen, template & proyek lintas perangkat"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Masuk</span>
-            </button>
-          )}
+                {/* Section 1: File & Brand */}
+                <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
+                  File & Brand
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setProjectsOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#A3E635]" />
+                  <span>Proyek Tersimpan</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setBrandKitOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Palette className="w-3.5 h-3.5 text-[#A3E635]" />
+                  <span>Brand Kit</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    void handleResetCanvas();
+                  }}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center gap-2.5 transition-colors cursor-pointer"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5 text-[#98A695]" />
+                  <span>Kanvas Baru</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setCarouselGridOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <LayoutGrid className="w-3.5 h-3.5 text-[#A3E635]" />
+                    Pratinjau Grid Slide
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                    {slides.length}
+                  </span>
+                </button>
 
-          <button
-            type="button"
-            onClick={handleResetCanvas}
-            className="h-8 px-2 lg:px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Kanvas Baru (hapus draf)"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Baru</span>
-          </button>
+                {/* Section 2: Tampilan (Desktop) */}
+                <div className="hidden lg:block my-1.5 border-t border-[#242C24]" />
+                <div className="hidden lg:block px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
+                  Tampilan
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setLeftPanelVisible((prev) => !prev)}
+                  className="hidden lg:flex w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <PanelLeft className="w-3.5 h-3.5 text-[#98A695]" />
+                    Panel Kiri
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[#637061]">Ctrl+\</span>
+                    {leftPanelVisible && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setRightPanelVisible((prev) => !prev)}
+                  className="hidden lg:flex w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <PanelRight className="w-3.5 h-3.5 text-[#98A695]" />
+                    Panel Kanan
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[#637061]">Ctrl+⇧+\</span>
+                    {rightPanelVisible && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    setActiveTab('size');
+                    setLeftPanelVisible(true);
+                    setDesktopDrawerOpen(true);
+                  }}
+                  className="hidden lg:flex w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Maximize2 className="w-3.5 h-3.5 text-[#98A695]" />
+                    Ukuran Kanvas
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                    {canvas.width}×{canvas.height}
+                  </span>
+                </button>
+
+                {/* Section 3: Panduan Kanvas */}
+                <div className="my-1.5 border-t border-[#242C24]" />
+                <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
+                  Panduan Kanvas
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setShowGrid((prev) => !prev)}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Grid3X3 className="w-3.5 h-3.5 text-[#98A695]" />
+                    Grid Presisi
+                  </span>
+                  {showGrid && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setShowSafeZones((prev) => !prev)}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Frame className="w-3.5 h-3.5 text-[#98A695]" />
+                    Safe Zone
+                  </span>
+                  {showSafeZones && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setTopMenuOpen(false);
+                    handleFitZoom();
+                  }}
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Maximize className="w-3.5 h-3.5 text-[#98A695]" />
+                    Zoom Pas di Layar
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                    {Math.round(zoom * 100)}%
+                  </span>
+                </button>
+
+                {/* Section 4: Akun */}
+                <div className="my-1.5 border-t border-[#242C24]" />
+                <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
+                  Akun
+                </div>
+                {authUser ? (
+                  <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {authUser.photoURL ? (
+                        <img
+                          src={authUser.photoURL}
+                          alt={authUser.displayName || 'Akun'}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <span className="w-6 h-6 rounded-full bg-[#84CC16]/20 text-[#A3E635] text-[10px] font-bold flex items-center justify-center shrink-0">
+                          {(authUser.displayName || authUser.email || 'U').slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-[#E3E9E0] truncate">
+                          {authUser.displayName || 'Akun Google'}
+                        </div>
+                        <div className="text-[10px] text-[#637061] truncate">
+                          {authUser.email}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMenuOpen(false);
+                        void handleSignOut();
+                      }}
+                      disabled={authBusy}
+                      className="p-1.5 rounded-md text-[#98A695] hover:text-[#FCA5A5] hover:bg-[#2A1619] disabled:opacity-50 cursor-pointer shrink-0"
+                      title="Keluar dari sinkronisasi cloud"
+                      aria-label="Keluar"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTopMenuOpen(false);
+                      void handleSignInGoogle();
+                    }}
+                    disabled={authBusy}
+                    className="w-full px-3 py-2 text-xs font-medium text-[#A3E635] hover:bg-[#1A1F1A] disabled:opacity-50 flex items-center gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Masuk dengan Google</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -2374,62 +2708,78 @@ export default function App() {
         </div>
       </header>
 
-      {/* MAIN WORKSPACE */}
-      <div className="relative flex-1 flex min-h-0 overflow-hidden">
+      {/* MAIN WORKSPACE (Desktop: row | Mobile: split column when panel is open) */}
+      <div className="relative flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
         {/* Desktop Left Sidebar */}
-        <LeftSidebar
-          activeTab={activeTab}
-          onTabChange={(tab) => {
-            setActiveTab(tab);
-            setDesktopDrawerOpen(true);
-          }}
-          drawerOpen={desktopDrawerOpen}
-          onToggleDrawer={() => setDesktopDrawerOpen((prev) => !prev)}
-          canvas={canvas}
-          layers={layers}
-          selectedLayerIds={selectedLayerIds}
-          fontsMap={fontsMap}
-          savedElements={savedElements}
-          customTemplates={customTemplates}
-          uploadingElement={uploadingElement}
-          cloudLoading={cloudLoading}
-          cloudConnected={Boolean(authUser)}
-          showSafeZones={showSafeZones}
-          showGrid={showGrid}
-          showThirds={showThirds}
-          snapToGrid={snapToGrid}
-          gridSize={gridSize}
-          autoScaleOnResize={autoScaleOnResize}
-          uploadingPhoto={uploadingPhoto}
-          onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
-          onToggleGrid={() => setShowGrid((prev) => !prev)}
-          onToggleThirds={() => setShowThirds((prev) => !prev)}
-          onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
-          onGridSizeChange={setGridSize}
-          onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
-          onApplyTemplate={handleApplyTemplate}
-          onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
-          onDeleteCustomTemplate={handleDeleteCustomTemplate}
-          onSignInGoogle={handleSignInGoogle}
-          onAddTextPreset={handleAddTextPreset}
-          onTriggerUpload={() => fileInputRef.current?.click()}
-          onTriggerUploadElement={() => elementInputRef.current?.click()}
-          onAddSavedElement={handleAddSavedElement}
-          onDeleteSavedElement={handleDeleteSavedElement}
-          onAddSamplePhoto={handleAddSamplePhoto}
-          onAddShape={handleAddShape}
-          onApplyPresetSize={handleApplyPresetSize}
-          onSelectLayer={handleSidebarSelectLayer}
-          onToggleVisibility={handleToggleVisibility}
-          onToggleLock={handleToggleLock}
-          onMoveLayer={handleMoveLayer}
-          onReorderLayer={handleReorderLayer}
-          onRenameLayer={handleRenameLayer}
-          onGroupSelected={handleGroupSelected}
-          onUngroupSelected={handleUngroupSelected}
-          onDuplicateLayer={handleDuplicateLayer}
-          onDeleteLayer={handleDeleteLayer}
-        />
+        {leftPanelVisible && (
+          <LeftSidebar
+            activeTab={activeTab}
+            onTabChange={(tab) => {
+              setActiveTab(tab);
+              setDesktopDrawerOpen(true);
+            }}
+            drawerOpen={desktopDrawerOpen}
+            onToggleDrawer={() => setDesktopDrawerOpen((prev) => !prev)}
+            canvas={canvas}
+            layers={layers}
+            selectedLayerIds={selectedLayerIds}
+            fontsMap={fontsMap}
+            savedElements={savedElements}
+            customTemplates={customTemplates}
+            uploadingElement={uploadingElement}
+            cloudLoading={cloudLoading}
+            cloudConnected={Boolean(authUser)}
+            showSafeZones={showSafeZones}
+            showGrid={showGrid}
+            showThirds={showThirds}
+            snapToGrid={snapToGrid}
+            gridSize={gridSize}
+            autoScaleOnResize={autoScaleOnResize}
+            uploadingPhoto={uploadingPhoto}
+            onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+            onToggleGrid={() => setShowGrid((prev) => !prev)}
+            onToggleThirds={() => setShowThirds((prev) => !prev)}
+            onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+            onGridSizeChange={setGridSize}
+            onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
+            onApplyTemplate={handleApplyTemplate}
+            onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
+            onDeleteCustomTemplate={handleDeleteCustomTemplate}
+            onSignInGoogle={handleSignInGoogle}
+            onAddTextPreset={handleAddTextPreset}
+            onTriggerUpload={() => fileInputRef.current?.click()}
+            onTriggerUploadElement={() => elementInputRef.current?.click()}
+            onAddSavedElement={handleAddSavedElement}
+            onDeleteSavedElement={handleDeleteSavedElement}
+            onAddSamplePhoto={handleAddSamplePhoto}
+            onAddShape={handleAddShape}
+            onAddVectorIcon={handleAddVectorIcon}
+            onApplyPresetSize={handleApplyPresetSize}
+            onSelectLayer={handleSidebarSelectLayer}
+            onToggleVisibility={handleToggleVisibility}
+            onToggleLock={handleToggleLock}
+            onMoveLayer={handleMoveLayer}
+            onReorderLayer={handleReorderLayer}
+            onRenameLayer={handleRenameLayer}
+            onGroupSelected={handleGroupSelected}
+            onUngroupSelected={handleUngroupSelected}
+            onDuplicateLayer={handleDuplicateLayer}
+            onDeleteLayer={handleDeleteLayer}
+          />
+        )}
+
+        {/* Floating Re-open Handle for Hidden Left Panel */}
+        {!leftPanelVisible && (
+          <button
+            type="button"
+            onClick={() => setLeftPanelVisible(true)}
+            className="hidden lg:flex fixed left-0 top-1/2 -translate-y-1/2 z-30 h-14 w-5 items-center justify-center rounded-r-lg bg-[#131713]/92 hover:bg-[#1E251E] border border-l-0 border-[#242C24] hover:border-[#84CC16]/60 text-[#98A695] hover:text-[#A3E635] shadow-xl transition-colors cursor-pointer"
+            title="Tampilkan panel kiri (Ctrl+\)"
+            aria-label="Tampilkan panel kiri"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         {/* Center Column: Stage + Multi-Slide Deck Bar */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
@@ -2455,7 +2805,10 @@ export default function App() {
               if (action === 'template') {
                 setActiveTab('template');
                 if (window.innerWidth < 1024) setMobileSheet('template');
-                else setDesktopDrawerOpen(true);
+                else {
+                  setLeftPanelVisible(true);
+                  setDesktopDrawerOpen(true);
+                }
               }
               if (action === 'text') handleAddTextPreset('heading');
             }}
@@ -2464,48 +2817,193 @@ export default function App() {
             onToggleGrid={() => setShowGrid((prev) => !prev)}
             onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
             onContextMenu={setContextMenu}
+            blurOverlayLayerId={blurOverlayLayerId}
+            activeBlurPinId={activeBlurPinId}
+            onSelectBlurPin={setActiveBlurPinId}
+            onUpdateBlurConfig={handleUpdateBlurConfig}
+            onExitBlurOverlay={() => setBlurOverlayLayerId(null)}
+            editTextRequestId={editTextRequestId}
+            onClearEditTextRequest={() => setEditTextRequestId(null)}
           />
 
-          <SlideDeckBar
-            slides={slides}
-            activeSlideId={activeSlide.id}
-            draftSavedLabel={draftSavedLabel}
-            onSelectSlide={handleSelectSlide}
-            onAddSlide={handleAddSlide}
-            onDuplicateSlide={handleDuplicateSlide}
-            onDeleteSlide={handleDeleteSlide}
-            onReorderSlides={handleReorderSlides}
-          />
+          <div className={mobileSheet ? 'hidden lg:block' : 'block'}>
+            <SlideDeckBar
+              slides={slides}
+              activeSlideId={activeSlide.id}
+              draftSavedLabel={draftSavedLabel}
+              onSelectSlide={handleSelectSlide}
+              onAddSlide={handleAddSlide}
+              onDuplicateSlide={handleDuplicateSlide}
+              onDeleteSlide={handleDeleteSlide}
+              onReorderSlides={handleReorderSlides}
+              onOpenGrid={() => setCarouselGridOpen(true)}
+            />
+          </div>
         </div>
 
+        {/* Floating Re-open Handle for Hidden Right Panel */}
+        {!rightPanelVisible && (
+          <button
+            type="button"
+            onClick={() => setRightPanelVisible(true)}
+            className="hidden lg:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 h-14 w-5 items-center justify-center rounded-l-lg bg-[#131713]/92 hover:bg-[#1E251E] border border-r-0 border-[#242C24] hover:border-[#84CC16]/60 text-[#98A695] hover:text-[#A3E635] shadow-xl transition-colors cursor-pointer"
+            title="Tampilkan pengaturan kanvas (Ctrl+Shift+\)"
+            aria-label="Tampilkan pengaturan kanvas"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+        )}
+
         {/* Desktop Right Inspector */}
-        <RightInspector
-          canvas={canvas}
-          slideCount={slides.length}
-          selectedLayers={selectedLayers}
-          fonts={fonts}
-          fontsLoading={fontsLoading}
-          fontsSource={fontsSource}
-          brandKit={brandKit}
-          onUpdateCanvas={handleUpdateCanvas}
-          onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
-          onUpdateLayer={handleCommitLayerUpdate}
-          onUpdateLayerLive={handleUpdateLayerLive}
-          onAlignSelection={handleAlignSelection}
-          onDuplicateSelected={handleDuplicateSelected}
-          onDeleteSelected={handleDeleteSelected}
-          onBringToFront={handleBringToFront}
-          onSendToBack={handleSendToBack}
-          onFitImageToCanvas={handleFitImageToCanvas}
-          onBatchOpacity={handleBatchOpacity}
-          onSaveCustomSwatch={handleSaveCustomSwatch}
-          onGroupSelected={handleGroupSelected}
-          onUngroupSelected={handleUngroupSelected}
-          onOpenBrandKit={() => setBrandKitOpen(true)}
-        />
+        {rightPanelVisible && (
+          <RightInspector
+            canvas={canvas}
+            slideCount={slides.length}
+            selectedLayers={selectedLayers}
+            fonts={fonts}
+            fontsLoading={fontsLoading}
+            fontsSource={fontsSource}
+            brandKit={brandKit}
+            onUpdateCanvas={handleUpdateCanvas}
+            onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
+            onUpdateLayer={handleCommitLayerUpdate}
+            onUpdateLayerLive={handleUpdateLayerLive}
+            onAlignSelection={handleAlignSelection}
+            onDuplicateSelected={handleDuplicateSelected}
+            onDeleteSelected={handleDeleteSelected}
+            onBringToFront={handleBringToFront}
+            onSendToBack={handleSendToBack}
+            onFitImageToCanvas={handleFitImageToCanvas}
+            onBatchOpacity={handleBatchOpacity}
+            onSaveCustomSwatch={handleSaveCustomSwatch}
+            onGroupSelected={handleGroupSelected}
+            onUngroupSelected={handleUngroupSelected}
+            onOpenBrandKit={() => setBrandKitOpen(true)}
+            blurOverlayActive={
+              selectedLayers.length === 1 && blurOverlayLayerId === selectedLayers[0].id
+            }
+            activeBlurPinId={activeBlurPinId}
+            onToggleBlurOverlay={setBlurOverlayLayerId}
+            onSelectBlurPin={setActiveBlurPinId}
+            onFitTextBox={handleFitTextBox}
+            onHidePanel={() => setRightPanelVisible(false)}
+          />
+        )}
+        {/* MOBILE DOCKED SPLIT-PANEL (50% height, no backdrop so canvas stays visible above) */}
+        {mobileSheet && (
+          <div className="lg:hidden h-[50%] min-h-[210px] shrink-0 border-t border-[#313B31] bg-[#131713] shadow-[0_-12px_32px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setMobileSheet(null)}
+              className="w-full h-5 shrink-0 flex items-center justify-center bg-[#131713] hover:bg-[#1A1F1A] cursor-pointer"
+              aria-label="Tutup panel bawah"
+              title="Tutup panel"
+            >
+              <span className="w-9 h-1 rounded-full bg-[#3A463A]" />
+            </button>
+
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {mobileSheet !== 'inspector' && (
+                <LeftSidebar
+                  mobileMode
+                  activeTab={mobileSheet}
+                  onTabChange={(tab) => {
+                    setActiveTab(tab);
+                    setMobileSheet(tab);
+                  }}
+                  onCloseMobile={() => setMobileSheet(null)}
+                  canvas={canvas}
+                  layers={layers}
+                  selectedLayerIds={selectedLayerIds}
+                  fontsMap={fontsMap}
+                  savedElements={savedElements}
+                  customTemplates={customTemplates}
+                  uploadingElement={uploadingElement}
+                  cloudLoading={cloudLoading}
+                  cloudConnected={Boolean(authUser)}
+                  showSafeZones={showSafeZones}
+                  showGrid={showGrid}
+                  showThirds={showThirds}
+                  snapToGrid={snapToGrid}
+                  gridSize={gridSize}
+                  autoScaleOnResize={autoScaleOnResize}
+                  uploadingPhoto={uploadingPhoto}
+                  onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
+                  onToggleGrid={() => setShowGrid((prev) => !prev)}
+                  onToggleThirds={() => setShowThirds((prev) => !prev)}
+                  onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
+                  onGridSizeChange={setGridSize}
+                  onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
+                  onApplyTemplate={handleApplyTemplate}
+                  onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
+                  onDeleteCustomTemplate={handleDeleteCustomTemplate}
+                  onSignInGoogle={handleSignInGoogle}
+                  onAddTextPreset={handleAddTextPreset}
+                  onTriggerUpload={() => fileInputRef.current?.click()}
+                  onTriggerUploadElement={() => elementInputRef.current?.click()}
+                  onAddSavedElement={handleAddSavedElement}
+                  onDeleteSavedElement={handleDeleteSavedElement}
+                  onAddSamplePhoto={handleAddSamplePhoto}
+                  onAddShape={handleAddShape}
+                  onAddVectorIcon={handleAddVectorIcon}
+                  onApplyPresetSize={handleApplyPresetSize}
+                  onSelectLayer={handleSidebarSelectLayer}
+                  onToggleVisibility={handleToggleVisibility}
+                  onToggleLock={handleToggleLock}
+                  onMoveLayer={handleMoveLayer}
+                  onReorderLayer={handleReorderLayer}
+                  onRenameLayer={handleRenameLayer}
+                  onGroupSelected={handleGroupSelected}
+                  onUngroupSelected={handleUngroupSelected}
+                  onDuplicateLayer={handleDuplicateLayer}
+                  onDeleteLayer={handleDeleteLayer}
+                />
+              )}
+
+              {mobileSheet === 'inspector' && (
+                <RightInspector
+                  mobileMode
+                  onClose={() => setMobileSheet(null)}
+                  canvas={canvas}
+                  slideCount={slides.length}
+                  selectedLayers={selectedLayers}
+                  fonts={fonts}
+                  fontsLoading={fontsLoading}
+                  fontsSource={fontsSource}
+                  brandKit={brandKit}
+                  onUpdateCanvas={handleUpdateCanvas}
+                  onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
+                  onUpdateLayer={handleCommitLayerUpdate}
+                  onUpdateLayerLive={handleUpdateLayerLive}
+                  onAlignSelection={handleAlignSelection}
+                  onDuplicateSelected={handleDuplicateSelected}
+                  onDeleteSelected={handleDeleteSelected}
+                  onBringToFront={handleBringToFront}
+                  onSendToBack={handleSendToBack}
+                  onFitImageToCanvas={handleFitImageToCanvas}
+                  onBatchOpacity={handleBatchOpacity}
+                  onSaveCustomSwatch={handleSaveCustomSwatch}
+                  onGroupSelected={handleGroupSelected}
+                  onUngroupSelected={handleUngroupSelected}
+                  onOpenBrandKit={() => setBrandKitOpen(true)}
+                  blurOverlayActive={
+                    selectedLayers.length === 1 && blurOverlayLayerId === selectedLayers[0].id
+                  }
+                  activeBlurPinId={activeBlurPinId}
+                  onToggleBlurOverlay={(layerId) => {
+                    setBlurOverlayLayerId(layerId);
+                    if (layerId) setMobileSheet(null);
+                  }}
+                  onSelectBlurPin={setActiveBlurPinId}
+                  onFitTextBox={handleFitTextBox}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* MOBILE CONTEXTUAL QUICK BAR (above viewport bar & deck bar) */}
+      {/* MOBILE CONTEXTUAL QUICK BAR (only when panel closed) */}
       {selectedLayerIds.length > 0 && !mobileSheet && (
         <div className="lg:hidden fixed left-1/2 -translate-x-1/2 bottom-[176px] z-30 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#131713]/95 border border-[#313B31] shadow-2xl backdrop-blur-md">
           <button
@@ -2544,119 +3042,6 @@ export default function App() {
           </button>
         </div>
       )}
-
-      {/* MOBILE SLIDE-UP BOTTOM SHEET */}
-      <div
-        className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-          mobileSheet ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        <div
-          className="absolute inset-0 bg-black/55 backdrop-blur-[1px]"
-          onClick={() => setMobileSheet(null)}
-        />
-        <div
-          className={`absolute inset-x-0 bottom-[60px] h-[58dvh] max-h-[540px] min-h-[260px] rounded-t-2xl overflow-hidden border-t border-[#313B31] bg-[#131713] shadow-2xl flex flex-col transition-transform duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-            mobileSheet ? 'translate-y-0' : 'translate-y-full'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setMobileSheet(null)}
-            className="w-full h-5 shrink-0 flex items-center justify-center bg-[#131713] cursor-pointer"
-            aria-label="Tutup panel bawah"
-          >
-            <span className="w-9 h-1 rounded-full bg-[#313B31]" />
-          </button>
-
-          <div className="flex-1 min-h-0 overflow-hidden">
-            {mobileSheet && mobileSheet !== 'inspector' && (
-              <LeftSidebar
-                mobileMode
-                activeTab={mobileSheet}
-                onTabChange={(tab) => {
-                  setActiveTab(tab);
-                  setMobileSheet(tab);
-                }}
-                onCloseMobile={() => setMobileSheet(null)}
-                canvas={canvas}
-                layers={layers}
-                selectedLayerIds={selectedLayerIds}
-                fontsMap={fontsMap}
-                savedElements={savedElements}
-                customTemplates={customTemplates}
-                uploadingElement={uploadingElement}
-                cloudLoading={cloudLoading}
-                cloudConnected={Boolean(authUser)}
-                showSafeZones={showSafeZones}
-                showGrid={showGrid}
-                showThirds={showThirds}
-                snapToGrid={snapToGrid}
-                gridSize={gridSize}
-                autoScaleOnResize={autoScaleOnResize}
-                uploadingPhoto={uploadingPhoto}
-                onToggleSafeZones={() => setShowSafeZones((prev) => !prev)}
-                onToggleGrid={() => setShowGrid((prev) => !prev)}
-                onToggleThirds={() => setShowThirds((prev) => !prev)}
-                onToggleSnapToGrid={() => setSnapToGrid((prev) => !prev)}
-                onGridSizeChange={setGridSize}
-                onToggleAutoScaleOnResize={() => setAutoScaleOnResize((prev) => !prev)}
-                onApplyTemplate={handleApplyTemplate}
-                onOpenSaveTemplate={() => setSaveTemplateOpen(true)}
-                onDeleteCustomTemplate={handleDeleteCustomTemplate}
-                onSignInGoogle={handleSignInGoogle}
-                onAddTextPreset={handleAddTextPreset}
-                onTriggerUpload={() => fileInputRef.current?.click()}
-                onTriggerUploadElement={() => elementInputRef.current?.click()}
-                onAddSavedElement={handleAddSavedElement}
-                onDeleteSavedElement={handleDeleteSavedElement}
-                onAddSamplePhoto={handleAddSamplePhoto}
-                onAddShape={handleAddShape}
-                onApplyPresetSize={handleApplyPresetSize}
-                onSelectLayer={handleSidebarSelectLayer}
-                onToggleVisibility={handleToggleVisibility}
-                onToggleLock={handleToggleLock}
-                onMoveLayer={handleMoveLayer}
-                onReorderLayer={handleReorderLayer}
-                onRenameLayer={handleRenameLayer}
-                onGroupSelected={handleGroupSelected}
-                onUngroupSelected={handleUngroupSelected}
-                onDuplicateLayer={handleDuplicateLayer}
-                onDeleteLayer={handleDeleteLayer}
-              />
-            )}
-
-            {mobileSheet === 'inspector' && (
-              <RightInspector
-                mobileMode
-                onClose={() => setMobileSheet(null)}
-                canvas={canvas}
-                slideCount={slides.length}
-                selectedLayers={selectedLayers}
-                fonts={fonts}
-                fontsLoading={fontsLoading}
-                fontsSource={fontsSource}
-                brandKit={brandKit}
-                onUpdateCanvas={handleUpdateCanvas}
-                onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
-                onUpdateLayer={handleCommitLayerUpdate}
-                onUpdateLayerLive={handleUpdateLayerLive}
-                onAlignSelection={handleAlignSelection}
-                onDuplicateSelected={handleDuplicateSelected}
-                onDeleteSelected={handleDeleteSelected}
-                onBringToFront={handleBringToFront}
-                onSendToBack={handleSendToBack}
-                onFitImageToCanvas={handleFitImageToCanvas}
-                onBatchOpacity={handleBatchOpacity}
-                onSaveCustomSwatch={handleSaveCustomSwatch}
-                onGroupSelected={handleGroupSelected}
-                onUngroupSelected={handleUngroupSelected}
-                onOpenBrandKit={() => setBrandKitOpen(true)}
-              />
-            )}
-          </div>
-        </div>
-      </div>
 
       {/* MOBILE BOTTOM NAVIGATION RAIL */}
       <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center justify-around px-1 z-50">
@@ -2737,6 +3122,19 @@ export default function App() {
         cloudConnected={Boolean(authUser)}
         onSaveBrandKit={handleSaveBrandKit}
         onInsertLogo={handleInsertBrandLogo}
+      />
+
+      {/* CAROUSEL SLIDES GRID PREVIEW MODAL */}
+      <CarouselGridModal
+        open={carouselGridOpen}
+        slides={slides}
+        activeSlideId={activeSlide.id}
+        onClose={() => setCarouselGridOpen(false)}
+        onSelectSlide={handleSelectSlide}
+        onAddSlide={handleAddSlide}
+        onDuplicateSlide={handleDuplicateSlide}
+        onDeleteSlide={handleDeleteSlide}
+        onReorderSlides={handleReorderSlides}
       />
 
       {/* CANVAS RIGHT-CLICK CONTEXT MENU */}

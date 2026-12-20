@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   GripVertical,
+  LayoutGrid,
 } from 'lucide-react';
 import type { Slide } from '../types/editor';
 
@@ -18,6 +19,7 @@ interface SlideDeckBarProps {
   onDuplicateSlide: (id: string) => void;
   onDeleteSlide: (id: string) => void;
   onReorderSlides: (fromIndex: number, toIndex: number) => void;
+  onOpenGrid?: () => void;
 }
 
 export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
@@ -29,6 +31,7 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
   onDuplicateSlide,
   onDeleteSlide,
   onReorderSlides,
+  onOpenGrid,
 }) => {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
@@ -183,6 +186,19 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
           <Plus className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Slide Baru</span>
         </button>
+
+        {onOpenGrid && (
+          <button
+            type="button"
+            onClick={onOpenGrid}
+            className="h-[40px] lg:h-[46px] px-2.5 lg:px-3 rounded-lg border border-[#242C24] hover:border-[#84CC16]/70 bg-[#131713] hover:bg-[#1A1F1A] text-[#CBD5C8] hover:text-[#A3E635] flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title="Lihat semua slide dalam grid"
+            aria-label="Pratinjau grid semua slide"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Grid</span>
+          </button>
+        )}
       </div>
 
       {draftSavedLabel && (

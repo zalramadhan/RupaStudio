@@ -1,4 +1,4 @@
-export type LayerType = 'text' | 'image' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge';
+export type LayerType = 'text' | 'image' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
 
 export type BlendMode =
   | 'source-over'
@@ -110,6 +110,14 @@ export interface TextLayer extends BaseLayer {
   stroke: string;
   strokeWidth: number;
   curveAngle?: number; // -360 to 360 degrees
+  wordSpacing?: number; // -10 to 40 px
+  textDecoration?: 'none' | 'underline' | 'line-through';
+  kerning?: 'auto' | 'optical' | 'none';
+  kerningPairs?: string; // e.g. "AV:-8, To:-4"
+  textScaleX?: number; // 0.5 to 2.0
+  textScaleY?: number; // 0.5 to 2.0
+  baselineShift?: number; // -40 to 40 px
+  autoFitBox?: boolean; // tight bounding box fitted to text content
 }
 
 export interface SavedElement {
@@ -132,6 +140,31 @@ export type PhotoFilterPresetId =
   | 'vivid'
   | 'matte';
 
+export type BlurMode = 'none' | 'gaussian' | 'field' | 'motion' | 'radial' | 'tilt-shift';
+
+export type RadialBlurStyle = 'zoom' | 'spin';
+
+export interface FieldBlurPin {
+  id: string;
+  nx: number; // 0 to 1 relative to image width
+  ny: number; // 0 to 1 relative to image height
+  blur: number; // 0 to 50 px
+  falloff: number; // 0.08 to 0.85 relative to min dimension
+}
+
+export interface ImageBlurConfig {
+  mode: BlurMode;
+  amount: number; // 0 to 50 (gaussian/motion/radial/tilt-shift)
+  angle: number; // 0 to 360 degrees (motion/tilt-shift)
+  centerX: number; // 0 to 1 (radial)
+  centerY: number; // 0 to 1 (radial)
+  radialStyle: RadialBlurStyle;
+  focusPos: number; // 0 to 1 (tilt-shift center)
+  focusWidth: number; // 0.05 to 0.75 (tilt-shift sharp band)
+  feather: number; // 0.05 to 0.65 (tilt-shift transition)
+  pins: FieldBlurPin[];
+}
+
 export interface ImageLayer extends BaseLayer {
   type: 'image';
   assetId?: string;
@@ -143,7 +176,8 @@ export interface ImageLayer extends BaseLayer {
   brightness: number; // -1 to 1
   contrast: number; // -100 to 100
   saturation: number; // -2 to 2
-  blur: number; // 0 to 40
+  blur: number; // 0 to 50 (legacy / quick gaussian sync)
+  blurConfig?: ImageBlurConfig;
   grayscale: boolean;
   hue?: number; // -180 to 180
   flipX?: boolean;
@@ -155,7 +189,8 @@ export interface ImageLayer extends BaseLayer {
 }
 
 export interface ShapeLayer extends BaseLayer {
-  type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge';
+  type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
+  iconId?: string;
   fill: string;
   fillGradient?: GradientFill;
   stroke: string;
@@ -195,7 +230,8 @@ export type TemplateCategory =
 export type BuiltinTemplateCategory = Exclude<TemplateCategory, 'Semua' | 'Template Saya'>;
 
 export interface TextTemplateLayerSpec {
-  type: 'text' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge';
+  type: 'text' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
+  iconId?: string;
   name: string;
   // Normalized coordinates (0..1 relative to canvas width/height)
   nx: number;

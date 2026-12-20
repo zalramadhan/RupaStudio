@@ -33,6 +33,7 @@ import {
   Ungroup,
   Pencil,
   Check,
+  Sparkles,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -44,6 +45,11 @@ import type {
 } from '../types/editor';
 import { SAMPLE_PHOTOS, SOCIAL_PRESETS, type SamplePhoto } from '../lib/presets';
 import { TEXT_TEMPLATES } from '../lib/templates';
+import {
+  VECTOR_ICONS,
+  VECTOR_ICON_CATEGORIES,
+  type VectorIconCategory,
+} from '../lib/vectorIcons';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
 export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size' | 'layers';
@@ -88,6 +94,7 @@ interface LeftSidebarProps {
   onDeleteSavedElement: (id: string) => void;
   onAddSamplePhoto: (photo: SamplePhoto) => void;
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
+  onAddVectorIcon?: (iconId: string) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
   onSelectLayer: (id: string, additive?: boolean) => void;
   onToggleVisibility: (id: string) => void;
@@ -164,6 +171,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteSavedElement,
   onAddSamplePhoto,
   onAddShape,
+  onAddVectorIcon,
   onApplyPresetSize,
   onSelectLayer,
   onToggleVisibility,
@@ -177,6 +185,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteLayer,
 }) => {
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('Semua');
+  const [iconCat, setIconCat] = useState<'Semua' | VectorIconCategory>('Semua');
   const [replaceMode, setReplaceMode] = useState(false);
   const [customW, setCustomW] = useState(String(canvas.width));
   const [customH, setCustomH] = useState(String(canvas.height));
@@ -651,6 +660,88 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   Gunakan <span className="text-[#CBD5C8]">Overlay Gelap</span> di atas foto untuk kontras teks, atau pilih bingkai foto (Bulat, Arch, Hexagon) di panel Properti.
                 </p>
               </div>
+
+              {/* Built-in Vector Icons & Stickers */}
+              {onAddVectorIcon && (
+                <div className="pt-3 border-t border-[#242C24] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+                      Ikon & Stiker Vektor
+                    </h3>
+                    <span className="text-[10px] font-mono text-[#637061]">
+                      {iconCat === 'Semua'
+                        ? VECTOR_ICONS.length
+                        : VECTOR_ICONS.filter((i) => i.category === iconCat).length}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar-x pb-0.5">
+                    {VECTOR_ICON_CATEGORIES.map((cat) => {
+                      const active = iconCat === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setIconCat(cat)}
+                          className={`px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                              : 'bg-[#101310] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {VECTOR_ICONS.filter(
+                      (icon) => iconCat === 'Semua' || icon.category === iconCat
+                    ).map((icon) => (
+                      <button
+                        key={icon.id}
+                        type="button"
+                        onClick={() => onAddVectorIcon(icon.id)}
+                        title={`Tambah ${icon.label}`}
+                        aria-label={`Tambah ikon ${icon.label}`}
+                        className="group aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center justify-center gap-1 p-1 transition-colors cursor-pointer"
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="w-6 h-6 transition-transform group-hover:scale-110"
+                          aria-hidden="true"
+                        >
+                          {icon.paths.map((p, idx) =>
+                            p.mode === 'stroke' ? (
+                              <path
+                                key={idx}
+                                d={p.d}
+                                fill="none"
+                                stroke={icon.defaultColor}
+                                strokeWidth={p.strokeOnlyWidth ?? 2}
+                                strokeLinecap={p.strokeLinecap ?? 'round'}
+                                strokeLinejoin={p.strokeLinejoin ?? 'round'}
+                              />
+                            ) : (
+                              <path
+                                key={idx}
+                                d={p.d}
+                                fill={icon.defaultColor}
+                                fillOpacity={p.fillOpacity}
+                              />
+                            )
+                          )}
+                        </svg>
+                        <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
+                          {icon.label}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -902,6 +993,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           {layer.type === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
                           {layer.type === 'star' && <Star className="w-3.5 h-3.5" />}
                           {layer.type === 'badge' && <BadgeCheck className="w-3.5 h-3.5" />}
+                          {layer.type === 'icon' && <Sparkles className="w-3.5 h-3.5" />}
                         </span>
                         <div
                           className="min-w-0 flex-1"
