@@ -55,6 +55,10 @@ import {
   TEXT_EFFECT_PRESETS,
   buildCssTextEffectStyle,
 } from '../lib/textEffects';
+import {
+  CHROME_EFFECT_PRESETS,
+  buildCssChromeStyle,
+} from '../lib/chromeEffects';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
 export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size' | 'layers';
@@ -95,6 +99,7 @@ interface LeftSidebarProps {
   onSignInGoogle: () => void;
   onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'kicker' | 'quote') => void;
   onAddTextEffectPreset?: (presetId: string) => void;
+  onAddChromePreset?: (presetId: string) => void;
   onTriggerUpload: () => void;
   onTriggerUploadElement: () => void;
   onAddSavedElement: (element: SavedElement) => void;
@@ -174,6 +179,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSignInGoogle,
   onAddTextPreset,
   onAddTextEffectPreset,
+  onAddChromePreset,
   onTriggerUpload,
   onTriggerUploadElement,
   onAddSavedElement,
@@ -523,6 +529,44 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 preset.effect3d,
                                 0.34
                               ),
+                            }}
+                          >
+                            {preset.previewText}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                          {preset.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {onAddChromePreset && (
+                <div className="pt-3 mt-1 border-t border-[#242C24] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+                      Chrome Text Effects
+                    </h3>
+                    <span className="text-[10px] text-[#637061]">Metallic</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {CHROME_EFFECT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onAddChromePreset(preset.id)}
+                        className="group p-2.5 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
+                        title={preset.description}
+                      >
+                        <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
+                          <span
+                            className="text-[16px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
+                            style={{
+                              fontFamily: `"${preset.fontFamily || 'Space Grotesk'}", sans-serif`,
+                              ...buildCssChromeStyle(preset.chromeEffect, preset.id),
                             }}
                           >
                             {preset.previewText}

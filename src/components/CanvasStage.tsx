@@ -59,10 +59,16 @@ import {
   normalizeTextEffect3D,
 } from '../lib/textEffects';
 import {
+  isChromeEffectActive,
+  normalizeChromeEffect,
+  renderChromeFaceCanvas,
+} from '../lib/chromeEffects';
+import {
   isBlurConfigActive,
   makeBlurPinId,
   normalizeBlurConfig,
   renderBlurStudioCanvas,
+  renderBlurStudioFromCanvas,
 } from '../lib/blurEngine';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
@@ -488,6 +494,420 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     };
   }, [isCurved, displayedText, layer, textH, curveAngle]);
 
+  const hasChrome = isChromeEffectActive(layer);
+  const chromeFx = useMemo(
+    () => (hasChrome ? normalizeChromeEffect(layer.chromeEffect) : null),
+    [hasChrome, layer.chromeEffect]
+  );
+  const blurCfg = useMemo(
+    () => normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig }),
+    [layer.blur, layer.blurConfig]
+  );
+  const hasBlur = isBlurConfigActive(blurCfg);
+  const useComposite = hasChrome || hasBlur;
+
+  const compositeLayout = useMemo(() => {
+    if (!useComposite || isCurved) return null;
+    return measureStyledText(layer, {
+      maxWrapWidth: layer.width + 2,
+    });
+  }, [useComposite, isCurved, layer]);
+
+  const compositeResult = useMemo(() => {
+    if (!useComposite) return null;
+    if (typeof document === 'undefined') return null;
+
+    const fx3dActive = isTextEffect3DActive(layer);
+    const fx3d = fx3dActive ? normalizeTextEffect3D(layer.effect3d) : null;
+    const extrudeVec =
+      fx3d && fx3d.depth > 0 ? getExtrudeVector(fx3d.depth, fx3d.angle) : null;
+
+    const boxMinX =
+      isCurved && curvedTextGeometry
+        ? Math.min(0, (layer.width - curvedTextGeometry.hitWidth) / 2)
+        : 0;
+    const boxMinY =
+      isCurved && curvedTextGeometry
+        ? Math.min(
+            0,
+            curvedTextGeometry.positive
+              ? -layer.fontSize * 0.25
+              : curvedTextGeometry.cy + curvedTextGeometry.radius - curvedTextGeometry.hitHeight
+          )
+        : 0;
+    const boxMaxX =
+      isCurved && curvedTextGeometry
+        ? Math.max(layer.width, (layer.width + curvedTextGeometry.hitWidth) / 2)
+        : layer.width;
+    const boxMaxY =
+      isCurved && curvedTextGeometry
+        ? Math.max(
+            textH,
+            (curvedTextGeometry.positive
+              ? -layer.fontSize * 0.25
+              : curvedTextGeometry.cy + curvedTextGeometry.radius - curvedTextGeometry.hitHeight) +
+              curvedTextGeometry.hitHeight
+          )
+        : textH;
+
+    const boxW = Math.max(12, boxMaxX - boxMinX);
+    const boxH = Math.max(12, boxMaxY - boxMinY);
+
+    const extrudePad = fx3d ? fx3d.depth + fx3d.outerStrokeWidth : 0;
+    const neonPad = fx3d && fx3d.neonEnabled ? fx3d.neonBlur * 1.4 : 0;
+    const shadowPad = layer.shadowEnabled
+      ? (layer.shadowBlur ?? 16) * 1.4 +
+        Math.max(Math.abs(layer.shadowOffsetX ?? 0), Math.abs(layer.shadowOffsetY ?? 6))
+      : 0;
+    const blurMaxRadius = hasBlur
+      ? blurCfg.mode === 'field'
+        ? Math.max(...blurCfg.pins.map((p) => p.blur), 0)
+        : blurCfg.amount
+      : 0;
+    const blurPad = hasBlur
+      ? Math.ceil(
+          blurMaxRadius *
+            (blurCfg.mode === 'motion' ? 1.85 : blurCfg.mode === 'radial' ? 1.45 : 2.0)
+        )
+      : 0;
+    const strokePad = Math.ceil((layer.strokeWidth || 0) * 1.25);
+    const bevelPad = chromeFx ? Math.ceil(chromeFx.bevelSize * 0.85) : 0;
+    const pad = Math.min(
+      220,
+      Math.max(14, Math.ceil(Math.max(extrudePad + strokePad, neonPad, shadowPad, bevelPad) + blurPad + 12))
+    );
+
+    const logicalW = boxW + pad * 2;
+    const logicalH = boxH + pad * 2;
+    const maxSide = hasBlur && blurCfg.mode === 'field' ? 520 : 1280;
+    const scale = Math.min(1, maxSide / Math.max(1, logicalW, logicalH));
+    const canvasW = Math.max(24, Math.round(logicalW * scale));
+    const canvasH = Math.max(24, Math.round(logicalH * scale));
+    const originX = pad - boxMinX;
+    const originY = pad - boxMinY;
+
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = canvasW;
+    compCanvas.height = canvasH;
+    const compCtx = compCanvas.getContext('2d');
+    if (!compCtx) return null;
+
+    const sx = Math.max(0.5, Math.min(2, layer.textScaleX ?? 1));
+    const sy = Math.max(0.5, Math.min(2, layer.textScaleY ?? 1));
+    const baselineShift = layer.baselineShift ?? 0;
+    const decoration = layer.textDecoration ?? 'none';
+
+    const drawPassOnCtx = (
+      targetCtx: CanvasRenderingContext2D,
+      offsetX: number,
+      offsetY: number,
+      opts: {
+        fillColor?: string | CanvasGradient | null;
+        strokeColor?: string | null;
+        strokeW?: number;
+        shadowColor?: string;
+        shadowBlur?: number;
+        shadowOffsetX?: number;
+        shadowOffsetY?: number;
+        drawDeco?: boolean;
+      }
+    ) => {
+      targetCtx.save();
+      targetCtx.scale(scale, scale);
+      targetCtx.translate(originX + offsetX, originY + offsetY);
+      targetCtx.lineJoin = 'round';
+      targetCtx.miterLimit = 2;
+
+      if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+        targetCtx.shadowColor = opts.shadowColor;
+        targetCtx.shadowBlur = (opts.shadowBlur ?? 0) * scale;
+        targetCtx.shadowOffsetX = (opts.shadowOffsetX ?? 0) * scale;
+        targetCtx.shadowOffsetY = (opts.shadowOffsetY ?? 0) * scale;
+      } else {
+        targetCtx.shadowColor = 'transparent';
+        targetCtx.shadowBlur = 0;
+        targetCtx.shadowOffsetX = 0;
+        targetCtx.shadowOffsetY = 0;
+      }
+
+      if (isCurved && curvedTextGeometry) {
+        const { chars, glyphWidths, advances, fontStr, radius, effectiveArcRad, positive, cx, cy } =
+          curvedTextGeometry;
+        targetCtx.font = fontStr;
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+        if ('fontKerning' in targetCtx) {
+          (targetCtx as CanvasRenderingContext2D & { fontKerning: string }).fontKerning =
+            layer.kerning === 'none' ? 'none' : 'normal';
+        }
+        if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+          targetCtx.strokeStyle = opts.strokeColor;
+          targetCtx.lineWidth = opts.strokeW ?? 0;
+        }
+        if (opts.fillColor) {
+          targetCtx.fillStyle = opts.fillColor;
+        }
+
+        let dist = 0;
+        for (let i = 0; i < chars.length; i++) {
+          const ch = chars[i];
+          const gw = glyphWidths[i];
+          const adv = advances[i];
+          const charCenter = dist + gw / 2;
+          const ratio =
+            curvedTextGeometry.totalLen > 0 ? charCenter / curvedTextGeometry.totalLen : 0.5;
+          const theta = positive
+            ? -Math.PI / 2 - effectiveArcRad / 2 + ratio * effectiveArcRad
+            : Math.PI / 2 + effectiveArcRad / 2 - ratio * effectiveArcRad;
+          const px = cx + Math.cos(theta) * radius;
+          const py = cy + Math.sin(theta) * radius;
+          const rot = positive ? theta + Math.PI / 2 : theta - Math.PI / 2;
+
+          targetCtx.save();
+          targetCtx.translate(px, py);
+          targetCtx.rotate(rot);
+          if (baselineShift) targetCtx.translate(0, -baselineShift);
+          if (sx !== 1 || sy !== 1) targetCtx.scale(sx, sy);
+          if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+            targetCtx.strokeText(ch, 0, 0);
+          }
+          if (opts.fillColor) {
+            targetCtx.fillText(ch, 0, 0);
+          }
+          targetCtx.restore();
+          dist += adv;
+        }
+      } else if (compositeLayout) {
+        targetCtx.font = buildFontCss(layer);
+        targetCtx.textAlign = 'left';
+        targetCtx.textBaseline = 'top';
+        if ('fontKerning' in targetCtx) {
+          (targetCtx as CanvasRenderingContext2D & { fontKerning: string }).fontKerning =
+            layer.kerning === 'none' ? 'none' : 'normal';
+        }
+        if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+          targetCtx.strokeStyle = opts.strokeColor;
+          targetCtx.lineWidth = opts.strokeW ?? 0;
+        }
+        if (opts.fillColor) {
+          targetCtx.fillStyle = opts.fillColor;
+        }
+
+        const unscaledBoxW = layer.width / sx;
+        targetCtx.scale(sx, sy);
+
+        compositeLayout.lines.forEach((line, lineIdx) => {
+          const baseY = lineIdx * compositeLayout.lineHeightPx - baselineShift / sy;
+          let cursorX = 0;
+          if (layer.textAlign === 'center') {
+            cursorX = (unscaledBoxW - line.width) / 2;
+          } else if (layer.textAlign === 'right') {
+            cursorX = unscaledBoxW - line.width;
+          }
+          const startX = cursorX;
+
+          for (let i = 0; i < line.chars.length; i++) {
+            const ch = line.chars[i];
+            if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+              targetCtx.strokeText(ch, cursorX, baseY);
+            }
+            if (opts.fillColor) {
+              targetCtx.fillText(ch, cursorX, baseY);
+            }
+            cursorX += line.advances[i];
+          }
+
+          if (opts.drawDeco && decoration !== 'none' && line.width > 1 && opts.fillColor) {
+            targetCtx.save();
+            targetCtx.strokeStyle = opts.fillColor;
+            targetCtx.lineWidth = Math.max(1.5, layer.fontSize * 0.065);
+            const decY =
+              decoration === 'underline'
+                ? baseY + layer.fontSize * 1.06
+                : baseY + layer.fontSize * 0.56;
+            targetCtx.beginPath();
+            targetCtx.moveTo(startX, decY);
+            targetCtx.lineTo(startX + line.width, decY);
+            targetCtx.stroke();
+            targetCtx.restore();
+          }
+        });
+      }
+
+      targetCtx.restore();
+    };
+
+    const makeFillStyle = (targetCtx: CanvasRenderingContext2D): string | CanvasGradient => {
+      if (hasGradient && layer.fillGradient) {
+        if (isCurved && curvedTextGeometry) {
+          const span = curvedTextGeometry.radius + layer.fontSize;
+          const angleRad = ((layer.fillGradient.angle ?? 90) * Math.PI) / 180;
+          const gx1 = curvedTextGeometry.cx - Math.cos(angleRad) * span;
+          const gy1 = curvedTextGeometry.cy - Math.sin(angleRad) * span;
+          const gx2 = curvedTextGeometry.cx + Math.cos(angleRad) * span;
+          const gy2 = curvedTextGeometry.cy + Math.sin(angleRad) * span;
+          const grad = targetCtx.createLinearGradient(gx1, gy1, gx2, gy2);
+          grad.addColorStop(0, layer.fillGradient.from);
+          grad.addColorStop(1, layer.fillGradient.to);
+          return grad;
+        }
+        if (gradPts) {
+          const grad = targetCtx.createLinearGradient(
+            gradPts.start.x,
+            gradPts.start.y,
+            gradPts.end.x,
+            gradPts.end.y
+          );
+          grad.addColorStop(0, layer.fillGradient.from);
+          grad.addColorStop(1, layer.fillGradient.to);
+          return grad;
+        }
+      }
+      return layer.fill;
+    };
+
+    const backShadow = layer.shadowEnabled
+      ? {
+          shadowColor: layer.shadowColor || '#000000',
+          shadowBlur: layer.shadowBlur ?? 16,
+          shadowOffsetX: layer.shadowOffsetX ?? 0,
+          shadowOffsetY: layer.shadowOffsetY ?? 6,
+        }
+      : {};
+
+    // Pass 1: 3D & Outline Effects (back -> front)
+    if (fx3d) {
+      const outerTotalW = layer.strokeWidth + fx3d.outerStrokeWidth;
+      if (fx3d.outerStrokeWidth > 0) {
+        const oSteps = extrudeVec ? Math.max(1, extrudeVec.steps) : 0;
+        for (let s = oSteps; s >= 0; s--) {
+          const frac = oSteps > 0 ? s / oSteps : 0;
+          const ox = extrudeVec ? extrudeVec.totalDx * frac : 0;
+          const oy = extrudeVec ? extrudeVec.totalDy * frac : 0;
+          drawPassOnCtx(compCtx, ox, oy, {
+            strokeColor: fx3d.outerStrokeColor,
+            strokeW: outerTotalW,
+            fillColor: fx3d.outerStrokeColor,
+            ...(s === oSteps ? backShadow : {}),
+          });
+        }
+      }
+
+      if (fx3d.neonEnabled && fx3d.neonBlur > 0) {
+        drawPassOnCtx(compCtx, 0, 0, {
+          strokeColor: fx3d.neonColor,
+          strokeW: Math.max(2, layer.strokeWidth),
+          fillColor: fx3d.hollow ? null : fx3d.neonColor,
+          shadowColor: fx3d.neonColor,
+          shadowBlur: fx3d.neonBlur * 1.15,
+        });
+        drawPassOnCtx(compCtx, 0, 0, {
+          strokeColor: fx3d.neonColor,
+          strokeW: Math.max(1.5, layer.strokeWidth * 0.7),
+          fillColor: fx3d.hollow ? null : fx3d.neonColor,
+          shadowColor: fx3d.neonColor,
+          shadowBlur: fx3d.neonBlur * 0.45,
+        });
+      }
+
+      if (extrudeVec && extrudeVec.steps > 0) {
+        for (let s = extrudeVec.steps; s >= 1; s--) {
+          const frac = s / extrudeVec.steps;
+          const col = interpolateExtrudeColor(
+            fx3d.extrudeColor,
+            fx3d.extrudeEndColor || undefined,
+            frac
+          );
+          drawPassOnCtx(compCtx, extrudeVec.totalDx * frac, extrudeVec.totalDy * frac, {
+            fillColor: col,
+            strokeColor: layer.strokeWidth > 0 ? col : null,
+            strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+            ...(fx3d.outerStrokeWidth <= 0 && s === extrudeVec.steps ? backShadow : {}),
+          });
+        }
+      }
+    }
+
+    // Pass 2: Front Face (Chrome metallic or normal fill + stroke)
+    const isHollow = Boolean(fx3d?.hollow);
+    if (chromeFx && !isHollow) {
+      if (layer.strokeWidth > 0) {
+        drawPassOnCtx(compCtx, 0, 0, {
+          strokeColor: layer.stroke || '#000000',
+          strokeW: layer.strokeWidth,
+          fillColor: null,
+          ...(!fx3d ? backShadow : {}),
+        });
+      }
+
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = canvasW;
+      maskCanvas.height = canvasH;
+      const maskCtx = maskCanvas.getContext('2d');
+      if (maskCtx) {
+        drawPassOnCtx(maskCtx, 0, 0, {
+          fillColor: '#FFFFFF',
+          strokeColor: null,
+          strokeW: 0,
+          drawDeco: true,
+        });
+        const chromeFace = renderChromeFaceCanvas(maskCanvas, chromeFx, scale);
+        compCtx.save();
+        if (!fx3d && layer.shadowEnabled && layer.strokeWidth <= 0) {
+          compCtx.shadowColor = layer.shadowColor || '#000000';
+          compCtx.shadowBlur = (layer.shadowBlur ?? 16) * scale;
+          compCtx.shadowOffsetX = (layer.shadowOffsetX ?? 0) * scale;
+          compCtx.shadowOffsetY = (layer.shadowOffsetY ?? 6) * scale;
+        }
+        compCtx.drawImage(chromeFace, 0, 0);
+        compCtx.restore();
+      }
+    } else {
+      const fillStyle = isHollow ? null : makeFillStyle(compCtx);
+      drawPassOnCtx(compCtx, 0, 0, {
+        strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+        strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+        fillColor: fillStyle,
+        drawDeco: !isHollow,
+        ...(!fx3d ? backShadow : {}),
+      });
+    }
+
+    // Pass 3: Blur Studio (alpha-safe across entire padded composite)
+    const finalCanvas = hasBlur
+      ? renderBlurStudioFromCanvas(compCanvas, blurCfg, {
+          preserveAlpha: true,
+          scaleRatio: scale,
+          bounds: {
+            x: originX * scale,
+            y: originY * scale,
+            width: layer.width * scale,
+            height: textH * scale,
+          },
+        })
+      : compCanvas;
+
+    return {
+      canvas: finalCanvas,
+      offsetX: boxMinX - pad,
+      offsetY: boxMinY - pad,
+      width: logicalW,
+      height: logicalH,
+    };
+  }, [
+    useComposite,
+    layer,
+    isCurved,
+    curvedTextGeometry,
+    compositeLayout,
+    textH,
+    hasGradient,
+    gradPts,
+    chromeFx,
+    hasBlur,
+    blurCfg,
+  ]);
+
   return (
     <Group
       ref={groupRef}
@@ -512,7 +932,32 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
         />
       )}
 
-      {isCurved && curvedTextGeometry ? (
+      {useComposite && compositeResult ? (
+        <>
+          <Rect
+            x={isCurved && curvedTextGeometry ? (layer.width - curvedTextGeometry.hitWidth) / 2 : 0}
+            y={
+              isCurved && curvedTextGeometry
+                ? curvedTextGeometry.positive
+                  ? -layer.fontSize * 0.15
+                  : curvedTextGeometry.cy + curvedTextGeometry.radius - curvedTextGeometry.hitHeight
+                : 0
+            }
+            width={isCurved && curvedTextGeometry ? curvedTextGeometry.hitWidth : layer.width}
+            height={isCurved && curvedTextGeometry ? curvedTextGeometry.hitHeight : textH}
+            fill="rgba(0,0,0,0.001)"
+            listening={true}
+          />
+          <KonvaImage
+            image={compositeResult.canvas}
+            x={compositeResult.offsetX}
+            y={compositeResult.offsetY}
+            width={compositeResult.width}
+            height={compositeResult.height}
+            listening={false}
+          />
+        </>
+      ) : isCurved && curvedTextGeometry ? (
         <>
           <Rect
             x={(layer.width - curvedTextGeometry.hitWidth) / 2}
@@ -1593,7 +2038,7 @@ const SmartGuidesOverlay: React.FC<{
 // ---------------------------------------------------------------------------
 
 interface BlurStudioOverlayProps {
-  layer: ImageLayer;
+  layer: ImageLayer | TextLayer;
   zoom: number;
   activePinId: string | null;
   onSelectPin: (pinId: string | null) => void;
@@ -1723,7 +2168,9 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
       >
         <span className="text-[10px] font-medium text-[#A3E635]">
           {cfg.mode === 'field'
-            ? 'Field Blur · Click photo to add a pin'
+            ? layer.type === 'text'
+              ? 'Field Blur · Click text to add a pin'
+              : 'Field Blur · Click photo to add a pin'
             : cfg.mode === 'radial'
               ? 'Radial Blur · Drag center point'
               : 'Tilt-Shift · Drag focus band'}
@@ -2121,9 +2568,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const blurOverlayLayer = useMemo(
       () =>
         blurOverlayLayerId
-          ? (layers.find((l) => l.id === blurOverlayLayerId && l.type === 'image') as
-              | ImageLayer
-              | undefined)
+          ? (layers.find(
+              (l) => l.id === blurOverlayLayerId && (l.type === 'image' || l.type === 'text')
+            ) as ImageLayer | TextLayer | undefined)
           : undefined,
       [blurOverlayLayerId, layers]
     );

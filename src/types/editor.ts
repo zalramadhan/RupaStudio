@@ -119,6 +119,9 @@ export interface TextLayer extends BaseLayer {
   baselineShift?: number; // -40 to 40 px
   autoFitBox?: boolean; // tight bounding box fitted to text content
   effect3d?: TextEffect3D;
+  chromeEffect?: ChromeTextEffect;
+  blur?: number; // 0 to 50 (quick gaussian sync)
+  blurConfig?: ImageBlurConfig;
 }
 
 export type TextEffectPresetId =
@@ -144,6 +147,30 @@ export interface TextEffect3D {
   neonEnabled: boolean;
   neonColor: string;
   neonBlur: number; // 0 to 60 px
+}
+
+export type ChromePresetId =
+  | 'none'
+  | 'classic'
+  | 'gold'
+  | 'holographic'
+  | 'lime'
+  | 'rose'
+  | 'obsidian'
+  | 'custom';
+
+export interface ChromeTextEffect {
+  enabled: boolean;
+  presetId?: ChromePresetId;
+  angle: number; // 0 to 360 sheen angle
+  reflectionScale: number; // 0.4 to 2.5 metallic band density
+  bevelSize: number; // 1 to 24 px specular bevel width
+  bevelStrength: number; // 0 to 1.5 inner bevel intensity
+  contrast: number; // 0.6 to 2.4 reflection contrast curve
+  gloss: number; // 0 to 1.5 bright specular rim highlight
+  tintColor: string; // optional metallic tint hex
+  tintStrength: number; // 0 to 1 tint blend amount
+  grain: number; // 0 to 1 film grain amount
 }
 
 export interface SavedElement {

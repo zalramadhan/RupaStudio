@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -33,6 +33,15 @@ import {
   Crosshair,
   ScanText,
   Sparkles,
+  ChevronDown,
+  Type,
+  Spline,
+  PaintBucket,
+  Box,
+  Droplets,
+  SlidersHorizontal,
+  Move,
+  Square,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -40,6 +49,7 @@ import type {
   BrandKit,
   CanvasConfig,
   CanvasLayer,
+  ChromeTextEffect,
   GoogleFontMeta,
   GradientFill,
   ImageBlurConfig,
@@ -61,6 +71,11 @@ import {
   buildCssTextEffectStyle,
   normalizeTextEffect3D,
 } from '../lib/textEffects';
+import {
+  CHROME_EFFECT_PRESETS,
+  buildCssChromeStyle,
+  normalizeChromeEffect,
+} from '../lib/chromeEffects';
 import { GoogleFontPicker } from './GoogleFontPicker';
 
 interface RightInspectorProps {
@@ -135,6 +150,95 @@ const CURVE_PRESETS: Array<{ label: string; angle: number }> = [
 
 const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <h3 className="text-[11px] font-medium text-[#98A695] mb-2">{children}</h3>
+);
+
+interface InspectorAccordionProps {
+  title: string;
+  icon?: React.ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  active?: boolean;
+  summary?: React.ReactNode;
+  trailingAction?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+const InspectorAccordion: React.FC<InspectorAccordionProps> = ({
+  title,
+  icon,
+  open,
+  onToggle,
+  active = false,
+  summary,
+  trailingAction,
+  children,
+}) => (
+  <div
+    className={`rounded-lg border transition-colors overflow-hidden ${
+      active
+        ? open
+          ? 'bg-[#111611] border-[#84CC16]/45'
+          : 'bg-[#111611] border-[#84CC16]/35 hover:border-[#84CC16]/55'
+        : open
+          ? 'bg-[#0E120E] border-[#2C352C]'
+          : 'bg-[#0C0F0C] border-[#202720] hover:border-[#2E382E]'
+    }`}
+  >
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onToggle();
+        }
+      }}
+      className="w-full h-9 px-2.5 flex items-center justify-between gap-2 select-none cursor-pointer"
+      aria-expanded={open}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        {icon && (
+          <span
+            className={`shrink-0 ${
+              active ? 'text-[#A3E635]' : open ? 'text-[#CBD5C8]' : 'text-[#6E7D6C]'
+            }`}
+          >
+            {icon}
+          </span>
+        )}
+        <span
+          className={`text-[11px] font-medium truncate ${
+            active || open ? 'text-[#F3F6F1]' : 'text-[#B5C1B2]'
+          }`}
+        >
+          {title}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 shrink-0">
+        {summary && (
+          <span className="text-[10px] font-mono tabular-nums text-[#7D8C7B] max-w-[92px] truncate flex items-center gap-1">
+            {summary}
+          </span>
+        )}
+        {trailingAction && (
+          <div
+            className="flex items-center"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {trailingAction}
+          </div>
+        )}
+        <ChevronDown
+          className={`w-3.5 h-3.5 text-[#6E7D6C] transition-transform duration-150 ${
+            open ? 'rotate-180 text-[#A3E635]' : ''
+          }`}
+        />
+      </div>
+    </div>
+    {open && <div className="px-2.5 pb-2.5 pt-2 border-t border-[#242C24]/70 space-y-2.5">{children}</div>}
+  </div>
 );
 
 const GradientFillEditor: React.FC<{
@@ -371,6 +475,467 @@ const DropShadowEditor: React.FC<{
   );
 };
 
+interface BlurStudioSectionProps {
+  layer: ImageLayer | TextLayer;
+  blurOverlayActive?: boolean;
+  activeBlurPinId?: string | null;
+  onToggleBlurOverlay?: (layerId: string | null) => void;
+  onSelectBlurPin?: (pinId: string | null) => void;
+  onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
+  onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
+  compactTopDivider?: boolean;
+  hideHeader?: boolean;
+}
+
+const BlurStudioSection: React.FC<BlurStudioSectionProps> = ({
+  layer,
+  blurOverlayActive,
+  activeBlurPinId,
+  onToggleBlurOverlay,
+  onSelectBlurPin,
+  onUpdateLayer,
+  onUpdateLayerLive,
+  compactTopDivider = true,
+  hideHeader = false,
+}) => {
+  const blurCfg = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
+  const updateBlur = (next: ImageBlurConfig, live = true) => {
+    const patch: Partial<ImageLayer | TextLayer> = {
+      blurConfig: next,
+      blur: next.mode === 'gaussian' ? next.amount : 0,
+    };
+    if (live) onUpdateLayerLive(layer.id, patch);
+    else onUpdateLayer(layer.id, patch);
+  };
+  const setMode = (mode: BlurMode) => {
+    let next: ImageBlurConfig = { ...blurCfg, mode };
+    if (mode === 'none') {
+      next = { ...next, amount: 0 };
+      onToggleBlurOverlay?.(null);
+    } else if (mode === 'gaussian') {
+      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 10 };
+      onToggleBlurOverlay?.(null);
+    } else if (mode === 'field') {
+      const pins = blurCfg.pins.length > 0 ? blurCfg.pins : createDefaultFieldPins();
+      next = { ...next, pins };
+      onSelectBlurPin?.(pins[0].id);
+      onToggleBlurOverlay?.(layer.id);
+    } else if (mode === 'motion') {
+      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
+      onToggleBlurOverlay?.(null);
+    } else if (mode === 'radial') {
+      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
+      onToggleBlurOverlay?.(layer.id);
+    } else if (mode === 'tilt-shift') {
+      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
+      onToggleBlurOverlay?.(layer.id);
+    }
+    updateBlur(next, false);
+  };
+
+  const activePin =
+    blurCfg.pins.find((p) => p.id === activeBlurPinId) || blurCfg.pins[0] || null;
+
+  return (
+    <div
+      className={
+        hideHeader
+          ? 'space-y-2.5'
+          : `${compactTopDivider ? 'pt-2.5 mt-1' : 'pt-3'} border-t border-[#242C24] space-y-2.5`
+      }
+    >
+      {!hideHeader && (
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
+            <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+            Blur Studio
+          </span>
+          {blurCfg.mode !== 'none' && (
+            <button
+              type="button"
+              onClick={() => setMode('none')}
+              className="text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
+            >
+              Off
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-3 gap-1">
+        {(
+          [
+            ['none', 'Off'],
+            ['gaussian', 'Gaussian'],
+            ['field', 'Field'],
+            ['motion', 'Motion'],
+            ['radial', 'Radial'],
+            ['tilt-shift', 'Tilt-Shift'],
+          ] as const
+        ).map(([m, label]) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setMode(m)}
+            className={`h-7 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
+              blurCfg.mode === m
+                ? 'bg-[#84CC16] border-[#84CC16] text-[#0A0D07] font-semibold'
+                : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {blurCfg.mode === 'gaussian' && (
+        <div>
+          <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <span>Gaussian Radius</span>
+            <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={50}
+            step={1}
+            value={blurCfg.amount}
+            onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
+            className="studio-range"
+          />
+        </div>
+      )}
+
+      {blurCfg.mode === 'field' && (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
+              className={`h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                blurOverlayActive
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+              }`}
+            >
+              <Crosshair className="w-3 h-3" />
+              {blurOverlayActive ? 'Hide Pins' : 'Edit Pins'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const newPin = {
+                  id: makeBlurPinId(),
+                  nx: 0.5,
+                  ny: 0.5,
+                  blur: 16,
+                  falloff: 0.4,
+                };
+                updateBlur({ ...blurCfg, pins: [...blurCfg.pins, newPin] }, false);
+                onSelectBlurPin?.(newPin.id);
+                onToggleBlurOverlay?.(layer.id);
+              }}
+              className="h-7 px-2 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              Add Pin
+            </button>
+          </div>
+
+          <div className="space-y-1 max-h-32 overflow-y-auto studio-scroll pr-0.5">
+            {blurCfg.pins.map((pin, idx) => {
+              const isSel = activePin?.id === pin.id;
+              return (
+                <div
+                  key={pin.id}
+                  onClick={() => onSelectBlurPin?.(pin.id)}
+                  className={`flex items-center justify-between px-2 py-1.5 rounded-md border text-[10px] cursor-pointer transition-colors ${
+                    isSel
+                      ? 'bg-[#84CC16]/12 border-[#84CC16]/60 text-[#F3F6F1]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:border-[#313B31]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        pin.blur <= 0.5 ? 'bg-[#A3E635]' : 'bg-white/75'
+                      }`}
+                    />
+                    Pin {idx + 1}{' '}
+                    <span className="font-mono text-[#637061]">
+                      ({Math.round(pin.nx * 100)}%, {Math.round(pin.ny * 100)}%)
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono tabular-nums text-[#A3E635]">
+                      {pin.blur <= 0.5 ? 'Focus' : `${Math.round(pin.blur)}px`}
+                    </span>
+                    {blurCfg.pins.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextPins = blurCfg.pins.filter((p) => p.id !== pin.id);
+                          updateBlur({ ...blurCfg, pins: nextPins }, false);
+                          if (activePin?.id === pin.id) {
+                            onSelectBlurPin?.(nextPins[0]?.id || null);
+                          }
+                        }}
+                        className="text-[#637061] hover:text-[#FCA5A5] cursor-pointer"
+                        title="Delete pin"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {activePin && (
+            <div className="space-y-2 rounded-md bg-[#090B09] border border-[#242C24] p-2.5">
+              <div>
+                <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                  <span>Selected Pin Blur</span>
+                  <span className="font-mono tabular-nums">
+                    {activePin.blur <= 0.5 ? 'Focus (0px)' : `${Math.round(activePin.blur)}px`}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={50}
+                  step={1}
+                  value={activePin.blur}
+                  onChange={(e) => {
+                    const nextPins = blurCfg.pins.map((p) =>
+                      p.id === activePin.id ? { ...p, blur: Number(e.target.value) } : p
+                    );
+                    updateBlur({ ...blurCfg, pins: nextPins });
+                  }}
+                  className="studio-range"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                  <span>Area Radius</span>
+                  <span className="font-mono tabular-nums">
+                    {Math.round(activePin.falloff * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={0.85}
+                  step={0.02}
+                  value={activePin.falloff}
+                  onChange={(e) => {
+                    const nextPins = blurCfg.pins.map((p) =>
+                      p.id === activePin.id ? { ...p, falloff: Number(e.target.value) } : p
+                    );
+                    updateBlur({ ...blurCfg, pins: nextPins });
+                  }}
+                  className="studio-range"
+                />
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const preset = createDefaultFieldPins();
+              updateBlur({ ...blurCfg, pins: preset }, false);
+              onSelectBlurPin?.(preset[0].id);
+            }}
+            className="w-full h-7 rounded-md bg-[#090B09] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+          >
+            Center Focus Preset
+          </button>
+        </div>
+      )}
+
+      {blurCfg.mode === 'motion' && (
+        <div className="space-y-2">
+          <div>
+            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+              <span>Motion Distance</span>
+              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={50}
+              step={1}
+              value={blurCfg.amount}
+              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+              <span>Motion Angle</span>
+              <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              step={1}
+              value={blurCfg.angle}
+              onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+        </div>
+      )}
+
+      {blurCfg.mode === 'radial' && (
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+            {(['zoom', 'spin'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => updateBlur({ ...blurCfg, radialStyle: st }, false)}
+                className={`h-6 rounded text-[10px] capitalize cursor-pointer ${
+                  blurCfg.radialStyle === st
+                    ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                    : 'text-[#98A695] hover:text-[#F3F6F1]'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+          <div>
+            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+              <span>Radial Strength</span>
+              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={40}
+              step={1}
+              value={blurCfg.amount}
+              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
+            className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+              blurOverlayActive
+                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
+            }`}
+          >
+            <Crosshair className="w-3 h-3" />
+            {blurOverlayActive ? 'Hide Center Point' : 'Move Center Point'}
+          </button>
+        </div>
+      )}
+
+      {blurCfg.mode === 'tilt-shift' && (
+        <div className="space-y-2">
+          <div>
+            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+              <span>Outer Area Blur</span>
+              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={50}
+              step={1}
+              value={blurCfg.amount}
+              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
+              className="studio-range"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Focus Pos</span>
+                <span className="font-mono tabular-nums">{Math.round(blurCfg.focusPos * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={0.95}
+                step={0.01}
+                value={blurCfg.focusPos}
+                onChange={(e) => updateBlur({ ...blurCfg, focusPos: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Sharp Width</span>
+                <span className="font-mono tabular-nums">{Math.round(blurCfg.focusWidth * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={0.75}
+                step={0.01}
+                value={blurCfg.focusWidth}
+                onChange={(e) => updateBlur({ ...blurCfg, focusWidth: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Feather</span>
+                <span className="font-mono tabular-nums">{Math.round(blurCfg.feather * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={0.65}
+                step={0.01}
+                value={blurCfg.feather}
+                onChange={(e) => updateBlur({ ...blurCfg, feather: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Angle</span>
+                <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
+              </div>
+              <input
+                type="range"
+                min={-90}
+                max={90}
+                step={1}
+                value={blurCfg.angle}
+                onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
+            className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+              blurOverlayActive
+                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
+            }`}
+          >
+            <Crosshair className="w-3 h-3" />
+            {blurOverlayActive ? 'Hide Band Guide' : 'Show Band Guide'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const NumberField: React.FC<{
   label: string;
   value: number;
@@ -596,6 +1161,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 }) => {
   const selectedLayer = selectedLayers.length === 1 ? selectedLayers[0] : null;
   const isMulti = selectedLayers.length > 1;
+
+  // Compact dropdown/accordion state so the right inspector stays scannable with minimal scrolling
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({
+    typography: true,
+    color: false,
+    outline: false,
+    effect3d: false,
+    chrome: false,
+    blur: false,
+    curve: false,
+    bgbox: false,
+    shadow: false,
+    transform: false,
+  });
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  const setSectionOpen = (key: string, open: boolean) =>
+    setOpenSections((prev) => ({ ...prev, [key]: open }));
 
   const activeFontMeta = useMemo(() => {
     if (!selectedLayer || selectedLayer.type !== 'text') return undefined;
@@ -927,463 +1510,484 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const renderTextSettings = (layer: TextLayer) => {
     const curveAngle = layer.curveAngle ?? 0;
     const autoFit = layer.autoFitBox !== false;
+    const fx = normalizeTextEffect3D(layer.effect3d);
+    const chrome = normalizeChromeEffect(layer.chromeEffect);
+    const blurCfg = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
+
+    const updateFx = (patch: Partial<TextEffect3D>, commit = false) => {
+      const next: TextEffect3D = {
+        ...fx,
+        ...patch,
+        presetId: patch.presetId ?? 'custom',
+      };
+      if (commit) {
+        onUpdateLayer(layer.id, { effect3d: next });
+      } else {
+        onUpdateLayerLive(layer.id, { effect3d: next });
+      }
+    };
+
+    const updateChrome = (patch: Partial<ChromeTextEffect>, commit = false) => {
+      const next: ChromeTextEffect = {
+        ...chrome,
+        ...patch,
+        presetId: patch.presetId ?? chrome.presetId ?? 'custom',
+      };
+      if (commit) onUpdateLayer(layer.id, { chromeEffect: next });
+      else onUpdateLayerLive(layer.id, { chromeEffect: next });
+    };
+
+    const angleShortcuts = [
+      { label: '→', angle: 0 },
+      { label: '↘', angle: 45 },
+      { label: '↓', angle: 90 },
+      { label: '↙', angle: 135 },
+    ];
+
+    const fx3dSummary = fx.enabled
+      ? fx.presetId && fx.presetId !== 'custom' && fx.presetId !== 'none'
+        ? (TEXT_EFFECT_PRESETS.find((p) => p.id === fx.presetId)?.name ?? '3D')
+            .replace(' Block', '')
+            .replace(' Sticker', '')
+            .replace(' Glow', '')
+        : `${fx.depth}px`
+      : 'Off';
+
+    const chromeSummary = chrome.enabled
+      ? chrome.presetId && chrome.presetId !== 'custom' && chrome.presetId !== 'none'
+        ? (CHROME_EFFECT_PRESETS.find((p) => p.id === chrome.presetId)?.name ?? 'Chrome')
+            .replace('Classic ', '')
+            .replace('Liquid ', '')
+            .replace(' Metal', '')
+        : 'Custom'
+      : 'Off';
+
+    const blurSummary =
+      blurCfg.mode === 'none'
+        ? 'Off'
+        : blurCfg.mode === 'field'
+          ? `Field · ${blurCfg.pins.length}`
+          : `${blurCfg.mode === 'tilt-shift' ? 'Tilt' : blurCfg.mode[0].toUpperCase() + blurCfg.mode.slice(1)} ${Math.round(blurCfg.amount)}px`;
 
     return (
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <SectionTitle>Text Content</SectionTitle>
-            <span className="text-[10px] text-[#637061] mb-2">Double-click / Enter</span>
+      <div className="space-y-2.5">
+        {/* Compact Text Content Box */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[#98A695]">Text Content</span>
+            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-1 text-[10px] text-[#98A695] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoFit}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    onUpdateLayer(layer.id, { autoFitBox: checked });
+                    if (checked) onFitTextBox?.(layer.id);
+                  }}
+                  className="accent-[#84CC16] cursor-pointer"
+                />
+                Auto-Fit
+              </label>
+              <button
+                type="button"
+                onClick={() => onFitTextBox?.(layer.id)}
+                className="h-6 px-2 rounded bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                title="Resize text box tightly around the text"
+              >
+                <ScanText className="w-3 h-3" />
+                Fit
+              </button>
+            </div>
           </div>
           <textarea
-            rows={3}
+            rows={2}
             value={layer.text}
             onChange={(e) => onUpdateLayerLive(layer.id, { text: e.target.value })}
-            className="w-full rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none p-2.5 text-xs text-[#F3F6F1] leading-relaxed resize-y"
+            className="w-full rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none px-2.5 py-2 text-xs text-[#F3F6F1] leading-snug resize-y"
           />
-
-          {/* Auto-Fit Bounding Box */}
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-[#CBD5C8] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoFit}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  onUpdateLayer(layer.id, { autoFitBox: checked });
-                  if (checked) onFitTextBox?.(layer.id);
-                }}
-                className="accent-[#84CC16] cursor-pointer"
-              />
-              Auto-Fit Box
-            </label>
-            <button
-              type="button"
-              onClick={() => onFitTextBox?.(layer.id)}
-              className="h-7 px-2.5 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 transition-colors cursor-pointer"
-              title="Resize text box tightly around the text"
-            >
-              <ScanText className="w-3 h-3" />
-              Fit Text
-            </button>
-          </div>
         </div>
 
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="flex items-center justify-between pl-0.5">
-            <SectionTitle>Google Fonts</SectionTitle>
-            <button
-              type="button"
-              onClick={onOpenBrandKit}
-              className="inline-flex items-center gap-1 text-[10px] text-[#A3E635] hover:underline mb-2 cursor-pointer"
-            >
-              <Palette className="w-3 h-3" />
-              Brand Kit
-            </button>
-          </div>
-          {(brandKit.primaryFont || brandKit.secondaryFont) && (
-            <div className="grid grid-cols-2 gap-1.5">
-              {brandKit.primaryFont && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.primaryFont })}
-                  className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
-                    layer.fontFamily === brandKit.primaryFont
-                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                  }`}
-                  title={`Primary Font: ${brandKit.primaryFont}`}
-                >
-                  {brandKit.primaryFont}
-                </button>
-              )}
-              {brandKit.secondaryFont && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.secondaryFont })}
-                  className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
-                    layer.fontFamily === brandKit.secondaryFont
-                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                  }`}
-                  title={`Secondary Font: ${brandKit.secondaryFont}`}
-                >
-                  {brandKit.secondaryFont}
-                </button>
-              )}
+        {/* Collapsible Section Stack */}
+        <div className="space-y-1.5">
+          {/* Typography Dropdown */}
+          <InspectorAccordion
+            title="Typography"
+            icon={<Type className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.typography)}
+            onToggle={() => toggleSection('typography')}
+            summary={`${Math.round(layer.fontSize)}px`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] text-[#637061]">Google Fonts</span>
+              <button
+                type="button"
+                onClick={onOpenBrandKit}
+                className="inline-flex items-center gap-1 text-[10px] text-[#A3E635] hover:underline cursor-pointer"
+              >
+                <Palette className="w-3 h-3" />
+                Brand Kit
+              </button>
             </div>
-          )}
-          <GoogleFontPicker
-            fonts={fonts}
-            loading={fontsLoading}
-            source={fontsSource}
-            value={layer.fontFamily}
-            onChange={(family, meta) => {
-              const patch: Partial<TextLayer> = { fontFamily: family };
-              if (meta && meta.weights.length > 0 && !meta.weights.includes(layer.fontWeight)) {
-                const nearest = meta.weights.reduce((prev, curr) =>
-                  Math.abs(curr - layer.fontWeight) < Math.abs(prev - layer.fontWeight) ? curr : prev
-                );
-                patch.fontWeight = nearest;
-              }
-              onUpdateLayer(layer.id, patch);
-            }}
-          />
-
-          <div className="grid grid-cols-2 gap-2">
-            <select
-              value={layer.fontWeight}
-              onChange={(e) => onUpdateLayer(layer.id, { fontWeight: Number(e.target.value) })}
-              className="h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
-            >
-              {availableWeights.map((w) => (
-                <option key={w} value={w} className="bg-[#131713]">
-                  {w === 300
-                    ? '300 Light'
-                    : w === 400
-                      ? '400 Regular'
-                      : w === 500
-                        ? '500 Medium'
-                        : w === 600
-                          ? '600 SemiBold'
-                          : w === 700
-                            ? '700 Bold'
-                            : w === 800
-                              ? '800 ExtraBold'
-                              : w === 900
-                                ? '900 Black'
-                                : `${w}`}
-                </option>
-              ))}
-            </select>
-            <NumberField
-              label="px"
-              value={layer.fontSize}
-              min={8}
-              max={400}
-              onChange={(val) => onUpdateLayer(layer.id, { fontSize: Math.max(8, val) })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-1">
-            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-              {(
-                [
-                  ['left', AlignLeft],
-                  ['center', AlignCenter],
-                  ['right', AlignRight],
-                ] as const
-              ).map(([align, Icon]) => (
-                <button
-                  key={align}
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { textAlign: align })}
-                  className={`p-1.5 rounded transition-colors cursor-pointer ${
-                    layer.textAlign === align
-                      ? 'bg-[#84CC16] text-[#0A0D07]'
-                      : 'text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                  title={`Align ${align}`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateLayer(layer.id, {
-                  fontStyle: layer.fontStyle === 'italic' ? 'normal' : 'italic',
-                })
-              }
-              className={`h-8 px-2.5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
-                layer.fontStyle === 'italic'
-                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                  : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-              }`}
-              title="Italic"
-            >
-              <Italic className="w-3.5 h-3.5" />
-            </button>
-
-            <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-              {(['none', 'uppercase', 'lowercase'] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { textTransform: t })}
-                  className={`px-1.5 py-1 text-[10px] rounded font-mono transition-colors cursor-pointer ${
-                    layer.textTransform === t
-                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                      : 'text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                  title={t}
-                >
-                  {t === 'none' ? 'Aa' : t === 'uppercase' ? 'AA' : 'aa'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Line Height</span>
-                <span className="font-mono tabular-nums">{layer.lineHeight.toFixed(2)}</span>
+            {(brandKit.primaryFont || brandKit.secondaryFont) && (
+              <div className="grid grid-cols-2 gap-1.5">
+                {brandKit.primaryFont && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.primaryFont })}
+                    className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
+                      layer.fontFamily === brandKit.primaryFont
+                        ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                    }`}
+                    title={`Primary Font: ${brandKit.primaryFont}`}
+                  >
+                    {brandKit.primaryFont}
+                  </button>
+                )}
+                {brandKit.secondaryFont && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { fontFamily: brandKit.secondaryFont })}
+                    className={`h-7 px-2 rounded-md border text-[10px] truncate transition-colors cursor-pointer ${
+                      layer.fontFamily === brandKit.secondaryFont
+                        ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                    }`}
+                    title={`Secondary Font: ${brandKit.secondaryFont}`}
+                  >
+                    {brandKit.secondaryFont}
+                  </button>
+                )}
               </div>
-              <input
-                type="range"
-                min={0.7}
-                max={2.4}
-                step={0.05}
-                value={layer.lineHeight}
-                onChange={(e) => onUpdateLayerLive(layer.id, { lineHeight: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Letter Spacing</span>
-                <span className="font-mono tabular-nums">{layer.letterSpacing}</span>
-              </div>
-              <input
-                type="range"
-                min={-10}
-                max={40}
-                step={0.5}
-                value={layer.letterSpacing}
-                onChange={(e) =>
-                  onUpdateLayerLive(layer.id, { letterSpacing: Number(e.target.value) })
+            )}
+            <GoogleFontPicker
+              fonts={fonts}
+              loading={fontsLoading}
+              source={fontsSource}
+              value={layer.fontFamily}
+              onChange={(family, meta) => {
+                const patch: Partial<TextLayer> = { fontFamily: family };
+                if (meta && meta.weights.length > 0 && !meta.weights.includes(layer.fontWeight)) {
+                  const nearest = meta.weights.reduce((prev, curr) =>
+                    Math.abs(curr - layer.fontWeight) < Math.abs(prev - layer.fontWeight) ? curr : prev
+                  );
+                  patch.fontWeight = nearest;
                 }
-                className="studio-range"
+                onUpdateLayer(layer.id, patch);
+              }}
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={layer.fontWeight}
+                onChange={(e) => onUpdateLayer(layer.id, { fontWeight: Number(e.target.value) })}
+                className="h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
+              >
+                {availableWeights.map((w) => (
+                  <option key={w} value={w} className="bg-[#131713]">
+                    {w === 300
+                      ? '300 Light'
+                      : w === 400
+                        ? '400 Regular'
+                        : w === 500
+                          ? '500 Medium'
+                          : w === 600
+                            ? '600 SemiBold'
+                            : w === 700
+                              ? '700 Bold'
+                              : w === 800
+                                ? '800 ExtraBold'
+                                : w === 900
+                                  ? '900 Black'
+                                  : `${w}`}
+                  </option>
+                ))}
+              </select>
+              <NumberField
+                label="px"
+                value={layer.fontSize}
+                min={8}
+                max={400}
+                onChange={(val) => onUpdateLayer(layer.id, { fontSize: Math.max(8, val) })}
               />
             </div>
-          </div>
-        </div>
 
-        {/* Curved / Circular Text Effect */}
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[#98A695]">
-              Curved Text
-            </span>
-            <span className="text-[11px] font-mono tabular-nums text-[#A3E635]">
-              {curveAngle > 0 ? `+${curveAngle}°` : `${curveAngle}°`}
-            </span>
-          </div>
-          <input
-            type="range"
-            min={-360}
-            max={360}
-            step={5}
-            value={curveAngle}
-            onChange={(e) => onUpdateLayerLive(layer.id, { curveAngle: Number(e.target.value) })}
-            className="studio-range"
-          />
-          <div className="grid grid-cols-5 gap-1">
-            {CURVE_PRESETS.map((preset) => {
-              const isActive = Math.abs(curveAngle - preset.angle) < 3;
-              return (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { curveAngle: preset.angle })}
-                  className={`h-7 rounded text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                      : 'bg-[#090B09] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
-          <p className="text-[10px] text-[#637061] leading-snug">
-            Positive curves up, negative curves down, <span className="font-mono text-[#CBD5C8]">±360°</span> forms a full circle.
-          </p>
-        </div>
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                {(
+                  [
+                    ['left', AlignLeft],
+                    ['center', AlignCenter],
+                    ['right', AlignRight],
+                  ] as const
+                ).map(([align, Icon]) => (
+                  <button
+                    key={align}
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { textAlign: align })}
+                    className={`p-1.5 rounded transition-colors cursor-pointer ${
+                      layer.textAlign === align
+                        ? 'bg-[#84CC16] text-[#0A0D07]'
+                        : 'text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                    title={`Align ${align}`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                ))}
+              </div>
 
-        <div className="pt-3 border-t border-[#242C24]">
-          <GradientFillEditor
-            solidLabel="Text Color"
-            solidValue={layer.fill}
-            gradient={layer.fillGradient}
-            brandColors={brandKit.colors}
-            onSaveSwatch={onSaveCustomSwatch}
-            onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
-            onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
-          />
-        </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLayer(layer.id, {
+                    fontStyle: layer.fontStyle === 'italic' ? 'normal' : 'italic',
+                  })
+                }
+                className={`h-8 px-2.5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                  layer.fontStyle === 'italic'
+                    ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                    : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                }`}
+                title="Italic"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
 
-        {/* Text Outline / Stroke */}
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[#98A695]">Text Outline</span>
-            <input
-              type="checkbox"
-              checked={layer.strokeWidth > 0}
-              onChange={(e) =>
-                onUpdateLayer(layer.id, {
-                  strokeWidth: e.target.checked ? 4 : 0,
-                  stroke: layer.stroke || '#000000',
-                })
-              }
-              className="accent-[#84CC16] cursor-pointer"
-            />
-          </div>
-          {layer.strokeWidth > 0 && (
-            <div className="space-y-2">
-              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                <span className="text-[11px] text-[#98A695]">Outline Color</span>
-                <input
-                  type="color"
-                  value={layer.stroke.startsWith('#') ? layer.stroke : '#000000'}
-                  onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
-                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                />
-              </label>
+              <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                {(['none', 'uppercase', 'lowercase'] as const).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { textTransform: t })}
+                    className={`px-1.5 py-1 text-[10px] rounded font-mono transition-colors cursor-pointer ${
+                      layer.textTransform === t
+                        ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                        : 'text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                    title={t}
+                  >
+                    {t === 'none' ? 'Aa' : t === 'uppercase' ? 'AA' : 'aa'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
               <div>
                 <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                  <span>Outline Thickness</span>
-                  <span className="font-mono tabular-nums">{layer.strokeWidth}px</span>
+                  <span>Line Height</span>
+                  <span className="font-mono tabular-nums">{layer.lineHeight.toFixed(2)}</span>
                 </div>
                 <input
                   type="range"
-                  min={1}
-                  max={24}
+                  min={0.7}
+                  max={2.4}
+                  step={0.05}
+                  value={layer.lineHeight}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { lineHeight: Number(e.target.value) })}
+                  className="studio-range"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Letter Spacing</span>
+                  <span className="font-mono tabular-nums">{layer.letterSpacing}</span>
+                </div>
+                <input
+                  type="range"
+                  min={-10}
+                  max={40}
                   step={0.5}
-                  value={layer.strokeWidth}
+                  value={layer.letterSpacing}
                   onChange={(e) =>
-                    onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
+                    onUpdateLayerLive(layer.id, { letterSpacing: Number(e.target.value) })
                   }
                   className="studio-range"
                 />
               </div>
             </div>
-          )}
-        </div>
+          </InspectorAccordion>
 
-        {/* 3D Outline & Layered Text Effects */}
-        {(() => {
-          const fx = normalizeTextEffect3D(layer.effect3d);
-          const updateFx = (patch: Partial<TextEffect3D>, commit = false) => {
-            const next: TextEffect3D = {
-              ...fx,
-              ...patch,
-              presetId: patch.presetId ?? 'custom',
-            };
-            if (commit) {
-              onUpdateLayer(layer.id, { effect3d: next });
-            } else {
-              onUpdateLayerLive(layer.id, { effect3d: next });
+          {/* Color & Gradient Dropdown */}
+          <InspectorAccordion
+            title="Color & Gradient"
+            icon={<PaintBucket className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.color)}
+            onToggle={() => toggleSection('color')}
+            summary={
+              <>
+                <span
+                  className="w-2.5 h-2.5 rounded-sm border border-white/25 inline-block shrink-0"
+                  style={{
+                    background: layer.fillGradient?.enabled
+                      ? `linear-gradient(${layer.fillGradient.angle}deg, ${layer.fillGradient.from}, ${layer.fillGradient.to})`
+                      : layer.fill,
+                  }}
+                />
+                {layer.fillGradient?.enabled ? 'Grad' : layer.fill.slice(0, 7).toUpperCase()}
+              </>
             }
-          };
+          >
+            <GradientFillEditor
+              solidLabel="Text Color"
+              solidValue={layer.fill}
+              gradient={layer.fillGradient}
+              brandColors={brandKit.colors}
+              onSaveSwatch={onSaveCustomSwatch}
+              onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
+              onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+            />
+          </InspectorAccordion>
 
-          const angleShortcuts = [
-            { label: '→', angle: 0 },
-            { label: '↘', angle: 45 },
-            { label: '↓', angle: 90 },
-            { label: '↙', angle: 135 },
-          ];
-
-          return (
-            <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[#98A695] inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                  3D & Outline Effects
-                </span>
-                <div className="flex items-center gap-2">
-                  {fx.enabled && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateLayer(layer.id, {
-                          effect3d: { ...fx, enabled: false, presetId: 'none' },
-                        })
-                      }
-                      className="text-[10px] text-[#7D8C7B] hover:text-[#FCA5A5] cursor-pointer"
-                      title="Disable 3D effect"
-                    >
-                      Reset
-                    </button>
-                  )}
+          {/* Text Outline Dropdown */}
+          <InspectorAccordion
+            title="Text Outline"
+            icon={<Square className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.outline)}
+            onToggle={() => toggleSection('outline')}
+            active={layer.strokeWidth > 0}
+            summary={layer.strokeWidth > 0 ? `${layer.strokeWidth}px` : 'Off'}
+            trailingAction={
+              <input
+                type="checkbox"
+                checked={layer.strokeWidth > 0}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  onUpdateLayer(layer.id, {
+                    strokeWidth: on ? 4 : 0,
+                    stroke: layer.stroke || '#000000',
+                  });
+                  if (on) setSectionOpen('outline', true);
+                }}
+                className="accent-[#84CC16] cursor-pointer"
+                aria-label="Toggle text outline"
+              />
+            }
+          >
+            {layer.strokeWidth > 0 ? (
+              <div className="space-y-2">
+                <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                  <span className="text-[11px] text-[#98A695]">Outline Color</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[#7D8C7B] uppercase">
+                      {layer.stroke.slice(0, 7)}
+                    </span>
+                    <input
+                      type="color"
+                      value={layer.stroke.startsWith('#') ? layer.stroke : '#000000'}
+                      onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
+                      className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                    />
+                  </div>
+                </label>
+                <div>
+                  <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                    <span>Outline Thickness</span>
+                    <span className="font-mono tabular-nums">{layer.strokeWidth}px</span>
+                  </div>
                   <input
-                    type="checkbox"
-                    checked={fx.enabled}
-                    onChange={(e) => {
-                      if (e.target.checked && fx.presetId === 'none') {
-                        const def = TEXT_EFFECT_PRESETS[0];
-                        onUpdateLayer(layer.id, {
-                          fill: def.fill,
-                          stroke: def.stroke,
-                          strokeWidth: Math.max(layer.strokeWidth, def.strokeWidth),
-                          effect3d: { ...def.effect3d },
-                        });
-                      } else {
-                        updateFx({ enabled: e.target.checked }, true);
-                      }
-                    }}
-                    className="accent-[#84CC16] cursor-pointer"
+                    type="range"
+                    min={1}
+                    max={24}
+                    step={0.5}
+                    value={layer.strokeWidth}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
+                    }
+                    className="studio-range"
                   />
                 </div>
               </div>
+            ) : (
+              <p className="text-[10px] text-[#637061]">
+                Toggle the checkbox above to add a crisp stroke around the letters.
+              </p>
+            )}
+          </InspectorAccordion>
 
-              {/* 1-Click Preset Grid */}
-              <div className="grid grid-cols-3 gap-1.5">
-                {TEXT_EFFECT_PRESETS.map((preset) => {
-                  const isActive = fx.enabled && fx.presetId === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdateLayer(layer.id, {
-                          fill: preset.fill,
-                          stroke: preset.stroke,
-                          strokeWidth: preset.strokeWidth,
-                          effect3d: { ...preset.effect3d },
-                        })
-                      }
-                      className={`p-1.5 rounded-lg border flex flex-col items-center gap-1 transition-colors cursor-pointer overflow-hidden ${
-                        isActive
-                          ? 'bg-[#84CC16]/15 border-[#84CC16]'
-                          : 'bg-[#090B09] border-[#242C24] hover:border-[#313B31]'
-                      }`}
-                      title={preset.description}
+          {/* 3D & Outline Effects Dropdown */}
+          <InspectorAccordion
+            title="3D & Outline Effects"
+            icon={<Box className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.effect3d)}
+            onToggle={() => toggleSection('effect3d')}
+            active={fx.enabled}
+            summary={fx3dSummary}
+            trailingAction={
+              <input
+                type="checkbox"
+                checked={fx.enabled}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  if (on && fx.presetId === 'none') {
+                    const def = TEXT_EFFECT_PRESETS[0];
+                    onUpdateLayer(layer.id, {
+                      fill: def.fill,
+                      stroke: def.stroke,
+                      strokeWidth: Math.max(layer.strokeWidth, def.strokeWidth),
+                      effect3d: { ...def.effect3d },
+                    });
+                  } else {
+                    updateFx({ enabled: on }, true);
+                  }
+                  if (on) setSectionOpen('effect3d', true);
+                }}
+                className="accent-[#84CC16] cursor-pointer"
+                aria-label="Toggle 3D text effect"
+              />
+            }
+          >
+            <div className="grid grid-cols-3 gap-1.5">
+              {TEXT_EFFECT_PRESETS.map((preset) => {
+                const isActive = fx.enabled && fx.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateLayer(layer.id, {
+                        fill: preset.fill,
+                        stroke: preset.stroke,
+                        strokeWidth: preset.strokeWidth,
+                        effect3d: { ...preset.effect3d },
+                      })
+                    }
+                    className={`p-1.5 rounded-lg border flex flex-col items-center gap-1 transition-colors cursor-pointer overflow-hidden ${
+                      isActive
+                        ? 'bg-[#84CC16]/15 border-[#84CC16]'
+                        : 'bg-[#090B09] border-[#242C24] hover:border-[#313B31]'
+                    }`}
+                    title={preset.description}
+                  >
+                    <span
+                      className="text-[11px] font-extrabold leading-tight select-none"
+                      style={buildCssTextEffectStyle(
+                        preset.fill,
+                        preset.stroke,
+                        preset.strokeWidth,
+                        preset.effect3d,
+                        0.22
+                      )}
                     >
-                      <span
-                        className="text-[11px] font-extrabold leading-tight select-none"
-                        style={buildCssTextEffectStyle(
-                          preset.fill,
-                          preset.stroke,
-                          preset.strokeWidth,
-                          preset.effect3d,
-                          0.22
-                        )}
-                      >
-                        Aa
-                      </span>
-                      <span className="text-[9px] text-[#CBD5C8] truncate w-full text-center leading-none">
-                        {preset.name.replace(' Block', '').replace(' Sticker', '').replace(' Glow', '')}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      Aa
+                    </span>
+                    <span className="text-[9px] text-[#CBD5C8] truncate w-full text-center leading-none">
+                      {preset.name.replace(' Block', '').replace(' Sticker', '').replace(' Glow', '')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-              {fx.enabled && (
-                <div className="space-y-3 pt-1">
-                  {/* Direct Text Outline Toggle (so users can easily keep 3D text with no outline) */}
-                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md bg-[#090B09] border border-[#242C24]">
-                    <div>
-                      <div className="text-[11px] font-medium text-[#CBD5C8]">Text Outline</div>
-                      <div className="text-[9px] text-[#637061]">
-                        {layer.strokeWidth > 0 ? `${layer.strokeWidth}px stroke` : 'No outline on text'}
-                      </div>
-                    </div>
+            {fx.enabled && (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                  <span className="text-[10px] font-medium text-[#CBD5C8]">
+                    Text Outline ({layer.strokeWidth > 0 ? `${layer.strokeWidth}px` : 'None'})
+                  </span>
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -1392,7 +1996,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           stroke: layer.stroke || '#000000',
                         })
                       }
-                      className={`h-6 px-2 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                      className={`h-5 px-2 rounded text-[9px] font-medium border transition-colors cursor-pointer ${
                         layer.strokeWidth > 0
                           ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
                           : 'bg-[#131713] border-[#313B31] text-[#98A695] hover:text-[#F3F6F1]'
@@ -1400,277 +2004,620 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     >
                       {layer.strokeWidth > 0 ? 'On' : 'No Outline'}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateLayer(layer.id, {
+                          effect3d: { ...fx, enabled: false, presetId: 'none' },
+                        })
+                      }
+                      className="text-[9px] text-[#7D8C7B] hover:text-[#FCA5A5] cursor-pointer"
+                    >
+                      Reset
+                    </button>
                   </div>
+                </div>
 
-                  {/* Depth */}
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>3D Depth</span>
-                      <span className="font-mono tabular-nums text-[#A3E635]">{fx.depth}px</span>
-                    </div>
+                <div>
+                  <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                    <span>3D Depth</span>
+                    <span className="font-mono tabular-nums text-[#A3E635]">{fx.depth}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={60}
+                    step={1}
+                    value={fx.depth}
+                    onChange={(e) => updateFx({ depth: Number(e.target.value) })}
+                    onMouseUp={() => onUpdateLayer(layer.id, { effect3d: fx })}
+                    onTouchEnd={() => onUpdateLayer(layer.id, { effect3d: fx })}
+                    className="studio-range"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[10px] text-[#637061]">
+                    <span>Extrude Angle</span>
+                    <span className="font-mono tabular-nums text-[#A3E635]">
+                      {Math.round(fx.angle)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={5}
+                    value={Math.round(fx.angle)}
+                    onChange={(e) => updateFx({ angle: Number(e.target.value) })}
+                    className="studio-range"
+                  />
+                  <div className="grid grid-cols-4 gap-1">
+                    {angleShortcuts.map((s) => {
+                      const active = Math.abs(Math.round(fx.angle) - s.angle) < 4;
+                      return (
+                        <button
+                          key={s.angle}
+                          type="button"
+                          onClick={() => updateFx({ angle: s.angle }, true)}
+                          className={`h-6 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#84CC16] border-[#84CC16] text-[#0A0D07] font-bold'
+                              : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                          }`}
+                        >
+                          {s.label} {s.angle}°
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                    <span className="text-[11px] text-[#98A695]">3D Side Color</span>
                     <input
-                      type="range"
-                      min={0}
-                      max={60}
-                      step={1}
-                      value={fx.depth}
-                      onChange={(e) => updateFx({ depth: Number(e.target.value) })}
-                      onMouseUp={() => onUpdateLayer(layer.id, { effect3d: fx })}
-                      onTouchEnd={() => onUpdateLayer(layer.id, { effect3d: fx })}
-                      className="studio-range"
+                      type="color"
+                      value={fx.extrudeColor.startsWith('#') ? fx.extrudeColor : '#84CC16'}
+                      onChange={(e) => updateFx({ extrudeColor: e.target.value })}
+                      className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                    />
+                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[10px] text-[#98A695] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(fx.extrudeEndColor)}
+                        onChange={(e) =>
+                          updateFx(
+                            { extrudeEndColor: e.target.checked ? '#111827' : '' },
+                            true
+                          )
+                        }
+                        className="accent-[#84CC16] cursor-pointer"
+                      />
+                      3D end gradient
+                    </label>
+                    {fx.extrudeEndColor && (
+                      <input
+                        type="color"
+                        value={fx.extrudeEndColor.startsWith('#') ? fx.extrudeEndColor : '#111827'}
+                        onChange={(e) => updateFx({ extrudeEndColor: e.target.value })}
+                        className="w-5 h-5 bg-transparent border-0 p-0 cursor-pointer"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#242C24]/70 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-medium text-[#CBD5C8]">Outer Outline</span>
+                    <input
+                      type="checkbox"
+                      checked={fx.outerStrokeWidth > 0}
+                      onChange={(e) =>
+                        updateFx({ outerStrokeWidth: e.target.checked ? 8 : 0 }, true)
+                      }
+                      className="accent-[#84CC16] cursor-pointer"
                     />
                   </div>
+                  {fx.outerStrokeWidth > 0 && (
+                    <div className="space-y-2">
+                      <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                        <span className="text-[11px] text-[#98A695]">Outer Color</span>
+                        <input
+                          type="color"
+                          value={
+                            fx.outerStrokeColor.startsWith('#')
+                              ? fx.outerStrokeColor
+                              : '#000000'
+                          }
+                          onChange={(e) => updateFx({ outerStrokeColor: e.target.value })}
+                          className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                        />
+                      </label>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                          <span>Outer Thickness</span>
+                          <span className="font-mono tabular-nums">{fx.outerStrokeWidth}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={32}
+                          step={1}
+                          value={fx.outerStrokeWidth}
+                          onChange={(e) =>
+                            updateFx({ outerStrokeWidth: Number(e.target.value) })
+                          }
+                          className="studio-range"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
 
-                  {/* Angle + Quick Direction Buttons */}
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-[10px] text-[#637061]">
-                      <span>Extrude Angle</span>
+                <div className="pt-2 border-t border-[#242C24]/70 space-y-2">
+                  <label className="flex items-center justify-between text-[11px] text-[#CBD5C8] cursor-pointer">
+                    <span>Hollow Text</span>
+                    <input
+                      type="checkbox"
+                      checked={fx.hollow}
+                      onChange={(e) => updateFx({ hollow: e.target.checked }, true)}
+                      className="accent-[#84CC16] cursor-pointer"
+                    />
+                  </label>
+                  {fx.hollow && layer.strokeWidth <= 0 && fx.outerStrokeWidth <= 0 && (
+                    <p className="text-[10px] text-amber-300/90 leading-snug">
+                      Enable Text Outline or Outer Outline so hollow lettering stays visible.
+                    </p>
+                  )}
+                  <label className="flex items-center justify-between text-[11px] text-[#CBD5C8] cursor-pointer">
+                    <span>Neon Glow</span>
+                    <input
+                      type="checkbox"
+                      checked={fx.neonEnabled}
+                      onChange={(e) => updateFx({ neonEnabled: e.target.checked }, true)}
+                      className="accent-[#84CC16] cursor-pointer"
+                    />
+                  </label>
+                  {fx.neonEnabled && (
+                    <div className="space-y-2">
+                      <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                        <span className="text-[11px] text-[#98A695]">Neon Color</span>
+                        <input
+                          type="color"
+                          value={fx.neonColor.startsWith('#') ? fx.neonColor : '#22D3EE'}
+                          onChange={(e) => updateFx({ neonColor: e.target.value })}
+                          className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                        />
+                      </label>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                          <span>Glow Radius</span>
+                          <span className="font-mono tabular-nums">{fx.neonBlur}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={4}
+                          max={60}
+                          step={2}
+                          value={fx.neonBlur}
+                          onChange={(e) => updateFx({ neonBlur: Number(e.target.value) })}
+                          className="studio-range"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </InspectorAccordion>
+
+          {/* Chrome Effect Dropdown */}
+          <InspectorAccordion
+            title="Chrome Effect"
+            icon={<Sparkles className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.chrome)}
+            onToggle={() => toggleSection('chrome')}
+            active={chrome.enabled}
+            summary={chromeSummary}
+            trailingAction={
+              <input
+                type="checkbox"
+                checked={chrome.enabled}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  if (on && chrome.presetId === 'none') {
+                    const def = CHROME_EFFECT_PRESETS[0];
+                    onUpdateLayer(layer.id, {
+                      chromeEffect: { ...def.chromeEffect },
+                    });
+                  } else {
+                    updateChrome({ enabled: on }, true);
+                  }
+                  if (on) setSectionOpen('chrome', true);
+                }}
+                className="accent-[#84CC16] cursor-pointer"
+                aria-label="Toggle Chrome effect"
+              />
+            }
+          >
+            <div className="grid grid-cols-3 gap-1.5">
+              {CHROME_EFFECT_PRESETS.map((preset) => {
+                const isActive = chrome.enabled && chrome.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateLayer(layer.id, {
+                        chromeEffect: { ...preset.chromeEffect },
+                      })
+                    }
+                    className={`p-1.5 rounded-lg border flex flex-col items-center gap-1 transition-colors cursor-pointer overflow-hidden ${
+                      isActive
+                        ? 'bg-[#84CC16]/15 border-[#84CC16]'
+                        : 'bg-[#090B09] border-[#242C24] hover:border-[#313B31]'
+                    }`}
+                    title={preset.description}
+                  >
+                    <span
+                      className="text-[11px] font-extrabold leading-tight select-none"
+                      style={buildCssChromeStyle(preset.chromeEffect, preset.id)}
+                    >
+                      Aa
+                    </span>
+                    <span className="text-[9px] text-[#CBD5C8] truncate w-full text-center leading-none">
+                      {preset.name.replace('Classic ', '').replace('Liquid ', '').replace(' Metal', '')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {chrome.enabled && (
+              <div className="space-y-2.5 pt-1">
+                {layer.effect3d?.enabled && layer.effect3d?.hollow && (
+                  <p className="text-[10px] text-amber-300/90 leading-snug">
+                    Disable Hollow Text in 3D Effects to reveal the Chrome face fill.
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Sheen Angle</span>
                       <span className="font-mono tabular-nums text-[#A3E635]">
-                        {Math.round(fx.angle)}°
+                        {Math.round(chrome.angle)}°
                       </span>
                     </div>
                     <input
                       type="range"
                       min={0}
                       max={360}
-                      step={5}
-                      value={Math.round(fx.angle)}
-                      onChange={(e) => updateFx({ angle: Number(e.target.value) })}
+                      step={2}
+                      value={Math.round(chrome.angle)}
+                      onChange={(e) => updateChrome({ angle: Number(e.target.value) })}
                       className="studio-range"
                     />
-                    <div className="grid grid-cols-4 gap-1">
-                      {angleShortcuts.map((s) => {
-                        const active = Math.abs(Math.round(fx.angle) - s.angle) < 4;
-                        return (
-                          <button
-                            key={s.angle}
-                            type="button"
-                            onClick={() => updateFx({ angle: s.angle }, true)}
-                            className={`h-6 rounded text-[11px] font-mono border transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#84CC16] border-[#84CC16] text-[#0A0D07] font-bold'
-                                : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                            }`}
-                          >
-                            {s.label} {s.angle}°
-                          </button>
-                        );
-                      })}
-                    </div>
                   </div>
-
-                  {/* Extrude Colors (Solid / Gradient) */}
-                  <div className="space-y-1.5">
-                    <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                      <span className="text-[11px] text-[#98A695]">3D Side Color</span>
-                      <input
-                        type="color"
-                        value={fx.extrudeColor.startsWith('#') ? fx.extrudeColor : '#84CC16'}
-                        onChange={(e) => updateFx({ extrudeColor: e.target.value })}
-                        className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                      />
-                    </label>
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="inline-flex items-center gap-1.5 text-[10px] text-[#98A695] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(fx.extrudeEndColor)}
-                          onChange={(e) =>
-                            updateFx(
-                              { extrudeEndColor: e.target.checked ? '#111827' : '' },
-                              true
-                            )
-                          }
-                          className="accent-[#84CC16] cursor-pointer"
-                        />
-                        3D end gradient
-                      </label>
-                      {fx.extrudeEndColor && (
-                        <input
-                          type="color"
-                          value={fx.extrudeEndColor.startsWith('#') ? fx.extrudeEndColor : '#111827'}
-                          onChange={(e) => updateFx({ extrudeEndColor: e.target.value })}
-                          className="w-5 h-5 bg-transparent border-0 p-0 cursor-pointer"
-                        />
-                      )}
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Refl. Scale</span>
+                      <span className="font-mono tabular-nums text-[#A3E635]">
+                        {chrome.reflectionScale.toFixed(2)}×
+                      </span>
                     </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={2.4}
+                      step={0.05}
+                      value={chrome.reflectionScale}
+                      onChange={(e) =>
+                        updateChrome({ reflectionScale: Number(e.target.value) })
+                      }
+                      className="studio-range"
+                    />
                   </div>
+                </div>
 
-                  {/* Outer / Second Outline */}
-                  <div className="pt-2 border-t border-[#242C24]/70 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-medium text-[#CBD5C8]">
-                        Outer Outline
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Bevel Size</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(chrome.bevelSize)}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={24}
+                      step={1}
+                      value={chrome.bevelSize}
+                      onChange={(e) => updateChrome({ bevelSize: Number(e.target.value) })}
+                      className="studio-range"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Bevel Depth</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(chrome.bevelStrength * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={chrome.bevelStrength}
+                      onChange={(e) =>
+                        updateChrome({ bevelStrength: Number(e.target.value) })
+                      }
+                      className="studio-range"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Contrast</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(chrome.contrast * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.6}
+                      max={2.4}
+                      step={0.05}
+                      value={chrome.contrast}
+                      onChange={(e) => updateChrome({ contrast: Number(e.target.value) })}
+                      className="studio-range"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Gloss</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round(chrome.gloss * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1.5}
+                      step={0.05}
+                      value={chrome.gloss}
+                      onChange={(e) => updateChrome({ gloss: Number(e.target.value) })}
+                      className="studio-range"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-[#242C24]/70">
+                  <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                    <span className="text-[11px] text-[#98A695]">Metallic Tint</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-mono text-[#7D8C7B] uppercase">
+                        {chrome.tintColor}
                       </span>
                       <input
-                        type="checkbox"
-                        checked={fx.outerStrokeWidth > 0}
+                        type="color"
+                        value={chrome.tintColor.startsWith('#') ? chrome.tintColor : '#E2E8F0'}
                         onChange={(e) =>
-                          updateFx({ outerStrokeWidth: e.target.checked ? 8 : 0 }, true)
+                          updateChrome({
+                            tintColor: e.target.value,
+                            tintStrength: Math.max(0.2, chrome.tintStrength),
+                          })
                         }
-                        className="accent-[#84CC16] cursor-pointer"
+                        className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
                       />
                     </div>
-                    {fx.outerStrokeWidth > 0 && (
-                      <div className="space-y-2">
-                        <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                          <span className="text-[11px] text-[#98A695]">Outer Color</span>
-                          <input
-                            type="color"
-                            value={
-                              fx.outerStrokeColor.startsWith('#')
-                                ? fx.outerStrokeColor
-                                : '#000000'
-                            }
-                            onChange={(e) => updateFx({ outerStrokeColor: e.target.value })}
-                            className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                          />
-                        </label>
-                        <div>
-                          <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                            <span>Outer Thickness</span>
-                            <span className="font-mono tabular-nums">
-                              {fx.outerStrokeWidth}px
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={1}
-                            max={32}
-                            step={1}
-                            value={fx.outerStrokeWidth}
-                            onChange={(e) =>
-                              updateFx({ outerStrokeWidth: Number(e.target.value) })
-                            }
-                            className="studio-range"
-                          />
-                        </div>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                        <span>Tint Mix</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(chrome.tintStrength * 100)}%
+                        </span>
                       </div>
-                    )}
-                  </div>
-
-                  {/* Hollow & Neon Toggles */}
-                  <div className="pt-2 border-t border-[#242C24]/70 space-y-2">
-                    <label className="flex items-center justify-between text-[11px] text-[#CBD5C8] cursor-pointer">
-                      <span>Hollow Text</span>
                       <input
-                        type="checkbox"
-                        checked={fx.hollow}
-                        onChange={(e) => updateFx({ hollow: e.target.checked }, true)}
-                        className="accent-[#84CC16] cursor-pointer"
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={chrome.tintStrength}
+                        onChange={(e) =>
+                          updateChrome({ tintStrength: Number(e.target.value) })
+                        }
+                        className="studio-range"
                       />
-                    </label>
-                    {fx.hollow && layer.strokeWidth <= 0 && fx.outerStrokeWidth <= 0 && (
-                      <p className="text-[10px] text-amber-300/90 leading-snug">
-                        Enable Text Outline or Outer Outline so hollow lettering stays visible.
-                      </p>
-                    )}
-                    <label className="flex items-center justify-between text-[11px] text-[#CBD5C8] cursor-pointer">
-                      <span>Neon Glow</span>
-                      <input
-                        type="checkbox"
-                        checked={fx.neonEnabled}
-                        onChange={(e) => updateFx({ neonEnabled: e.target.checked }, true)}
-                        className="accent-[#84CC16] cursor-pointer"
-                      />
-                    </label>
-                    {fx.neonEnabled && (
-                      <div className="space-y-2">
-                        <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                          <span className="text-[11px] text-[#98A695]">Neon Color</span>
-                          <input
-                            type="color"
-                            value={fx.neonColor.startsWith('#') ? fx.neonColor : '#22D3EE'}
-                            onChange={(e) => updateFx({ neonColor: e.target.value })}
-                            className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                          />
-                        </label>
-                        <div>
-                          <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                            <span>Glow Radius</span>
-                            <span className="font-mono tabular-nums">{fx.neonBlur}px</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={4}
-                            max={60}
-                            step={2}
-                            value={fx.neonBlur}
-                            onChange={(e) => updateFx({ neonBlur: Number(e.target.value) })}
-                            className="studio-range"
-                          />
-                        </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                        <span>Film Grain</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(chrome.grain * 100)}%
+                        </span>
                       </div>
-                    )}
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={chrome.grain}
+                        onChange={(e) => updateChrome({ grain: Number(e.target.value) })}
+                        className="studio-range"
+                      />
+                    </div>
                   </div>
                 </div>
-              )}
-            </div>
-          );
-        })()}
 
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <SectionTitle>Text Box Background</SectionTitle>
-            <input
-              type="checkbox"
-              checked={layer.backgroundOpacity > 0}
-              onChange={(e) =>
-                onUpdateLayer(layer.id, {
-                  backgroundOpacity: e.target.checked ? 0.75 : 0,
-                })
-              }
-              className="accent-[#84CC16] cursor-pointer"
-            />
-          </div>
-          {layer.backgroundOpacity > 0 && (
-            <div className="space-y-2">
-              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                <span className="text-[11px] text-[#98A695]">Background Color</span>
-                <input
-                  type="color"
-                  value={layer.backgroundColor}
-                  onChange={(e) => onUpdateLayerLive(layer.id, { backgroundColor: e.target.value })}
-                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                />
-              </label>
-              <div>
-                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                  <span>Background Opacity</span>
-                  <span className="font-mono tabular-nums">
-                    {Math.round(layer.backgroundOpacity * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  value={layer.backgroundOpacity}
-                  onChange={(e) =>
-                    onUpdateLayerLive(layer.id, { backgroundOpacity: Number(e.target.value) })
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateLayer(layer.id, {
+                      chromeEffect: { ...chrome, enabled: false, presetId: 'none' },
+                    })
                   }
-                  className="studio-range"
-                />
+                  className="w-full h-7 rounded-md bg-[#090B09] hover:bg-[#2A1619] border border-[#242C24] hover:border-[#7F1D1D]/60 text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
+                >
+                  Disable Chrome Effect
+                </button>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <NumberField
-                  label="Pad"
-                  value={layer.backgroundPadding}
-                  min={0}
-                  max={80}
-                  onChange={(v) => onUpdateLayer(layer.id, { backgroundPadding: v })}
-                />
-                <NumberField
-                  label="Rad"
-                  value={layer.backgroundRadius}
-                  min={0}
-                  max={60}
-                  onChange={(v) => onUpdateLayer(layer.id, { backgroundRadius: v })}
-                />
-              </div>
+            )}
+          </InspectorAccordion>
+
+          {/* Blur Studio Dropdown */}
+          <InspectorAccordion
+            title="Blur Studio"
+            icon={<Droplets className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.blur)}
+            onToggle={() => toggleSection('blur')}
+            active={blurCfg.mode !== 'none'}
+            summary={blurSummary}
+          >
+            <BlurStudioSection
+              layer={layer}
+              blurOverlayActive={blurOverlayActive}
+              activeBlurPinId={activeBlurPinId}
+              onToggleBlurOverlay={onToggleBlurOverlay}
+              onSelectBlurPin={onSelectBlurPin}
+              onUpdateLayer={onUpdateLayer}
+              onUpdateLayerLive={onUpdateLayerLive}
+              hideHeader
+            />
+          </InspectorAccordion>
+
+          {/* Curved Text Dropdown */}
+          <InspectorAccordion
+            title="Curved Text"
+            icon={<Spline className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.curve)}
+            onToggle={() => toggleSection('curve')}
+            active={Math.abs(curveAngle) >= 2}
+            summary={curveAngle > 0 ? `+${curveAngle}°` : `${curveAngle}°`}
+          >
+            <input
+              type="range"
+              min={-360}
+              max={360}
+              step={5}
+              value={curveAngle}
+              onChange={(e) => onUpdateLayerLive(layer.id, { curveAngle: Number(e.target.value) })}
+              className="studio-range"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {CURVE_PRESETS.map((preset) => {
+                const isActive = Math.abs(curveAngle - preset.angle) < 3;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { curveAngle: preset.angle })}
+                    className={`h-7 rounded text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                        : 'bg-[#090B09] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
+            <p className="text-[10px] text-[#637061] leading-snug">
+              Positive curves up, negative curves down, <span className="font-mono text-[#CBD5C8]">±360°</span> forms a full circle.
+            </p>
+          </InspectorAccordion>
+
+          {/* Text Box Background Dropdown */}
+          <InspectorAccordion
+            title="Text Box Background"
+            icon={<Layers className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.bgbox)}
+            onToggle={() => toggleSection('bgbox')}
+            active={layer.backgroundOpacity > 0}
+            summary={
+              layer.backgroundOpacity > 0
+                ? `${Math.round(layer.backgroundOpacity * 100)}%`
+                : 'Off'
+            }
+            trailingAction={
+              <input
+                type="checkbox"
+                checked={layer.backgroundOpacity > 0}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  onUpdateLayer(layer.id, {
+                    backgroundOpacity: on ? 0.75 : 0,
+                  });
+                  if (on) setSectionOpen('bgbox', true);
+                }}
+                className="accent-[#84CC16] cursor-pointer"
+                aria-label="Toggle text box background"
+              />
+            }
+          >
+            {layer.backgroundOpacity > 0 ? (
+              <div className="space-y-2">
+                <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                  <span className="text-[11px] text-[#98A695]">Background Color</span>
+                  <input
+                    type="color"
+                    value={layer.backgroundColor}
+                    onChange={(e) => onUpdateLayerLive(layer.id, { backgroundColor: e.target.value })}
+                    className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                  />
+                </label>
+                <div>
+                  <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                    <span>Background Opacity</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(layer.backgroundOpacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    value={layer.backgroundOpacity}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, { backgroundOpacity: Number(e.target.value) })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <NumberField
+                    label="Pad"
+                    value={layer.backgroundPadding}
+                    min={0}
+                    max={80}
+                    onChange={(v) => onUpdateLayer(layer.id, { backgroundPadding: v })}
+                  />
+                  <NumberField
+                    label="Rad"
+                    value={layer.backgroundRadius}
+                    min={0}
+                    max={60}
+                    onChange={(v) => onUpdateLayer(layer.id, { backgroundRadius: v })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-[10px] text-[#637061]">
+                Toggle the checkbox above to add a padded highlight box behind this text.
+              </p>
+            )}
+          </InspectorAccordion>
         </div>
       </div>
     );
@@ -1953,443 +2900,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
 
           {/* Blur Studio (Photoshop-style) */}
-          {(() => {
-            const blurCfg = normalizeBlurConfig(layer);
-            const updateBlur = (next: ImageBlurConfig, live = true) => {
-              const patch: Partial<ImageLayer> = {
-                blurConfig: next,
-                blur: next.mode === 'gaussian' ? next.amount : 0,
-              };
-              if (live) onUpdateLayerLive(layer.id, patch);
-              else onUpdateLayer(layer.id, patch);
-            };
-            const setMode = (mode: BlurMode) => {
-              let next: ImageBlurConfig = { ...blurCfg, mode };
-              if (mode === 'none') {
-                next = { ...next, amount: 0 };
-                onToggleBlurOverlay?.(null);
-              } else if (mode === 'gaussian') {
-                next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 10 };
-                onToggleBlurOverlay?.(null);
-              } else if (mode === 'field') {
-                const pins =
-                  blurCfg.pins.length > 0 ? blurCfg.pins : createDefaultFieldPins();
-                next = { ...next, pins };
-                onSelectBlurPin?.(pins[0].id);
-                onToggleBlurOverlay?.(layer.id);
-              } else if (mode === 'motion') {
-                next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-                onToggleBlurOverlay?.(null);
-              } else if (mode === 'radial') {
-                next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-                onToggleBlurOverlay?.(layer.id);
-              } else if (mode === 'tilt-shift') {
-                next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-                onToggleBlurOverlay?.(layer.id);
-              }
-              updateBlur(next, false);
-            };
-
-            const activePin =
-              blurCfg.pins.find((p) => p.id === activeBlurPinId) || blurCfg.pins[0] || null;
-
-            return (
-              <div className="pt-2.5 mt-1 border-t border-[#242C24] space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
-                    <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                    Blur Studio
-                  </span>
-                  {blurCfg.mode !== 'none' && (
-                    <button
-                      type="button"
-                      onClick={() => setMode('none')}
-                      className="text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
-                    >
-                      Off
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      ['none', 'Off'],
-                      ['gaussian', 'Gaussian'],
-                      ['field', 'Field'],
-                      ['motion', 'Motion'],
-                      ['radial', 'Radial'],
-                      ['tilt-shift', 'Tilt-Shift'],
-                    ] as const
-                  ).map(([m, label]) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setMode(m)}
-                      className={`h-7 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
-                        blurCfg.mode === m
-                          ? 'bg-[#84CC16] border-[#84CC16] text-[#0A0D07] font-semibold'
-                          : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {blurCfg.mode === 'gaussian' && (
-                  <div>
-                    <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
-                      <span>Gaussian Radius</span>
-                      <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={50}
-                      step={1}
-                      value={blurCfg.amount}
-                      onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-                      className="studio-range"
-                    />
-                  </div>
-                )}
-
-                {blurCfg.mode === 'field' && (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)
-                        }
-                        className={`h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                          blurOverlayActive
-                            ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                            : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
-                        }`}
-                      >
-                        <Crosshair className="w-3 h-3" />
-                        {blurOverlayActive ? 'Hide Pins' : 'Edit Pins'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const newPin = {
-                            id: makeBlurPinId(),
-                            nx: 0.5,
-                            ny: 0.5,
-                            blur: 16,
-                            falloff: 0.4,
-                          };
-                          updateBlur({ ...blurCfg, pins: [...blurCfg.pins, newPin] }, false);
-                          onSelectBlurPin?.(newPin.id);
-                          onToggleBlurOverlay?.(layer.id);
-                        }}
-                        className="h-7 px-2 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Add Pin
-                      </button>
-                    </div>
-
-                    <div className="space-y-1 max-h-32 overflow-y-auto studio-scroll pr-0.5">
-                      {blurCfg.pins.map((pin, idx) => {
-                        const isSel = activePin?.id === pin.id;
-                        return (
-                          <div
-                            key={pin.id}
-                            onClick={() => onSelectBlurPin?.(pin.id)}
-                            className={`flex items-center justify-between px-2 py-1.5 rounded-md border text-[10px] cursor-pointer transition-colors ${
-                              isSel
-                                ? 'bg-[#84CC16]/12 border-[#84CC16]/60 text-[#F3F6F1]'
-                                : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:border-[#313B31]'
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <span
-                                className={`w-2 h-2 rounded-full ${
-                                  pin.blur <= 0.5 ? 'bg-[#A3E635]' : 'bg-white/75'
-                                }`}
-                              />
-                              Pin {idx + 1}{' '}
-                              <span className="font-mono text-[#637061]">
-                                ({Math.round(pin.nx * 100)}%, {Math.round(pin.ny * 100)}%)
-                              </span>
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono tabular-nums text-[#A3E635]">
-                                {pin.blur <= 0.5 ? 'Focus' : `${Math.round(pin.blur)}px`}
-                              </span>
-                              {blurCfg.pins.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const nextPins = blurCfg.pins.filter((p) => p.id !== pin.id);
-                                    updateBlur({ ...blurCfg, pins: nextPins }, false);
-                                    if (activePin?.id === pin.id) {
-                                      onSelectBlurPin?.(nextPins[0]?.id || null);
-                                    }
-                                  }}
-                                  className="text-[#637061] hover:text-[#FCA5A5] cursor-pointer"
-                                  title="Delete pin"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {activePin && (
-                      <div className="space-y-2 rounded-md bg-[#090B09] border border-[#242C24] p-2.5">
-                        <div>
-                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                            <span>Selected Pin Blur</span>
-                            <span className="font-mono tabular-nums">
-                              {activePin.blur <= 0.5 ? 'Focus (0px)' : `${Math.round(activePin.blur)}px`}
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={50}
-                            step={1}
-                            value={activePin.blur}
-                            onChange={(e) => {
-                              const nextPins = blurCfg.pins.map((p) =>
-                                p.id === activePin.id ? { ...p, blur: Number(e.target.value) } : p
-                              );
-                              updateBlur({ ...blurCfg, pins: nextPins });
-                            }}
-                            className="studio-range"
-                          />
-                        </div>
-                        <div>
-                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                            <span>Area Radius</span>
-                            <span className="font-mono tabular-nums">
-                              {Math.round(activePin.falloff * 100)}%
-                            </span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0.1}
-                            max={0.85}
-                            step={0.02}
-                            value={activePin.falloff}
-                            onChange={(e) => {
-                              const nextPins = blurCfg.pins.map((p) =>
-                                p.id === activePin.id ? { ...p, falloff: Number(e.target.value) } : p
-                              );
-                              updateBlur({ ...blurCfg, pins: nextPins });
-                            }}
-                            className="studio-range"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const preset = createDefaultFieldPins();
-                        updateBlur({ ...blurCfg, pins: preset }, false);
-                        onSelectBlurPin?.(preset[0].id);
-                      }}
-                      className="w-full h-7 rounded-md bg-[#090B09] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
-                    >
-                      Center Focus Preset
-                    </button>
-                  </div>
-                )}
-
-                {blurCfg.mode === 'motion' && (
-                  <div className="space-y-2">
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                        <span>Motion Distance</span>
-                        <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={50}
-                        step={1}
-                        value={blurCfg.amount}
-                        onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-                        className="studio-range"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                        <span>Motion Angle</span>
-                        <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={360}
-                        step={1}
-                        value={blurCfg.angle}
-                        onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
-                        className="studio-range"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                {blurCfg.mode === 'radial' && (
-                  <div className="space-y-2.5">
-                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-                      {(['zoom', 'spin'] as const).map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => updateBlur({ ...blurCfg, radialStyle: st }, false)}
-                          className={`h-6 rounded text-[10px] capitalize cursor-pointer ${
-                            blurCfg.radialStyle === st
-                              ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                              : 'text-[#98A695] hover:text-[#F3F6F1]'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                        <span>Radial Strength</span>
-                        <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={40}
-                        step={1}
-                        value={blurCfg.amount}
-                        onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-                        className="studio-range"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)
-                      }
-                      className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
-                        blurOverlayActive
-                          ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                          : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
-                      }`}
-                    >
-                      <Crosshair className="w-3 h-3" />
-                      {blurOverlayActive ? 'Hide Center Point' : 'Move Center Point'}
-                    </button>
-                  </div>
-                )}
-
-                {blurCfg.mode === 'tilt-shift' && (
-                  <div className="space-y-2">
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                        <span>Outer Area Blur</span>
-                        <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={50}
-                        step={1}
-                        value={blurCfg.amount}
-                        onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-                        className="studio-range"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                          <span>Focus Pos</span>
-                          <span className="font-mono tabular-nums">{Math.round(blurCfg.focusPos * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={0.95}
-                          step={0.01}
-                          value={blurCfg.focusPos}
-                          onChange={(e) => updateBlur({ ...blurCfg, focusPos: Number(e.target.value) })}
-                          className="studio-range"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                          <span>Sharp Width</span>
-                          <span className="font-mono tabular-nums">{Math.round(blurCfg.focusWidth * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={0.75}
-                          step={0.01}
-                          value={blurCfg.focusWidth}
-                          onChange={(e) => updateBlur({ ...blurCfg, focusWidth: Number(e.target.value) })}
-                          className="studio-range"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                          <span>Feather</span>
-                          <span className="font-mono tabular-nums">{Math.round(blurCfg.feather * 100)}%</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={0.65}
-                          step={0.01}
-                          value={blurCfg.feather}
-                          onChange={(e) => updateBlur({ ...blurCfg, feather: Number(e.target.value) })}
-                          className="studio-range"
-                        />
-                      </div>
-                      <div>
-                        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                          <span>Angle</span>
-                          <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={-90}
-                          max={90}
-                          step={1}
-                          value={blurCfg.angle}
-                          onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
-                          className="studio-range"
-                        />
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)
-                      }
-                      className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
-                        blurOverlayActive
-                          ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                          : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
-                      }`}
-                    >
-                      <Crosshair className="w-3 h-3" />
-                      {blurOverlayActive ? 'Hide Band Guide' : 'Show Band Guide'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          <BlurStudioSection
+            layer={layer}
+            blurOverlayActive={blurOverlayActive}
+            activeBlurPinId={activeBlurPinId}
+            onToggleBlurOverlay={onToggleBlurOverlay}
+            onSelectBlurPin={onSelectBlurPin}
+            onUpdateLayer={onUpdateLayer}
+            onUpdateLayerLive={onUpdateLayerLive}
+          />
 
           <div>
             <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
@@ -2573,7 +3092,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto studio-scroll no-scrollbar-x px-4 py-4 space-y-5">
+      <div className="flex-1 overflow-y-auto studio-scroll no-scrollbar-x px-3.5 py-3 space-y-3">
         {isMulti ? (
           renderMultiSettings()
         ) : !selectedLayer ? (
@@ -2582,7 +3101,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           <>
             <AlignToolbar count={1} onAlign={onAlignSelection} />
 
-            <div className="pt-3 border-t border-[#242C24]">
+            <div className="pt-2.5 border-t border-[#242C24]">
               {selectedLayer.type === 'text' && renderTextSettings(selectedLayer)}
               {selectedLayer.type === 'image' && renderImageSettings(selectedLayer)}
               {(selectedLayer.type === 'rect' ||
@@ -2595,108 +3114,130 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 renderShapeSettings(selectedLayer)}
             </div>
 
-            {/* Unified Effects: Blend Mode & Drop Shadow */}
-            <div className="pt-4 border-t border-[#242C24] space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-[#98A695]">Blend Mode</span>
-                <select
-                  value={selectedLayer.blendMode || 'source-over'}
-                  onChange={(e) =>
-                    onUpdateLayer(selectedLayer.id, { blendMode: e.target.value as BlendMode })
-                  }
-                  className="h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
-                >
-                  {BLEND_MODES.map((m) => (
-                    <option key={m.id} value={m.id} className="bg-[#131713]">
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <DropShadowEditor
-                layer={selectedLayer}
-                onUpdate={(patch) => onUpdateLayer(selectedLayer.id, patch)}
-                onUpdateLive={(patch) => onUpdateLayerLive(selectedLayer.id, patch)}
-              />
-            </div>
+            {/* Unified Collapsible Effects & Transform */}
+            <div className="space-y-1.5">
+              <InspectorAccordion
+                title="Blend & Shadow"
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                open={Boolean(openSections.shadow)}
+                onToggle={() => toggleSection('shadow')}
+                active={
+                  Boolean(selectedLayer.shadowEnabled) ||
+                  (selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over')
+                }
+                summary={
+                  selectedLayer.shadowEnabled
+                    ? 'Shadow'
+                    : selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over'
+                      ? BLEND_MODES.find((m) => m.id === selectedLayer.blendMode)?.label || 'Blend'
+                      : 'Normal'
+                }
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#98A695]">Blend Mode</span>
+                  <select
+                    value={selectedLayer.blendMode || 'source-over'}
+                    onChange={(e) =>
+                      onUpdateLayer(selectedLayer.id, { blendMode: e.target.value as BlendMode })
+                    }
+                    className="h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] text-xs text-[#F3F6F1] outline-none focus:border-[#84CC16]"
+                  >
+                    {BLEND_MODES.map((m) => (
+                      <option key={m.id} value={m.id} className="bg-[#131713]">
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <DropShadowEditor
+                  layer={selectedLayer}
+                  onUpdate={(patch) => onUpdateLayer(selectedLayer.id, patch)}
+                  onUpdateLive={(patch) => onUpdateLayerLive(selectedLayer.id, patch)}
+                />
+              </InspectorAccordion>
 
-            {/* Common Transform & Layer Order */}
-            <div className="pt-4 border-t border-[#242C24] space-y-3">
-              <SectionTitle>Position & Size</SectionTitle>
-              <div className="grid grid-cols-2 gap-2">
-                <NumberField
-                  label="X"
-                  value={Math.round(selectedLayer.x)}
-                  onChange={(v) => onUpdateLayer(selectedLayer.id, { x: v })}
-                />
-                <NumberField
-                  label="Y"
-                  value={Math.round(selectedLayer.y)}
-                  onChange={(v) => onUpdateLayer(selectedLayer.id, { y: v })}
-                />
-                <NumberField
-                  label="W"
-                  value={Math.round(selectedLayer.width)}
-                  min={12}
-                  onChange={(v) => onUpdateLayer(selectedLayer.id, { width: Math.max(12, v) })}
-                />
-                <NumberField
-                  label="H"
-                  value={Math.round(selectedLayer.height)}
-                  min={2}
-                  onChange={(v) => onUpdateLayer(selectedLayer.id, { height: Math.max(2, v) })}
-                />
-                <NumberField
-                  label="°"
-                  value={Math.round(selectedLayer.rotation)}
-                  min={-360}
-                  max={360}
-                  onChange={(v) => onUpdateLayer(selectedLayer.id, { rotation: v })}
-                />
-                <div className="flex items-center justify-between gap-1.5 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24]">
-                  <span className="text-[10px] text-[#637061]">α</span>
-                  <span className="text-xs font-mono tabular-nums text-[#F3F6F1]">
-                    {Math.round(selectedLayer.opacity * 100)}%
-                  </span>
+              <InspectorAccordion
+                title="Position & Size"
+                icon={<Move className="w-3.5 h-3.5" />}
+                open={Boolean(openSections.transform)}
+                onToggle={() => toggleSection('transform')}
+                summary={`${Math.round(selectedLayer.width)}×${Math.round(selectedLayer.height)}`}
+              >
+                <div className="grid grid-cols-2 gap-2">
+                  <NumberField
+                    label="X"
+                    value={Math.round(selectedLayer.x)}
+                    onChange={(v) => onUpdateLayer(selectedLayer.id, { x: v })}
+                  />
+                  <NumberField
+                    label="Y"
+                    value={Math.round(selectedLayer.y)}
+                    onChange={(v) => onUpdateLayer(selectedLayer.id, { y: v })}
+                  />
+                  <NumberField
+                    label="W"
+                    value={Math.round(selectedLayer.width)}
+                    min={12}
+                    onChange={(v) => onUpdateLayer(selectedLayer.id, { width: Math.max(12, v) })}
+                  />
+                  <NumberField
+                    label="H"
+                    value={Math.round(selectedLayer.height)}
+                    min={2}
+                    onChange={(v) => onUpdateLayer(selectedLayer.id, { height: Math.max(2, v) })}
+                  />
+                  <NumberField
+                    label="°"
+                    value={Math.round(selectedLayer.rotation)}
+                    min={-360}
+                    max={360}
+                    onChange={(v) => onUpdateLayer(selectedLayer.id, { rotation: v })}
+                  />
+                  <div className="flex items-center justify-between gap-1.5 h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                    <span className="text-[10px] text-[#637061]">α</span>
+                    <span className="text-xs font-mono tabular-nums text-[#F3F6F1]">
+                      {Math.round(selectedLayer.opacity * 100)}%
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div>
-                <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
-                  <span>Layer Opacity</span>
-                  <span className="font-mono tabular-nums">
-                    {Math.round(selectedLayer.opacity * 100)}%
-                  </span>
+                <div>
+                  <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+                    <span>Layer Opacity</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(selectedLayer.opacity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.01}
+                    value={selectedLayer.opacity}
+                    onChange={(e) =>
+                      onUpdateLayerLive(selectedLayer.id, { opacity: Number(e.target.value) })
+                    }
+                    className="studio-range"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0.05}
-                  max={1}
-                  step={0.01}
-                  value={selectedLayer.opacity}
-                  onChange={(e) =>
-                    onUpdateLayerLive(selectedLayer.id, { opacity: Number(e.target.value) })
-                  }
-                  className="studio-range"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onBringToFront(selectedLayer.id)}
-                  className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowUpToLine className="w-3.5 h-3.5" />
-                  Bring Front
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSendToBack(selectedLayer.id)}
-                  className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ArrowDownToLine className="w-3.5 h-3.5" />
-                  Send Back
-                </button>
-              </div>
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onBringToFront(selectedLayer.id)}
+                    className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowUpToLine className="w-3.5 h-3.5" />
+                    Bring Front
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSendToBack(selectedLayer.id)}
+                    className="h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#CBD5C8] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    Send Back
+                  </button>
+                </div>
+              </InspectorAccordion>
             </div>
           </>
         )}

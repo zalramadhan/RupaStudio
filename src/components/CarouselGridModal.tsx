@@ -11,6 +11,7 @@ import {
 import type { CanvasLayer, Slide } from '../types/editor';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { buildCssTextEffectStyle } from '../lib/textEffects';
+import { buildCssChromeStyle } from '../lib/chromeEffects';
 
 interface CarouselGridModalProps {
   open: boolean;
@@ -137,6 +138,23 @@ const MiniLayerPreview: React.FC<{ layer: CanvasLayer; canvasW: number; canvasH:
                   layer.effect3d,
                   0.2
                 )
+              : {}),
+            ...(layer.chromeEffect?.enabled && !layer.effect3d?.hollow
+              ? buildCssChromeStyle(layer.chromeEffect)
+              : {}),
+            ...((layer.blurConfig?.mode && layer.blurConfig.mode !== 'none' && layer.blurConfig.amount > 0) ||
+            (layer.blur ?? 0) > 0
+              ? {
+                  filter: [
+                    layer.chromeEffect?.enabled ? 'contrast(1.25)' : '',
+                    `blur(${Math.min(
+                      6,
+                      Math.max(0.5, ((layer.blurConfig?.amount ?? layer.blur ?? 0) / 10))
+                    ).toFixed(1)}px)`,
+                  ]
+                    .filter(Boolean)
+                    .join(' '),
+                }
               : {}),
           }}
         >

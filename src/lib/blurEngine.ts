@@ -1,4 +1,4 @@
-import type { FieldBlurPin, ImageBlurConfig, ImageLayer } from '../types/editor';
+import type { FieldBlurPin, ImageBlurConfig } from '../types/editor';
 
 export function makeBlurPinId(): string {
   return `pin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -24,7 +24,10 @@ export const DEFAULT_BLUR_CONFIG: ImageBlurConfig = {
   pins: [],
 };
 
-export function normalizeBlurConfig(layer: Pick<ImageLayer, 'blur' | 'blurConfig'>): ImageBlurConfig {
+export function normalizeBlurConfig(layer: {
+  blur?: number;
+  blurConfig?: ImageBlurConfig;
+}): ImageBlurConfig {
   if (layer.blurConfig) {
     return {
       ...DEFAULT_BLUR_CONFIG,
@@ -32,11 +35,11 @@ export function normalizeBlurConfig(layer: Pick<ImageLayer, 'blur' | 'blurConfig
       pins: Array.isArray(layer.blurConfig.pins) ? layer.blurConfig.pins : [],
     };
   }
-  if (layer.blur > 0) {
+  if ((layer.blur ?? 0) > 0) {
     return {
       ...DEFAULT_BLUR_CONFIG,
       mode: 'gaussian',
-      amount: layer.blur,
+      amount: layer.blur ?? 0,
     };
   }
   return { ...DEFAULT_BLUR_CONFIG, pins: [] };
@@ -77,9 +80,15 @@ function drawCroppedBase(
 }
 
 /**
- * Draws a Gaussian-blurred version of `source` with edge clamping so borders stay opaque.
+ * Draws a Gaussian-blurred version of `source`.
+ * For opaque photos, clamps borders so edges stay solid; for transparent text layers (`preserveAlpha`),
+ * blurs directly into transparency so no dark/opaque halo appears.
  */
-function makeGaussianCanvas(source: HTMLCanvasElement, radius: number): HTMLCanvasElement {
+function makeGaussianCanvas(
+  source: HTMLCanvasElement,
+  radius: number,
+  preserveAlpha = false
+): HTMLCanvasElement {
   const w = source.width;
   const h = source.height;
   const out = makeCanvas(w, h);
@@ -87,6 +96,37 @@ function makeGaussianCanvas(source: HTMLCanvasElement, radius: number): HTMLCanv
   if (!ctx) return out;
   if (radius <= 0.2) {
     ctx.drawImage(source, 0, 0);
+    return out;
+  }
+
+  const supportsFilter = typeof (ctx as Partial<CanvasRenderingContext2D>).filter === 'string';
+  if (preserveAlpha) {
+    if (supportsFilter) {
+      ctx.save();
+      ctx.filter = `blur(${radius.toFixed(1)}px)`;
+      ctx.drawImage(source, 0, 0);
+      ctx.restore();
+      return out;
+    }
+    const steps = Math.max(1, Math.min(4, Math.round(radius / 5)));
+    const factor = Math.max(0.12, 1 / (1 + radius * 0.16));
+    let cur: HTMLCanvasElement = source;
+    for (let i = 0; i < steps; i++) {
+      const down = makeCanvas(Math.max(4, w * factor), Math.max(4, h * factor));
+      const dCtx = down.getContext('2d');
+      if (dCtx) {
+        dCtx.imageSmoothingEnabled = true;
+        dCtx.drawImage(cur, 0, 0, down.width, down.height);
+      }
+      const up = makeCanvas(w, h);
+      const uCtx = up.getContext('2d');
+      if (uCtx) {
+        uCtx.imageSmoothingEnabled = true;
+        uCtx.drawImage(down, 0, 0, w, h);
+      }
+      cur = up;
+    }
+    ctx.drawImage(cur, 0, 0);
     return out;
   }
 
@@ -110,7 +150,6 @@ function makeGaussianCanvas(source: HTMLCanvasElement, radius: number): HTMLCanv
   pCtx.drawImage(source, 0, h - 1, 1, 1, 0, pad + h, pad, pad);
   pCtx.drawImage(source, w - 1, h - 1, 1, 1, pad + w, pad + h, pad, pad);
 
-  const supportsFilter = typeof (ctx as Partial<CanvasRenderingContext2D>).filter === 'string';
   if (supportsFilter) {
     ctx.save();
     ctx.filter = `blur(${radius.toFixed(1)}px)`;
@@ -149,12 +188,18 @@ function makeGaussianCanvas(source: HTMLCanvasElement, radius: number): HTMLCanv
 function renderFieldBlur(
   base: HTMLCanvasElement,
   pins: FieldBlurPin[],
-  scaleRatio: number
+  scaleRatio: number,
+  preserveAlpha = false,
+  bounds?: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement {
   if (pins.length === 0) return base;
   const w = base.width;
   const h = base.height;
-  const minDim = Math.min(w, h);
+  const bx = bounds ? bounds.x : 0;
+  const by = bounds ? bounds.y : 0;
+  const bw = bounds ? bounds.width : w;
+  const bh = bounds ? bounds.height : h;
+  const minDim = Math.min(bw, bh);
   const maxBlur = Math.max(...pins.map((p) => p.blur * scaleRatio), 0);
   if (maxBlur <= 0.3) return base;
 
@@ -164,7 +209,9 @@ function renderFieldBlur(
   for (let i = 1; i <= levelCount; i++) {
     levelRadii.push((maxBlur * i) / levelCount);
   }
-  const levelCanvases = levelRadii.map((r) => (r <= 0.2 ? base : makeGaussianCanvas(base, r)));
+  const levelCanvases = levelRadii.map((r) =>
+    r <= 0.2 ? base : makeGaussianCanvas(base, r, preserveAlpha)
+  );
   const levelData = levelCanvases.map((c) => c.getContext('2d')?.getImageData(0, 0, w, h).data || null);
 
   // Render at working pixel grid for speed, then draw cleanly
@@ -174,10 +221,10 @@ function renderFieldBlur(
   const outImg = outCtx.createImageData(w, h);
   const outPx = outImg.data;
 
-  // Precompute pin coordinates in pixels
+  // Precompute pin coordinates in pixels (anchored to text/layer box when padded)
   const pxPins = pins.map((p) => ({
-    x: p.nx * w,
-    y: p.ny * h,
+    x: bx + p.nx * bw,
+    y: by + p.ny * bh,
     blur: Math.max(0, p.blur * scaleRatio),
     falloff: Math.max(24, (p.falloff || 0.35) * minDim),
   }));
@@ -234,7 +281,8 @@ function renderFieldBlur(
 function renderMotionBlur(
   base: HTMLCanvasElement,
   distance: number,
-  angleDeg: number
+  angleDeg: number,
+  preserveAlpha = false
 ): HTMLCanvasElement {
   const w = base.width;
   const h = base.height;
@@ -246,6 +294,20 @@ function renderMotionBlur(
   const dx = Math.cos(rad) * distance;
   const dy = Math.sin(rad) * distance;
   const samples = Math.max(9, Math.min(25, Math.round(distance * 0.9) | 1));
+
+  if (preserveAlpha) {
+    // Accumulate samples equally with transparent edges so blurred text fades smoothly
+    const alphaPerSample = Math.min(1, 1.35 / samples);
+    for (let i = 0; i < samples; i++) {
+      const t = i / (samples - 1) - 0.5;
+      // Gaussian-like weighting peaks at center for richer readable motion trails
+      const falloff = Math.exp(-(t * t) * 4.5);
+      ctx.globalAlpha = Math.max(0.03, alphaPerSample * falloff);
+      ctx.drawImage(base, t * dx, t * dy);
+    }
+    ctx.globalAlpha = 1;
+    return out;
+  }
 
   // Fill background first so edge alpha stays 1
   ctx.drawImage(base, 0, 0);
@@ -263,7 +325,9 @@ function renderRadialBlur(
   amount: number,
   centerX: number,
   centerY: number,
-  style: 'zoom' | 'spin'
+  style: 'zoom' | 'spin',
+  preserveAlpha = false,
+  bounds?: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement {
   const w = base.width;
   const h = base.height;
@@ -271,18 +335,24 @@ function renderRadialBlur(
   const ctx = out.getContext('2d');
   if (!ctx) return base;
 
-  const cx = centerX * w;
-  const cy = centerY * h;
+  const cx = bounds ? bounds.x + centerX * bounds.width : centerX * w;
+  const cy = bounds ? bounds.y + centerY * bounds.height : centerY * h;
   const samples = 14;
-  ctx.drawImage(base, 0, 0);
+  if (!preserveAlpha) {
+    ctx.drawImage(base, 0, 0);
+  }
 
   if (style === 'zoom') {
     const maxScaleDelta = Math.min(0.45, amount * 0.0085);
-    for (let i = 1; i <= samples; i++) {
+    const startIdx = preserveAlpha ? 0 : 1;
+    const count = samples - startIdx + 1;
+    for (let i = startIdx; i <= samples; i++) {
       const f = i / samples;
       const s = 1 + f * maxScaleDelta;
       ctx.save();
-      ctx.globalAlpha = (1 / (samples + 1)) * (1.15 - f * 0.35);
+      ctx.globalAlpha = preserveAlpha
+        ? Math.min(1, (1.4 / count) * (1.2 - f * 0.65))
+        : (1 / (samples + 1)) * (1.15 - f * 0.35);
       ctx.translate(cx, cy);
       ctx.scale(s, s);
       ctx.translate(-cx, -cy);
@@ -294,7 +364,7 @@ function renderRadialBlur(
     for (let i = 0; i < samples; i++) {
       const t = i / (samples - 1) - 0.5;
       ctx.save();
-      ctx.globalAlpha = 1 / samples;
+      ctx.globalAlpha = preserveAlpha ? Math.min(1, 1.35 / samples) : 1 / samples;
       ctx.translate(cx, cy);
       ctx.rotate(t * maxAngle);
       ctx.translate(-cx, -cy);
@@ -309,25 +379,30 @@ function renderRadialBlur(
 function renderTiltShiftBlur(
   base: HTMLCanvasElement,
   cfg: ImageBlurConfig,
-  scaleRatio: number
+  scaleRatio: number,
+  preserveAlpha = false,
+  bounds?: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement {
   const w = base.width;
   const h = base.height;
   const radius = Math.max(0, cfg.amount * scaleRatio);
   if (radius <= 0.3) return base;
 
-  const blurred = makeGaussianCanvas(base, radius);
+  const blurred = makeGaussianCanvas(base, radius, preserveAlpha);
+  const bw = bounds ? bounds.width : w;
+  const bh = bounds ? bounds.height : h;
+  const cx = bounds ? bounds.x + bw / 2 : w / 2;
+  const cy = bounds ? bounds.y + bh / 2 : h / 2;
+
   const sharpMask = makeCanvas(w, h);
   const mCtx = sharpMask.getContext('2d');
   if (!mCtx) return blurred;
 
   const rad = ((cfg.angle || 0) * Math.PI) / 180;
-  const cx = w / 2;
-  const cy = h / 2;
   const span = Math.sqrt(w * w + h * h);
-  const focusCenter = (cfg.focusPos - 0.5) * Math.max(w, h) * 0.9;
-  const halfBand = Math.max(0.03, cfg.focusWidth / 2) * h;
-  const featherPx = Math.max(8, cfg.feather * h);
+  const focusCenter = (cfg.focusPos - 0.5) * Math.max(bw, bh) * 0.9;
+  const halfBand = Math.max(0.03, cfg.focusWidth / 2) * bh;
+  const featherPx = Math.max(8, cfg.feather * bh);
 
   // Draw sharp image masked with soft band gradient
   mCtx.save();
@@ -392,23 +467,74 @@ export function renderBlurStudioCanvas(
 
   switch (config.mode) {
     case 'gaussian':
-      return makeGaussianCanvas(base, config.amount * scaleRatio);
+      return makeGaussianCanvas(base, config.amount * scaleRatio, false);
     case 'field':
-      return renderFieldBlur(base, config.pins, scaleRatio);
+      return renderFieldBlur(base, config.pins, scaleRatio, false);
     case 'motion':
-      return renderMotionBlur(base, config.amount * scaleRatio * 1.6, config.angle);
+      return renderMotionBlur(base, config.amount * scaleRatio * 1.6, config.angle, false);
     case 'radial':
       return renderRadialBlur(
         base,
         config.amount,
         config.centerX,
         config.centerY,
-        config.radialStyle
+        config.radialStyle,
+        false
       );
     case 'tilt-shift':
-      return renderTiltShiftBlur(base, config, scaleRatio);
+      return renderTiltShiftBlur(base, config, scaleRatio, false);
     case 'none':
     default:
       return base;
+  }
+}
+
+/**
+ * Applies Blur Studio (Gaussian, Field, Motion, Radial, Tilt-Shift) directly to any offscreen
+ * canvas — used by text layers with `preserveAlpha: true` and optional `bounds` matching the
+ * logical text box inside a padded offscreen buffer so on-canvas pins/guides align identically.
+ */
+export function renderBlurStudioFromCanvas(
+  source: HTMLCanvasElement,
+  config: ImageBlurConfig,
+  opts?: {
+    preserveAlpha?: boolean;
+    scaleRatio?: number;
+    bounds?: { x: number; y: number; width: number; height: number };
+  }
+): HTMLCanvasElement {
+  const preserveAlpha = opts?.preserveAlpha ?? true;
+  const scaleRatio = opts?.scaleRatio ?? 1;
+  const bounds = opts?.bounds;
+
+  if (!isBlurConfigActive(config)) return source;
+
+  switch (config.mode) {
+    case 'gaussian':
+      return makeGaussianCanvas(source, config.amount * scaleRatio, preserveAlpha);
+    case 'field':
+      return renderFieldBlur(source, config.pins, scaleRatio, preserveAlpha, bounds);
+    case 'motion':
+      return renderMotionBlur(
+        source,
+        config.amount * scaleRatio * 1.6,
+        config.angle,
+        preserveAlpha
+      );
+    case 'radial':
+      return renderRadialBlur(
+        source,
+        config.amount,
+        config.centerX,
+        config.centerY,
+        config.radialStyle,
+        preserveAlpha,
+        bounds
+      );
+    case 'tilt-shift':
+      return renderTiltShiftBlur(source, config, scaleRatio, preserveAlpha, bounds);
+    case 'none':
+    default:
+      return source;
   }
 }

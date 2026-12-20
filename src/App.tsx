@@ -68,6 +68,7 @@ import {
 } from './lib/layoutUtils';
 import { fitTextLayerBox } from './lib/textMetrics';
 import { TEXT_EFFECT_PRESET_MAP } from './lib/textEffects';
+import { CHROME_EFFECT_PRESET_MAP } from './lib/chromeEffects';
 import { VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
@@ -913,7 +914,7 @@ export default function App() {
 
   const handleUpdateBlurConfig = useCallback(
     (layerId: string, config: ImageBlurConfig, live = false) => {
-      const patch: Partial<ImageLayer> = {
+      const patch: Partial<ImageLayer | TextLayer> = {
         blurConfig: config,
         blur: config.mode === 'gaussian' ? config.amount : 0,
       };
@@ -1596,6 +1597,68 @@ export default function App() {
         curveAngle: 0,
         autoFitBox: true,
         effect3d: { ...preset.effect3d },
+      };
+      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
+      layer.width = fitted.width;
+      layer.height = fitted.height;
+      layer.x = Math.round((canvas.width - fitted.width) / 2);
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Add Hero Text with Metallic Chrome Effect Preset
+  const handleAddChromePreset = useCallback(
+    async (presetId: string) => {
+      const preset = CHROME_EFFECT_PRESET_MAP[presetId];
+      if (!preset) return;
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const fontFamily = preset.fontFamily || 'Space Grotesk';
+      await loadGoogleFont(fontFamily, fontsMap.get(fontFamily));
+
+      const w = Math.round(canvas.width * 0.78);
+      const fontSize = Math.max(24, Math.round(122 * scale));
+      const layer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: `${preset.name} Chrome`,
+        x: Math.round((canvas.width - w) / 2),
+        y: Math.round(canvas.height * 0.38),
+        width: w,
+        height: Math.round(fontSize * 1.4),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: preset.previewText,
+        fontFamily,
+        fontSize,
+        fontWeight: preset.fontWeight ?? 800,
+        fontStyle: 'normal',
+        textAlign: 'center',
+        lineHeight: 1.12,
+        letterSpacing: preset.id === 'obsidian' ? 2 : 0,
+        fill: '#E2E8F0',
+        textTransform: 'uppercase',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 24,
+        shadowOffsetX: 0,
+        shadowOffsetY: 10,
+        shadowOpacity: 0.55,
+        stroke: '#000000',
+        strokeWidth: 0,
+        curveAngle: 0,
+        autoFitBox: true,
+        chromeEffect: { ...preset.chromeEffect },
       };
       const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
       layer.width = fitted.width;
@@ -2812,6 +2875,7 @@ export default function App() {
             onSignInGoogle={handleSignInGoogle}
             onAddTextPreset={handleAddTextPreset}
             onAddTextEffectPreset={handleAddTextEffectPreset}
+            onAddChromePreset={handleAddChromePreset}
             onTriggerUpload={() => fileInputRef.current?.click()}
             onTriggerUploadElement={() => elementInputRef.current?.click()}
             onAddSavedElement={handleAddSavedElement}
@@ -3005,6 +3069,7 @@ export default function App() {
                   onSignInGoogle={handleSignInGoogle}
                   onAddTextPreset={handleAddTextPreset}
                   onAddTextEffectPreset={handleAddTextEffectPreset}
+                  onAddChromePreset={handleAddChromePreset}
                   onTriggerUpload={() => fileInputRef.current?.click()}
                   onTriggerUploadElement={() => elementInputRef.current?.click()}
                   onAddSavedElement={handleAddSavedElement}
