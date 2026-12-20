@@ -1,4 +1,4 @@
-export type VectorIconCategory = 'Emosi' | 'Aksi' | 'Sosial' | 'Dekorasi';
+export type VectorIconCategory = 'Emotion' | 'Action' | 'Social' | 'Decor';
 
 export interface VectorIconPath {
   d: string;
@@ -19,20 +19,20 @@ export interface VectorIconDef {
   paths: VectorIconPath[];
 }
 
-export const VECTOR_ICON_CATEGORIES: ('Semua' | VectorIconCategory)[] = [
-  'Semua',
-  'Emosi',
-  'Aksi',
-  'Sosial',
-  'Dekorasi',
+export const VECTOR_ICON_CATEGORIES: ('All' | VectorIconCategory)[] = [
+  'All',
+  'Emotion',
+  'Action',
+  'Social',
+  'Decor',
 ];
 
 export const VECTOR_ICONS: VectorIconDef[] = [
-  // Emosi
+  // Emotion
   {
     id: 'heart',
-    label: 'Hati',
-    category: 'Emosi',
+    label: 'Heart',
+    category: 'Emotion',
     defaultColor: '#F43F5E',
     paths: [
       {
@@ -42,8 +42,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'flame',
-    label: 'Api',
-    category: 'Emosi',
+    label: 'Flame',
+    category: 'Emotion',
     defaultColor: '#F97316',
     paths: [
       {
@@ -53,8 +53,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'thumbs-up',
-    label: 'Jempol',
-    category: 'Emosi',
+    label: 'Thumbs Up',
+    category: 'Emotion',
     defaultColor: '#84CC16',
     paths: [
       {
@@ -67,8 +67,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'bolt',
-    label: 'Petir',
-    category: 'Emosi',
+    label: 'Bolt',
+    category: 'Emotion',
     defaultColor: '#FACC15',
     paths: [
       {
@@ -78,8 +78,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'smile',
-    label: 'Senyum',
-    category: 'Emosi',
+    label: 'Smile',
+    category: 'Emotion',
     defaultColor: '#FBBF24',
     paths: [
       {
@@ -89,8 +89,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'trophy',
-    label: 'Trofi',
-    category: 'Emosi',
+    label: 'Trophy',
+    category: 'Emotion',
     defaultColor: '#EAB308',
     paths: [
       {
@@ -99,11 +99,11 @@ export const VECTOR_ICONS: VectorIconDef[] = [
     ],
   },
 
-  // Aksi
+  // Action
   {
     id: 'arrow-curve-right',
-    label: 'Panah Lengkung',
-    category: 'Aksi',
+    label: 'Curved Arrow',
+    category: 'Action',
     defaultColor: '#84CC16',
     paths: [
       {
@@ -113,8 +113,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'arrow-curve-down',
-    label: 'Panah Bawah',
-    category: 'Aksi',
+    label: 'Down Arrow',
+    category: 'Action',
     defaultColor: '#38BDF8',
     paths: [
       {
@@ -124,8 +124,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'check-badge',
-    label: 'Centang',
-    category: 'Aksi',
+    label: 'Verified',
+    category: 'Action',
     defaultColor: '#22C55E',
     paths: [
       {
@@ -135,8 +135,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'cursor',
-    label: 'Kursor',
-    category: 'Aksi',
+    label: 'Cursor',
+    category: 'Action',
     defaultColor: '#FFFFFF',
     paths: [
       {
@@ -146,8 +146,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'play-circle',
-    label: 'Putar',
-    category: 'Aksi',
+    label: 'Play',
+    category: 'Action',
     defaultColor: '#A3E635',
     paths: [
       {
@@ -157,8 +157,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'tag',
-    label: 'Label Harga',
-    category: 'Aksi',
+    label: 'Price Tag',
+    category: 'Action',
     defaultColor: '#EC4899',
     paths: [
       {
@@ -167,11 +167,11 @@ export const VECTOR_ICONS: VectorIconDef[] = [
     ],
   },
 
-  // Sosial
+  // Social
   {
     id: 'chat-bubble',
-    label: 'Bubble Chat',
-    category: 'Sosial',
+    label: 'Chat Bubble',
+    category: 'Social',
     defaultColor: '#FFFFFF',
     paths: [
       {
@@ -181,8 +181,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'chat-heart',
-    label: 'Bubble Hati',
-    category: 'Sosial',
+    label: 'Heart Bubble',
+    category: 'Social',
     defaultColor: '#FB7185',
     paths: [
       {
@@ -192,8 +192,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'pin',
-    label: 'Lokasi',
-    category: 'Sosial',
+    label: 'Location Pin',
+    category: 'Social',
     defaultColor: '#EF4444',
     paths: [
       {
@@ -203,8 +203,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'send',
-    label: 'Kirim',
-    category: 'Sosial',
+    label: 'Send',
+    category: 'Social',
     defaultColor: '#38BDF8',
     paths: [
       {
@@ -214,8 +214,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'bookmark',
-    label: 'Simpan',
-    category: 'Sosial',
+    label: 'Bookmark',
+    category: 'Social',
     defaultColor: '#F59E0B',
     paths: [
       {
@@ -225,8 +225,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'camera',
-    label: 'Kamera',
-    category: 'Sosial',
+    label: 'Camera',
+    category: 'Social',
     defaultColor: '#E5E7EB',
     paths: [
       {
@@ -236,8 +236,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'bell',
-    label: 'Notifikasi',
-    category: 'Sosial',
+    label: 'Notification',
+    category: 'Social',
     defaultColor: '#FACC15',
     paths: [
       {
@@ -246,11 +246,11 @@ export const VECTOR_ICONS: VectorIconDef[] = [
     ],
   },
 
-  // Dekorasi
+  // Decor
   {
     id: 'sparkle',
-    label: 'Kilau',
-    category: 'Dekorasi',
+    label: 'Sparkle',
+    category: 'Decor',
     defaultColor: '#A3E635',
     paths: [
       {
@@ -263,8 +263,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'crown',
-    label: 'Mahkota',
-    category: 'Dekorasi',
+    label: 'Crown',
+    category: 'Decor',
     defaultColor: '#FACC15',
     paths: [
       {
@@ -274,8 +274,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'sun',
-    label: 'Matahari',
-    category: 'Dekorasi',
+    label: 'Sun',
+    category: 'Decor',
     defaultColor: '#FBBF24',
     paths: [
       {
@@ -291,8 +291,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'moon',
-    label: 'Bulan',
-    category: 'Dekorasi',
+    label: 'Moon',
+    category: 'Decor',
     defaultColor: '#C4B5FD',
     paths: [
       {
@@ -302,8 +302,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'cloud',
-    label: 'Awan',
-    category: 'Dekorasi',
+    label: 'Cloud',
+    category: 'Decor',
     defaultColor: '#E2E8F0',
     paths: [
       {
@@ -313,8 +313,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'gift',
-    label: 'Hadiah',
-    category: 'Dekorasi',
+    label: 'Gift',
+    category: 'Decor',
     defaultColor: '#F472B6',
     paths: [
       {
@@ -324,8 +324,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'shield',
-    label: 'Perisai',
-    category: 'Dekorasi',
+    label: 'Shield',
+    category: 'Decor',
     defaultColor: '#14B8A6',
     paths: [
       {
@@ -335,8 +335,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   },
   {
     id: 'music',
-    label: 'Musik',
-    category: 'Dekorasi',
+    label: 'Music',
+    category: 'Decor',
     defaultColor: '#A78BFA',
     paths: [
       {

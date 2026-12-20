@@ -89,7 +89,7 @@ export async function fetchCloudTemplates(uid: string): Promise<TextTemplate[]> 
       const data = docSnap.data();
       const tpl: TextTemplate = {
         id: String(data.id || docSnap.id),
-        name: String(data.name || 'Template Kustom'),
+        name: String(data.name || 'Custom Template'),
         category: (data.category as BuiltinTemplateCategory) || 'Editorial & Poster',
         description: String(data.description || ''),
         previewBg: String(data.previewBg || '#131713'),
@@ -133,7 +133,7 @@ export async function saveCloudTemplate(
     const payload: Record<string, unknown> = {
       id: safeId,
       ownerId: uid,
-      name: (template.name || 'Template Kustom').trim().slice(0, 60) || 'Template Kustom',
+      name: (template.name || 'Custom Template').trim().slice(0, 60) || 'Custom Template',
       category: template.category,
       description: (template.description || '').trim().slice(0, 140),
       previewBg: (template.previewBg || '#131713').slice(0, 32),
@@ -225,7 +225,7 @@ export async function fetchCloudElements(uid: string): Promise<SavedElement[]> {
 
         return {
           id: elementId,
-          name: String(data.name || 'Elemen'),
+          name: String(data.name || 'Element'),
           src,
           mimeType: (data.mimeType as SavedElement['mimeType']) || 'image/png',
           naturalWidth: Math.max(1, Number(data.naturalWidth || 100)),
@@ -257,7 +257,7 @@ export async function saveCloudElement(
     const parentRef = doc(db, 'users', uid, 'elements', safeId);
     const naturalWidth = Math.max(1, Math.min(4096, Math.round(el.naturalWidth || 100)));
     const naturalHeight = Math.max(1, Math.min(4096, Math.round(el.naturalHeight || 100)));
-    const cleanName = (el.name || 'Elemen').trim().slice(0, 80) || 'Elemen';
+    const cleanName = (el.name || 'Element').trim().slice(0, 80) || 'Element';
 
     if (srcLen <= INLINE_THRESHOLD) {
       await setDoc(parentRef, {
@@ -279,7 +279,7 @@ export async function saveCloudElement(
         chunks.push(el.src.slice(offset, offset + CHUNK_SIZE));
       }
       if (chunks.length > MAX_CHUNKS) {
-        throw new Error('Ukuran elemen melebihi batas penyimpanan cloud.');
+        throw new Error('Element size exceeds cloud storage limit.');
       }
 
       const batch = writeBatch(db);
@@ -396,7 +396,7 @@ export async function fetchCloudProjectsMeta(uid: string): Promise<SavedProjectM
       const d = docSnap.data();
       return {
         id: String(d.id || docSnap.id),
-        title: String(d.title || 'Desain Tanpa Judul'),
+        title: String(d.title || 'Untitled Design'),
         slideCount: Math.max(1, Number(d.slideCount || 1)),
         width: Math.max(200, Number(d.width || 1080)),
         height: Math.max(200, Number(d.height || 1080)),
@@ -455,7 +455,7 @@ export async function saveCloudProject(
               parts.push(img.src.slice(off, off + CHUNK_SIZE));
             }
             if (parts.length > ASSET_MAX_CHUNKS) {
-              throw new Error(`Gambar "${img.name}" terlalu besar untuk disimpan ke cloud.`);
+              throw new Error(`Image "${img.name}" is too large to save to the cloud.`);
             }
             parts.forEach((data, index) => {
               newAssetChunks.push({
@@ -473,7 +473,7 @@ export async function saveCloudProject(
 
       const layersJson = JSON.stringify(cleanLayers);
       if (layersJson.length > 540_000) {
-        throw new Error(`Slide "${slide.name}" terlalu kompleks untuk disimpan ke cloud.`);
+        throw new Error(`Slide "${slide.name}" is too complex to save to the cloud.`);
       }
 
       const canvasMap = {
@@ -499,7 +499,7 @@ export async function saveCloudProject(
     });
 
     const thumb = project.thumbnailDataUrl.slice(0, 178_000);
-    const cleanTitle = (project.title || 'Desain Tanpa Judul').trim().slice(0, 80) || 'Desain Tanpa Judul';
+    const cleanTitle = (project.title || 'Untitled Design').trim().slice(0, 80) || 'Untitled Design';
     const firstSlide = preparedSlides[0];
     const activeSlideId = sanitizeId(project.activeSlideId || firstSlide.id, 's1');
 
@@ -670,7 +670,7 @@ export async function loadCloudProject(uid: string, projectId: string): Promise<
 
     return {
       id: String(meta.id || projectId),
-      title: String(meta.title || 'Desain Tanpa Judul'),
+      title: String(meta.title || 'Untitled Design'),
       slideCount: slides.length,
       width: Number(meta.width || slides[0].canvas.width),
       height: Number(meta.height || slides[0].canvas.height),
@@ -693,7 +693,7 @@ export async function renameCloudProject(
 ): Promise<void> {
   const path = `users/${uid}/projects/${projectId}`;
   try {
-    const cleanTitle = title.trim().slice(0, 80) || 'Desain Tanpa Judul';
+    const cleanTitle = title.trim().slice(0, 80) || 'Untitled Design';
     await updateDoc(doc(db, 'users', uid, 'projects', projectId), {
       title: cleanTitle,
       updatedAt: serverTimestamp(),

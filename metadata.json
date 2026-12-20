@@ -1,6 +1,6 @@
 {
   "name": "Rupa Studio",
-  "description": "Editor desain grafis dan foto pribadi dengan template teks layout, katalog penuh Google Fonts, area aman sosial media, dan export PNG/JPG.",
+  "description": "Personal graphic design and photo editor with text layout templates, full Google Fonts catalog, social media safe zones, and PNG/JPG export.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

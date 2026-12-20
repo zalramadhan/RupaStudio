@@ -276,7 +276,7 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
           </div>
           <div className="text-[10px] text-[#637061] truncate">
             {template.isCustom
-              ? `Kustom · ${template.fonts[0] || 'Vektor'}`
+              ? `Custom · ${template.fonts[0] || 'Vector'}`
               : template.fonts[0]}
           </div>
         </div>
@@ -299,11 +299,11 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
               ? 'bg-[#7F1D1D] text-white text-[10px] font-medium opacity-100'
               : 'w-6 bg-black/75 text-[#CBD5C8] hover:text-[#FCA5A5] hover:bg-[#2A1619] opacity-100 lg:opacity-0 lg:group-hover:opacity-100'
           }`}
-          title={confirmDelete ? 'Klik lagi untuk hapus permanen' : 'Hapus template kustom'}
-          aria-label={`Hapus template ${template.name}`}
+          title={confirmDelete ? 'Click again to delete permanently' : 'Delete custom template'}
+          aria-label={`Delete template ${template.name}`}
         >
           {confirmDelete ? (
-            <span>Hapus?</span>
+            <span>Delete?</span>
           ) : (
             <Trash2 className="w-3 h-3" />
           )}

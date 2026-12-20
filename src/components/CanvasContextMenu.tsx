@@ -104,28 +104,28 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
     >
       {selectedCount > 0 && (
         <>
-          <MenuItem icon={Copy} label="Salin" hint="Ctrl+C" onClick={() => run(onCopy)} />
-          <MenuItem icon={Scissors} label="Potong" hint="Ctrl+X" onClick={() => run(onCut)} />
+          <MenuItem icon={Copy} label="Copy" hint="Ctrl+C" onClick={() => run(onCopy)} />
+          <MenuItem icon={Scissors} label="Cut" hint="Ctrl+X" onClick={() => run(onCut)} />
         </>
       )}
       <MenuItem
         icon={ClipboardPaste}
-        label="Tempel"
+        label="Paste"
         hint="Ctrl+V"
         disabled={!hasClipboard}
         onClick={() => run(onPaste)}
       />
       {selectedCount > 0 && (
         <>
-          <MenuItem icon={Copy} label="Duplikat" hint="Ctrl+D" onClick={() => run(onDuplicate)} />
+          <MenuItem icon={Copy} label="Duplicate" hint="Ctrl+D" onClick={() => run(onDuplicate)} />
           <Divider />
           {canGroup && (
-            <MenuItem icon={Group} label="Grup Layer" hint="Ctrl+G" onClick={() => run(onGroup)} />
+            <MenuItem icon={Group} label="Group Layers" hint="Ctrl+G" onClick={() => run(onGroup)} />
           )}
           {canUngroup && (
             <MenuItem
               icon={Ungroup}
-              label="Pisahkan Grup"
+              label="Ungroup"
               hint="Ctrl+Shift+G"
               onClick={() => run(onUngroup)}
             />
@@ -133,14 +133,14 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           {(canGroup || canUngroup) && <Divider />}
           {selectedCount === 1 && (
             <>
-              <MenuItem icon={ArrowUpToLine} label="Ke Depan" onClick={() => run(onBringToFront)} />
-              <MenuItem icon={ArrowUp} label="Naik 1 Layer" onClick={() => run(onBringForward)} />
-              <MenuItem icon={ArrowDown} label="Turun 1 Layer" onClick={() => run(onSendBackward)} />
-              <MenuItem icon={ArrowDownToLine} label="Ke Belakang" onClick={() => run(onSendToBack)} />
+              <MenuItem icon={ArrowUpToLine} label="Bring to Front" onClick={() => run(onBringToFront)} />
+              <MenuItem icon={ArrowUp} label="Bring Forward" onClick={() => run(onBringForward)} />
+              <MenuItem icon={ArrowDown} label="Send Backward" onClick={() => run(onSendBackward)} />
+              <MenuItem icon={ArrowDownToLine} label="Send to Back" onClick={() => run(onSendToBack)} />
               <Divider />
               <MenuItem
                 icon={isLocked ? Unlock : Lock}
-                label={isLocked ? 'Buka Kunci' : 'Kunci Layer'}
+                label={isLocked ? 'Unlock Layer' : 'Lock Layer'}
                 onClick={() => run(onToggleLock)}
               />
             </>
@@ -148,7 +148,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
           <Divider />
           <MenuItem
             icon={Trash2}
-            label={selectedCount > 1 ? `Hapus (${selectedCount})` : 'Hapus'}
+            label={selectedCount > 1 ? `Delete (${selectedCount})` : 'Delete'}
             hint="Del"
             danger
             onClick={() => run(onDelete)}

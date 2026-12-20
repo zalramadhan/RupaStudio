@@ -96,7 +96,14 @@ export function hasAdvancedTextStyling(layer: TextLayer): boolean {
     Math.abs(baselineShift) > 0.01 ||
     decoration !== 'none' ||
     hasPairs ||
-    optical
+    optical ||
+    Boolean(
+      layer.effect3d?.enabled &&
+        ((layer.effect3d.depth ?? 0) > 0 ||
+          (layer.effect3d.outerStrokeWidth ?? 0) > 0 ||
+          layer.effect3d.hollow ||
+          layer.effect3d.neonEnabled)
+    )
   );
 }
 

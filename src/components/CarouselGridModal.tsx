@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { CanvasLayer, Slide } from '../types/editor';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
+import { buildCssTextEffectStyle } from '../lib/textEffects';
 
 interface CarouselGridModalProps {
   open: boolean;
@@ -125,7 +126,22 @@ const MiniLayerPreview: React.FC<{ layer: CanvasLayer; canvasW: number; canvasH:
           borderRadius: layer.backgroundRadius ? `${(layer.backgroundRadius / canvasW) * 100}cqi` : undefined,
         }}
       >
-        <span style={{ width: '100%' }}>{textContent}</span>
+        <span
+          style={{
+            width: '100%',
+            ...(layer.effect3d?.enabled
+              ? buildCssTextEffectStyle(
+                  layer.fill,
+                  layer.stroke,
+                  layer.strokeWidth,
+                  layer.effect3d,
+                  0.2
+                )
+              : {}),
+          }}
+        >
+          {textContent}
+        </span>
       </div>
     );
   }
@@ -285,10 +301,10 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                 className="text-sm font-semibold text-[#F3F6F1] truncate"
                 style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
               >
-                Pratinjau Semua Slide
+                All Slides Overview
               </h2>
               <p className="text-[11px] text-[#7D8C7B] truncate">
-                {slides.length} slide carousel · Ketuk slide untuk langsung mengedit
+                {slides.length} carousel {slides.length === 1 ? 'slide' : 'slides'} · Tap a slide to edit
               </p>
             </div>
           </div>
@@ -300,13 +316,13 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
               className="h-8 px-3 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Tambah Slide</span>
+              <span className="hidden sm:inline">Add Slide</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="p-2 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] transition-colors cursor-pointer"
-              aria-label="Tutup pratinjau grid"
+              aria-label="Close grid overview"
             >
               <X className="w-4 h-4" />
             </button>
@@ -347,7 +363,7 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                       containerType: 'inline-size',
                       ...bgStyle,
                     }}
-                    title={`Buka Slide ${idx + 1}`}
+                    title={`Open Slide ${idx + 1}`}
                   >
                     {slide.layers.map((layer) => (
                       <MiniLayerPreview
@@ -363,7 +379,7 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                     </span>
                     {isActive && (
                       <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#84CC16] text-[9px] font-bold uppercase tracking-wide text-[#0A0D07]">
-                        Aktif
+                        Active
                       </span>
                     )}
                   </button>
@@ -375,7 +391,7 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                         Slide {idx + 1}
                       </div>
                       <div className="text-[10px] font-mono tabular-nums text-[#637061]">
-                        {slide.layers.length} layer · {slide.canvas.width}×{slide.canvas.height}
+                        {slide.layers.length} {slide.layers.length === 1 ? 'layer' : 'layers'} · {slide.canvas.width}×{slide.canvas.height}
                       </div>
                     </div>
 
@@ -387,8 +403,8 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                         }}
                         disabled={idx === 0}
                         className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-25 cursor-pointer"
-                        title="Geser kiri"
-                        aria-label={`Geser Slide ${idx + 1} ke kiri`}
+                        title="Move left"
+                        aria-label={`Move Slide ${idx + 1} left`}
                       >
                         <ChevronLeft className="w-3.5 h-3.5" />
                       </button>
@@ -399,8 +415,8 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                         }}
                         disabled={idx === slides.length - 1}
                         className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-25 cursor-pointer"
-                        title="Geser kanan"
-                        aria-label={`Geser Slide ${idx + 1} ke kanan`}
+                        title="Move right"
+                        aria-label={`Move Slide ${idx + 1} right`}
                       >
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
@@ -408,8 +424,8 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                         type="button"
                         onClick={() => onDuplicateSlide(slide.id)}
                         className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-                        title="Duplikat slide"
-                        aria-label={`Duplikat Slide ${idx + 1}`}
+                        title="Duplicate slide"
+                        aria-label={`Duplicate Slide ${idx + 1}`}
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
@@ -418,8 +434,8 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
                           type="button"
                           onClick={() => onDeleteSlide(slide.id)}
                           className="p-1 rounded text-[#98A695] hover:text-[#EF4444] hover:bg-[#2A1619] cursor-pointer"
-                          title="Hapus slide"
-                          aria-label={`Hapus Slide ${idx + 1}`}
+                          title="Delete slide"
+                          aria-label={`Delete Slide ${idx + 1}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -439,7 +455,7 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
               <div className="w-9 h-9 rounded-full border border-current/40 flex items-center justify-center">
                 <Plus className="w-4 h-4" />
               </div>
-              <span className="text-xs font-medium">Slide Baru</span>
+              <span className="text-xs font-medium">New Slide</span>
             </button>
           </div>
         </div>

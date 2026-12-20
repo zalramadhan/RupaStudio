@@ -11,8 +11,8 @@ interface GoogleFontPickerProps {
   onChange: (family: string, meta?: GoogleFontMeta) => void;
 }
 
-const CATEGORIES: Array<'Semua' | FontCategory> = [
-  'Semua',
+const CATEGORIES: Array<'All' | FontCategory> = [
+  'All',
   'Sans Serif',
   'Serif',
   'Display',
@@ -31,7 +31,7 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<'Semua' | FontCategory>('Semua');
+  const [category, setCategory] = useState<'All' | FontCategory>('All');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [selectingFamily, setSelectingFamily] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -59,7 +59,7 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return fonts.filter((f) => {
-      if (category !== 'Semua' && f.category !== category) return false;
+      if (category !== 'All' && f.category !== category) return false;
       if (q && !f.family.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -120,7 +120,7 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari Google Fonts..."
+                placeholder="Search Google Fonts..."
                 className="w-full h-8 pl-8.5 pr-7 rounded-md bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061]"
               />
               {query && (
@@ -128,7 +128,7 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
                   type="button"
                   onClick={() => setQuery('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                  aria-label="Hapus pencarian"
+                  aria-label="Clear search"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -153,8 +153,8 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
             </div>
 
             <div className="flex items-center justify-between text-[10px] text-[#637061] px-0.5">
-              <span className="tabular-nums font-mono">{filtered.length} font</span>
-              <span>{source === 'live' ? 'Katalog Google Fonts' : 'Koleksi lokal'}</span>
+              <span className="tabular-nums font-mono">{filtered.length} fonts</span>
+              <span>{source === 'live' ? 'Google Fonts Catalog' : 'Local collection'}</span>
             </div>
           </div>
 
@@ -170,11 +170,11 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
             {loading ? (
               <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-[#98A695]">
                 <Loader2 className="w-4 h-4 animate-spin text-[#84CC16]" />
-                Memuat katalog Google Fonts...
+                Loading Google Fonts catalog...
               </div>
             ) : visibleFonts.length === 0 ? (
               <div className="py-10 px-4 text-center text-xs text-[#98A695]">
-                Tidak ada font yang cocok dengan “{query}”.
+                No fonts match “{query}”.
               </div>
             ) : (
               visibleFonts.map((font) => {
@@ -202,7 +202,9 @@ export const GoogleFontPicker: React.FC<GoogleFontPickerProps> = ({
                       <div className="text-[10px] text-[#637061] flex items-center gap-1.5 mt-0.5">
                         <span>{font.category}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="tabular-nums font-mono">{font.weights.length} bobot</span>
+                        <span className="tabular-nums font-mono">
+                          {font.weights.length} {font.weights.length === 1 ? 'weight' : 'weights'}
+                        </span>
                       </div>
                     </div>
                     {isLoadingThis ? (

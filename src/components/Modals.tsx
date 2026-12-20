@@ -68,7 +68,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       );
       onClose();
     } catch (err) {
-      setError((err as Error).message || 'Export gagal diproses.');
+      setError((err as Error).message || 'Export failed.');
     } finally {
       setExporting(false);
       setProgressLabel(null);
@@ -88,7 +88,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch (err) {
-      setError((err as Error).message || 'Gagal menyalin gambar ke clipboard.');
+      setError((err as Error).message || 'Failed to copy image to clipboard.');
     } finally {
       setCopying(false);
     }
@@ -109,7 +109,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="text-sm font-semibold text-[#F3F6F1]"
               style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
             >
-              Export Desain
+              Export Design
             </h2>
             <p className="text-[11px] text-[#98A695] mt-0.5 truncate max-w-[300px]">
               {title} · Slide {activeSlideIndex + 1}/{slideCount}
@@ -127,13 +127,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="p-5 space-y-4">
           {/* Format Selector */}
           <div className="space-y-1.5">
-            <span className="text-xs font-medium text-[#CBD5C8]">Format File</span>
+            <span className="text-xs font-medium text-[#CBD5C8]">File Format</span>
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  ['png', 'PNG', 'Tajam & transparan'],
-                  ['jpeg', 'JPG', 'Ringan universal'],
-                  ['webp', 'WebP', 'Modern & hemat'],
+                  ['png', 'PNG', 'Crisp & transparent'],
+                  ['jpeg', 'JPG', 'Light & universal'],
+                  ['webp', 'WebP', 'Modern & compact'],
                 ] as const
               ).map(([id, label, desc]) => (
                 <button
@@ -156,7 +156,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {/* Scale Selector */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#CBD5C8]">Resolusi Export</span>
+              <span className="font-medium text-[#CBD5C8]">Export Resolution</span>
               <span className="font-mono tabular-nums text-[#98A695]">
                 {outW} × {outH} px
               </span>
@@ -173,7 +173,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
                   }`}
                 >
-                  {s}× {s === 1 ? 'Standar' : s === 2 ? 'Retina' : 'Ultra'}
+                  {s}× {s === 1 ? 'Standard' : s === 2 ? 'Retina' : 'Ultra'}
                 </button>
               ))}
             </div>
@@ -183,7 +183,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {format !== 'png' && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#CBD5C8]">Kualitas {format === 'jpeg' ? 'JPG' : 'WebP'}</span>
+                <span className="text-[#CBD5C8]">{format === 'jpeg' ? 'JPG' : 'WebP'} Quality</span>
                 <span className="font-mono tabular-nums text-[#F3F6F1]">
                   {Math.round(quality * 100)}%
                 </span>
@@ -204,8 +204,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {canTransparent && (
             <label className="flex items-center justify-between gap-3 rounded-lg bg-[#1A1F1A] border border-[#242C24] px-3 py-2.5 text-xs text-[#E3E9E0] cursor-pointer">
               <div>
-                <div className="font-medium">Latar belakang transparan</div>
-                <div className="text-[10px] text-[#98A695]">Sembunyikan warna/gradasi kanvas saat export</div>
+                <div className="font-medium">Transparent background</div>
+                <div className="text-[10px] text-[#98A695]">Hide canvas background color/gradient on export</div>
               </div>
               <input
                 type="checkbox"
@@ -219,14 +219,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {/* Multi-slide Scope */}
           {slideCount > 1 && (
             <div className="space-y-1.5">
-              <span className="text-xs font-medium text-[#CBD5C8]">Cakupan Slide</span>
+              <span className="text-xs font-medium text-[#CBD5C8]">Slide Range</span>
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
-                    ['active', `Slide Aktif (#${activeSlideIndex + 1})`, '1 file saja'],
-                    ['zip', `Semua Slide (ZIP)`, `${slideCount} file dalam 1 arsip`],
-                    ['pdf', `Carousel PDF`, 'Dokumen multi-halaman'],
-                    ['all', `Unduh Terpisah`, `${slideCount} file satu-satu`],
+                    ['active', `Active Slide (#${activeSlideIndex + 1})`, 'Single file'],
+                    ['zip', `All Slides (ZIP)`, `${slideCount} files in 1 archive`],
+                    ['pdf', `Carousel PDF`, 'Multi-page document'],
+                    ['all', `Download Separately`, `${slideCount} individual files`],
                   ] as const
                 ).map(([id, lbl, hint]) => (
                   <button
@@ -255,7 +255,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={handleCopy}
               disabled={copying || exporting}
               className="px-3 py-2 text-xs font-medium text-[#E3E9E0] hover:text-[#F3F6F1] bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Salin slide aktif sebagai PNG ke clipboard"
+              title="Copy active slide as PNG to clipboard"
             >
               {copying ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -264,7 +264,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              {copied ? 'Tersalin!' : 'Salin Gambar'}
+              {copied ? 'Copied!' : 'Copy Image'}
             </button>
 
             <div className="flex items-center gap-2">
@@ -273,7 +273,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 onClick={onClose}
                 className="px-3.5 py-2 text-xs font-medium text-[#CBD5C8] hover:text-[#F3F6F1] bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] rounded-lg transition-colors cursor-pointer"
               >
-                Batal
+                Cancel
               </button>
               <button
                 type="button"
@@ -284,18 +284,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 {exporting ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    {progressLabel ? `Mengunduh ${progressLabel}...` : 'Menyiapkan...'}
+                    {progressLabel ? `Downloading ${progressLabel}...` : 'Preparing...'}
                   </>
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
                     {scope === 'zip' && slideCount > 1
-                      ? `Unduh ZIP (${slideCount} slide)`
+                      ? `Download ZIP (${slideCount})`
                       : scope === 'pdf' && slideCount > 1
-                        ? `Unduh PDF (${slideCount} hal)`
+                        ? `Download PDF (${slideCount} pg)`
                         : scope === 'all' && slideCount > 1
-                          ? `Unduh ${slideCount} ${format.toUpperCase()}`
-                          : `Unduh ${format.toUpperCase()}`}
+                          ? `Download ${slideCount} ${format.toUpperCase()}`
+                          : `Download ${format.toUpperCase()}`}
                   </>
                 )}
               </button>
@@ -307,12 +307,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
 };
 
-const BUILTIN_CATEGORIES: BuiltinTemplateCategory[] = [
-  'Editorial & Poster',
-  'Promosi Bisnis & Katalog',
-  'Quote & Storytelling',
-  'Edukasi & Carousel',
-  'Event & Pengumuman',
+const BUILTIN_CATEGORIES: Array<{ value: BuiltinTemplateCategory; label: string }> = [
+  { value: 'Editorial & Poster', label: 'Editorial & Poster' },
+  { value: 'Promosi Bisnis & Katalog', label: 'Business & Promo' },
+  { value: 'Quote & Storytelling', label: 'Quotes & Stories' },
+  { value: 'Edukasi & Carousel', label: 'Education & Carousel' },
+  { value: 'Event & Pengumuman', label: 'Events & Announcements' },
 ];
 
 interface SaveTemplateModalProps {
@@ -365,11 +365,11 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
     setError(null);
     const trimmed = name.trim();
     if (!trimmed) {
-      setError('Masukkan nama template terlebih dahulu.');
+      setError('Please enter a template name.');
       return;
     }
     if (exportableCount === 0) {
-      setError('Tambahkan minimal 1 layer teks atau bentuk yang terlihat di kanvas.');
+      setError('Add at least 1 visible text or shape layer on the canvas.');
       return;
     }
     setSaving(true);
@@ -381,7 +381,7 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
       });
       onClose();
     } catch (err) {
-      setError((err as Error).message || 'Gagal menyimpan template.');
+      setError((err as Error).message || 'Failed to save template.');
     } finally {
       setSaving(false);
     }
@@ -402,12 +402,12 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
               className="text-sm font-semibold text-[#F3F6F1]"
               style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
             >
-              Simpan sebagai Template
+              Save as Template
             </h2>
             <p className="text-[11px] text-[#98A695] mt-0.5">
               {cloudConnected
-                ? 'Akan tersimpan ke cloud Google Anda'
-                : 'Akan tersimpan lokal di browser ini'}
+                ? 'Will be synced to your Google cloud'
+                : 'Will be saved locally in this browser'}
             </p>
           </div>
           <button
@@ -426,15 +426,15 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
                 <span className="font-mono tabular-nums text-[#A3E635] font-semibold">
                   {textCount}
                 </span>{' '}
-                teks ·{' '}
+                text ·{' '}
                 <span className="font-mono tabular-nums text-[#A3E635] font-semibold">
                   {shapeCount}
                 </span>{' '}
-                bentuk · latar kanvas
+                shapes · canvas bg
               </div>
               {imageCount > 0 && (
                 <div className="text-[10px] text-[#637061]">
-                  {imageCount} layer foto tidak ikut disimpan ke template
+                  {imageCount} photo {imageCount === 1 ? 'layer is' : 'layers are'} excluded from template
                 </div>
               )}
             </div>
@@ -447,33 +447,33 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
                     }
                   : { backgroundColor: canvas.backgroundColor }
               }
-              title="Preview latar kanvas"
+              title="Canvas background preview"
             />
           </div>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[#CBD5C8]">Nama Template</span>
+            <span className="text-xs font-medium text-[#CBD5C8]">Template Name</span>
             <input
               type="text"
               value={name}
               maxLength={60}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Mis. Sampul Carousel Produk"
+              placeholder="e.g. Product Carousel Cover"
               className="w-full h-9 px-3 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061]"
               autoFocus
             />
           </label>
 
           <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-[#CBD5C8]">Kategori</span>
+            <span className="text-xs font-medium text-[#CBD5C8]">Category</span>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as BuiltinTemplateCategory)}
               className="w-full h-9 px-3 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none text-xs text-[#F3F6F1] cursor-pointer"
             >
               {BUILTIN_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat} className="bg-[#131713]">
-                  {cat}
+                <option key={cat.value} value={cat.value} className="bg-[#131713]">
+                  {cat.label}
                 </option>
               ))}
             </select>
@@ -481,14 +481,14 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
 
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-[#CBD5C8]">
-              Deskripsi <span className="text-[#637061] font-normal">(opsional)</span>
+              Description <span className="text-[#637061] font-normal">(optional)</span>
             </span>
             <textarea
               value={description}
               maxLength={140}
               rows={2}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Catatan singkat kegunaan layout ini..."
+              placeholder="Short note about this layout..."
               className="w-full px-3 py-2 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061] resize-none"
             />
           </label>
@@ -501,7 +501,7 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
               onClick={onClose}
               className="px-3.5 py-2 text-xs font-medium text-[#CBD5C8] hover:text-[#F3F6F1] bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] rounded-lg transition-colors cursor-pointer"
             >
-              Batal
+              Cancel
             </button>
             <button
               type="submit"
@@ -511,12 +511,12 @@ export const SaveTemplateModal: React.FC<SaveTemplateModalProps> = ({
               {saving ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Menyimpan...
+                  Saving...
                 </>
               ) : (
                 <>
                   <Save className="w-3.5 h-3.5" />
-                  Simpan Template
+                  Save Template
                 </>
               )}
             </button>

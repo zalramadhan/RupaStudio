@@ -51,6 +51,10 @@ import {
   VECTOR_ICON_CATEGORIES,
   type VectorIconCategory,
 } from '../lib/vectorIcons';
+import {
+  TEXT_EFFECT_PRESETS,
+  buildCssTextEffectStyle,
+} from '../lib/textEffects';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
 export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size' | 'layers';
@@ -90,6 +94,7 @@ interface LeftSidebarProps {
   onDeleteCustomTemplate: (id: string) => void;
   onSignInGoogle: () => void;
   onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'kicker' | 'quote') => void;
+  onAddTextEffectPreset?: (presetId: string) => void;
   onTriggerUpload: () => void;
   onTriggerUploadElement: () => void;
   onAddSavedElement: (element: SavedElement) => void;
@@ -115,12 +120,12 @@ const RAIL_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'template', label: 'Template', icon: LayoutTemplate },
-  { id: 'text', label: 'Teks', icon: Type },
-  { id: 'photo', label: 'Foto', icon: ImageIcon },
-  { id: 'elements', label: 'Elemen', icon: Shapes },
-  { id: 'size', label: 'Ukuran', icon: Maximize2 },
-  { id: 'layers', label: 'Layer', icon: Layers },
+  { id: 'template', label: 'Templates', icon: LayoutTemplate },
+  { id: 'text', label: 'Text', icon: Type },
+  { id: 'photo', label: 'Photo', icon: ImageIcon },
+  { id: 'elements', label: 'Elements', icon: Shapes },
+  { id: 'size', label: 'Size', icon: Maximize2 },
+  { id: 'layers', label: 'Layers', icon: Layers },
 ];
 
 const TEMPLATE_CATEGORIES: TemplateCategory[] = [
@@ -168,6 +173,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteCustomTemplate,
   onSignInGoogle,
   onAddTextPreset,
+  onAddTextEffectPreset,
   onTriggerUpload,
   onTriggerUploadElement,
   onAddSavedElement,
@@ -188,7 +194,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteLayer,
 }) => {
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('Semua');
-  const [iconCat, setIconCat] = useState<'Semua' | VectorIconCategory>('Semua');
+  const [iconCat, setIconCat] = useState<'All' | VectorIconCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
   const [customW, setCustomW] = useState(String(canvas.width));
   const [customH, setCustomH] = useState(String(canvas.height));
@@ -267,11 +273,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               type="button"
               onClick={onHidePanel}
               className="mt-auto w-[44px] py-1.5 rounded-lg flex flex-col items-center justify-center gap-0.5 text-[#7D8C7B] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] transition-colors cursor-pointer"
-              title="Sembunyikan panel kiri (Ctrl+\)"
-              aria-label="Sembunyikan panel kiri"
+              title="Hide left panel (Ctrl+\)"
+              aria-label="Hide left panel"
             >
               <PanelLeftClose className="w-[16px] h-[16px]" />
-              <span className="text-[9px] font-medium whitespace-nowrap">Tutup</span>
+              <span className="text-[9px] font-medium whitespace-nowrap">Hide</span>
             </button>
           )}
         </nav>
@@ -292,12 +298,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             className="text-xs font-semibold tracking-wide text-[#F3F6F1]"
             style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
           >
-            {activeTab === 'template' && 'Template Teks Layout'}
-            {activeTab === 'text' && 'Tambah Teks'}
-            {activeTab === 'photo' && 'Foto & Galeri'}
-            {activeTab === 'elements' && 'Elemen & Koleksi'}
-            {activeTab === 'size' && 'Ukuran & Panduan'}
-            {activeTab === 'layers' && 'Susunan Layer'}
+            {activeTab === 'template' && 'Layout Templates'}
+            {activeTab === 'text' && 'Add Text'}
+            {activeTab === 'photo' && 'Photos & Gallery'}
+            {activeTab === 'elements' && 'Elements & Icons'}
+            {activeTab === 'size' && 'Size & Guides'}
+            {activeTab === 'layers' && 'Layer Stack'}
           </h2>
           <div className="flex items-center gap-2">
             {activeTab === 'layers' && (
@@ -310,8 +316,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 type="button"
                 onClick={onHidePanel}
                 className="p-1.5 -mr-1 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-                title="Sembunyikan panel kiri (Ctrl+\)"
-                aria-label="Sembunyikan panel kiri"
+                title="Hide left panel (Ctrl+\)"
+                aria-label="Hide left panel"
               >
                 <PanelLeftClose className="w-3.5 h-3.5" />
               </button>
@@ -321,7 +327,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 type="button"
                 onClick={onCloseMobile}
                 className="p-1.5 -mr-1 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
-                aria-label="Tutup panel"
+                aria-label="Close panel"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -339,7 +345,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 className="w-full py-2 px-3 rounded-lg bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/50 text-[#A3E635] text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <BookmarkPlus className="w-4 h-4" />
-                Simpan Slide sebagai Template
+                Save Slide as Template
               </button>
 
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar-x pb-0.5">
@@ -355,18 +361,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     }`}
                   >
                     {cat === 'Template Saya'
-                      ? `Template Saya${customTemplates.length > 0 ? ` (${customTemplates.length})` : ''}`
+                      ? `My Templates${customTemplates.length > 0 ? ` (${customTemplates.length})` : ''}`
                       : cat === 'Promosi Bisnis & Katalog'
-                        ? 'Bisnis & Promo'
+                        ? 'Business & Promo'
                         : cat === 'Quote & Storytelling'
-                          ? 'Quote'
+                          ? 'Quotes'
                           : cat === 'Edukasi & Carousel'
-                            ? 'Edukasi'
+                            ? 'Education'
                             : cat === 'Event & Pengumuman'
-                              ? 'Event'
+                              ? 'Events'
                               : cat === 'Editorial & Poster'
                                 ? 'Editorial'
-                                : 'Semua'}
+                                : 'All'}
                   </button>
                 ))}
               </div>
@@ -378,35 +384,35 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   onChange={(e) => setReplaceMode(e.target.checked)}
                   className="accent-[#84CC16] rounded"
                 />
-                <span>Ganti teks & elemen sebelumnya</span>
+                <span>Replace existing text & elements</span>
               </label>
 
               {templateCat === 'Template Saya' && !cloudConnected && (
                 <div className="rounded-lg border border-[#242C24] bg-[#090B09]/70 px-3 py-2 flex items-center justify-between gap-2">
                   <span className="text-[10px] text-[#98A695]">
-                    Tersimpan lokal di browser.
+                    Saved locally in browser.
                   </span>
                   <button
                     type="button"
                     onClick={onSignInGoogle}
                     className="text-[10px] font-semibold text-[#A3E635] hover:underline whitespace-nowrap cursor-pointer"
                   >
-                    Masuk Google
+                    Sign in
                   </button>
                 </div>
               )}
 
               {cloudLoading && templateCat === 'Template Saya' ? (
                 <div className="py-8 text-center text-[11px] text-[#98A695]">
-                  Memuat template cloud...
+                  Loading cloud templates...
                 </div>
               ) : filteredTemplates.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-4 text-center space-y-2">
                   <p className="text-xs text-[#CBD5C8] font-medium">
-                    Belum ada template tersimpan
+                    No saved templates yet
                   </p>
                   <p className="text-[11px] text-[#637061] leading-relaxed">
-                    Susun layer teks, bentuk, dan latar kanvas di slide aktif, lalu klik tombol di atas untuk menyimpannya agar bisa dipakai ulang.
+                    Arrange text, shapes, and background on the active slide, then click the button above to save it for reuse.
                   </p>
                 </div>
               ) : (
@@ -429,7 +435,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           {activeTab === 'text' && (
             <div className="space-y-2.5">
               <p className="text-xs text-[#98A695] leading-relaxed">
-                Klik dua kali pada teks di kanvas untuk mengedit langsung, lalu pilih font atau efek lengkung di panel kanan.
+                Double-click text on the canvas to edit inline, then customize fonts, curves, or 3D effects in the right panel.
               </p>
               <button
                 type="button"
@@ -440,7 +446,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   className="text-xl font-bold text-[#F3F6F1]"
                   style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
                 >
-                  Tambah Judul
+                  Add a Heading
                 </div>
                 <div className="text-[11px] text-[#637061] mt-0.5">Plus Jakarta Sans · 72px Bold</div>
               </button>
@@ -449,7 +455,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onClick={() => onAddTextPreset('subheading')}
                 className="w-full p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 text-left transition-colors cursor-pointer"
               >
-                <div className="text-base font-medium text-[#E3E9E0]">Tambah Subjudul</div>
+                <div className="text-base font-medium text-[#E3E9E0]">Add a Subheading</div>
                 <div className="text-[11px] text-[#637061] mt-0.5">DM Sans · 40px Medium</div>
               </button>
               <button
@@ -457,7 +463,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 onClick={() => onAddTextPreset('body')}
                 className="w-full p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 text-left transition-colors cursor-pointer"
               >
-                <div className="text-sm text-[#CBD5C8]">Tambah paragraf isi singkat</div>
+                <div className="text-sm text-[#CBD5C8]">Add a short body paragraph</div>
                 <div className="text-[11px] text-[#637061] mt-0.5">DM Sans · 28px Regular</div>
               </button>
               <button
@@ -469,7 +475,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   className="text-xs tracking-widest text-[#A3E635]"
                   style={{ fontFamily: '"JetBrains Mono", monospace' }}
                 >
-                  EDISI · LABEL KECIL
+                  EDITION · SMALL LABEL
                 </div>
                 <div className="text-[11px] text-[#637061] mt-1">JetBrains Mono · 22px</div>
               </button>
@@ -482,10 +488,54 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   className="text-base italic text-[#F3F6F1]"
                   style={{ fontFamily: 'Georgia, serif' }}
                 >
-                  “Kutipan editorial ekspresif”
+                  “Expressive editorial quote”
                 </div>
                 <div className="text-[11px] text-[#637061] mt-0.5">Playfair Display · 52px Italic</div>
               </button>
+
+              {onAddTextEffectPreset && (
+                <div className="pt-3 mt-1 border-t border-[#242C24] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+                      3D Text Effects
+                    </h3>
+                    <span className="text-[10px] text-[#637061]">Editable</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TEXT_EFFECT_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onAddTextEffectPreset(preset.id)}
+                        className="group p-2.5 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
+                        title={preset.description}
+                      >
+                        <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
+                          <span
+                            className="text-[17px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
+                            style={{
+                              fontFamily: `"Plus Jakarta Sans", sans-serif`,
+                              ...buildCssTextEffectStyle(
+                                preset.fill,
+                                preset.stroke,
+                                preset.strokeWidth,
+                                preset.effect3d,
+                                0.34
+                              ),
+                            }}
+                          >
+                            {preset.previewText}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                          {preset.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -499,14 +549,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 className="w-full py-3 px-4 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] disabled:opacity-60 text-[#0A0D07] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Upload className="w-4 h-4" />
-                {uploadingPhoto ? 'Mengunggah...' : 'Unggah Foto dari Perangkat'}
+                {uploadingPhoto ? 'Uploading...' : 'Upload Photo from Device'}
               </button>
               <p className="text-[11px] text-[#637061] leading-relaxed">
-                Mendukung PNG, JPG, dan WebP. Foto diproses langsung di browser Anda dengan cepat tanpa diunggah ke server.
+                Supports PNG, JPG, and WebP. Photos are processed directly in your browser without uploading to a server.
               </p>
 
               <div className="pt-3 border-t border-[#242C24]">
-                <h3 className="text-xs font-medium text-[#CBD5C8] mb-2.5">Foto Contoh Studio</h3>
+                <h3 className="text-xs font-medium text-[#CBD5C8] mb-2.5">Studio Sample Photos</h3>
                 <div className="grid grid-cols-2 gap-2.5">
                   {SAMPLE_PHOTOS.map((photo) => (
                     <button
@@ -539,9 +589,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               {/* Saved Reusable JPG/PNG Elements */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-medium text-[#F3F6F1]">Elemen Tersimpan</h3>
+                  <h3 className="text-xs font-medium text-[#F3F6F1]">Saved Elements</h3>
                   <span className="text-[10px] font-mono tabular-nums text-[#637061]">
-                    {savedElements.length} item
+                    {savedElements.length} items
                   </span>
                 </div>
 
@@ -552,27 +602,27 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   className="w-full py-2.5 px-3 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] disabled:opacity-60 text-[#0A0D07] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <FolderPlus className="w-4 h-4" />
-                  {uploadingElement ? 'Menyimpan...' : 'Unggah Elemen JPG/PNG'}
+                  {uploadingElement ? 'Saving...' : 'Upload JPG/PNG Element'}
                 </button>
 
                 <div className="flex items-center justify-between gap-2 px-1 text-[10px]">
                   {cloudConnected ? (
                     <span className="inline-flex items-center gap-1 text-[#A3E635]">
                       <Cloud className="w-3 h-3" />
-                      {cloudLoading ? 'Menyinkronkan...' : 'Tersinkron ke cloud Google'}
+                      {cloudLoading ? 'Syncing...' : 'Synced to Google Cloud'}
                     </span>
                   ) : (
                     <>
                       <span className="inline-flex items-center gap-1 text-[#637061]">
                         <HardDrive className="w-3 h-3" />
-                        Lokal di browser
+                        Stored locally
                       </span>
                       <button
                         type="button"
                         onClick={onSignInGoogle}
                         className="font-semibold text-[#A3E635] hover:underline whitespace-nowrap cursor-pointer"
                       >
-                        Masuk Google untuk sinkron
+                        Sign in to sync
                       </button>
                     </>
                   )}
@@ -580,7 +630,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
                 {savedElements.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-3 text-[11px] text-[#637061] leading-relaxed">
-                    Simpan logo, stiker, tanda tangan, atau aset PNG transparan / JPG untuk dipakai ulang di atas template dan slide mana pun.
+                    Save logos, stickers, signatures, or transparent PNG/JPG assets to reuse on any template or slide.
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
@@ -593,7 +643,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           type="button"
                           onClick={() => onAddSavedElement(el)}
                           className="w-full aspect-square p-1.5 checkerboard-bg flex items-center justify-center cursor-pointer"
-                          title={`Tambahkan "${el.name}" ke kanvas`}
+                          title={`Add "${el.name}" to canvas`}
                         >
                           <img
                             src={el.src}
@@ -608,8 +658,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             onDeleteSavedElement(el.id);
                           }}
                           className="absolute top-1 right-1 w-5 h-5 rounded bg-black/75 text-[#CBD5C8] hover:text-[#FCA5A5] hover:bg-[#2A1619] flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity cursor-pointer"
-                          title="Hapus elemen tersimpan"
-                          aria-label={`Hapus ${el.name}`}
+                          title="Delete saved element"
+                          aria-label={`Delete ${el.name}`}
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -624,7 +674,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
               {/* Built-in Vector Shapes */}
               <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-                <h3 className="text-xs font-medium text-[#CBD5C8]">Bentuk Dasar</h3>
+                <h3 className="text-xs font-medium text-[#CBD5C8]">Basic Shapes</h3>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -632,7 +682,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <Square className="w-5 h-5 text-[#A3E635]" />
-                    <span>Persegi</span>
+                    <span>Rectangle</span>
                   </button>
                   <button
                     type="button"
@@ -640,7 +690,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <Circle className="w-5 h-5 text-[#A3E635]" />
-                    <span>Lingkaran</span>
+                    <span>Circle</span>
                   </button>
                   <button
                     type="button"
@@ -648,7 +698,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <Minus className="w-5 h-5 text-[#A3E635]" />
-                    <span>Garis</span>
+                    <span>Line</span>
                   </button>
                   <button
                     type="button"
@@ -656,7 +706,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <ArrowRight className="w-5 h-5 text-[#A3E635]" />
-                    <span>Panah</span>
+                    <span>Arrow</span>
                   </button>
                   <button
                     type="button"
@@ -664,7 +714,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="p-3.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <Star className="w-5 h-5 text-[#FBBF24]" />
-                    <span>Bintang</span>
+                    <span>Star</span>
                   </button>
                   <button
                     type="button"
@@ -680,11 +730,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     className="col-span-2 p-3 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex items-center justify-center gap-2 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
                   >
                     <RectangleHorizontal className="w-5 h-5 text-[#98A695]" />
-                    <span>Overlay Gelap</span>
+                    <span>Dark Overlay</span>
                   </button>
                 </div>
                 <p className="text-[11px] text-[#637061] leading-relaxed">
-                  Gunakan <span className="text-[#CBD5C8]">Overlay Gelap</span> di atas foto untuk kontras teks, atau pilih bingkai foto (Bulat, Arch, Hexagon) di panel Properti.
+                  Use <span className="text-[#CBD5C8]">Dark Overlay</span> over photos for better text contrast, or pick a photo frame (Circle, Arch, Hexagon) in the Inspector.
                 </p>
               </div>
 
@@ -694,10 +744,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                      Ikon & Stiker Vektor
+                      Vector Icons & Stickers
                     </h3>
                     <span className="text-[10px] font-mono text-[#637061]">
-                      {iconCat === 'Semua'
+                      {iconCat === 'All'
                         ? VECTOR_ICONS.length
                         : VECTOR_ICONS.filter((i) => i.category === iconCat).length}
                     </span>
@@ -725,14 +775,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
 
                   <div className="grid grid-cols-4 gap-1.5">
                     {VECTOR_ICONS.filter(
-                      (icon) => iconCat === 'Semua' || icon.category === iconCat
+                      (icon) => iconCat === 'All' || icon.category === iconCat
                     ).map((icon) => (
                       <button
                         key={icon.id}
                         type="button"
                         onClick={() => onAddVectorIcon(icon.id)}
-                        title={`Tambah ${icon.label}`}
-                        aria-label={`Tambah ikon ${icon.label}`}
+                        title={`Add ${icon.label}`}
+                        aria-label={`Add icon ${icon.label}`}
                         className="group aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center justify-center gap-1 p-1 transition-colors cursor-pointer"
                       >
                         <svg
@@ -777,7 +827,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <div className="space-y-4">
               <div className="space-y-2.5 rounded-lg bg-[#1A1F1A] border border-[#242C24] p-3">
                 <label className="flex items-center justify-between gap-2 text-xs text-[#E3E9E0] cursor-pointer">
-                  <span>Skalakan layer otomatis</span>
+                  <span>Auto-scale layers on resize</span>
                   <input
                     type="checkbox"
                     checked={autoScaleOnResize}
@@ -786,7 +836,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-2 text-xs text-[#E3E9E0] cursor-pointer pt-2 border-t border-[#242C24]">
-                  <span>Area aman sosial media</span>
+                  <span>Social media safe zones</span>
                   <input
                     type="checkbox"
                     checked={showSafeZones}
@@ -797,7 +847,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <label className="flex items-center justify-between gap-2 text-xs text-[#E3E9E0] cursor-pointer pt-2 border-t border-[#242C24]">
                   <span className="inline-flex items-center gap-1.5">
                     <Grid3X3 className="w-3.5 h-3.5 text-[#A3E635]" />
-                    Garis grid kanvas
+                    Canvas grid lines
                   </span>
                   <input
                     type="checkbox"
@@ -816,7 +866,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   />
                 </label>
                 <label className="flex items-center justify-between gap-2 text-xs text-[#E3E9E0] cursor-pointer">
-                  <span>Snap ke grid saat geser</span>
+                  <span>Snap to grid while dragging</span>
                   <input
                     type="checkbox"
                     checked={snapToGrid}
@@ -826,7 +876,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </label>
                 <div className="pt-2 border-t border-[#242C24] space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-[#98A695]">
-                    <span>Jarak grid</span>
+                    <span>Grid spacing</span>
                     <span className="font-mono tabular-nums text-[#CBD5C8]">{gridSize} px</span>
                   </div>
                   <div className="grid grid-cols-5 gap-1">
@@ -846,7 +896,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     ))}
                   </div>
                   <p className="text-[10px] text-[#637061] leading-snug pt-0.5">
-                    Tahan <span className="font-mono text-[#CBD5C8]">Alt</span> saat menyeret layer untuk mematikan snap sementara.
+                    Hold <span className="font-mono text-[#CBD5C8]">Alt</span> while dragging to temporarily disable snapping.
                   </p>
                 </div>
               </div>
@@ -885,10 +935,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
 
               <form onSubmit={handleApplyCustomSize} className="pt-3 border-t border-[#242C24] space-y-2.5">
-                <h3 className="text-xs font-medium text-[#CBD5C8]">Ukuran Kustom (px)</h3>
+                <h3 className="text-xs font-medium text-[#CBD5C8]">Custom Size (px)</h3>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#637061]">Lebar</span>
+                    <span className="text-[11px] text-[#637061]">Width</span>
                     <input
                       type="number"
                       min={200}
@@ -899,7 +949,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[#637061]">Tinggi</span>
+                    <span className="text-[11px] text-[#637061]">Height</span>
                     <input
                       type="number"
                       min={200}
@@ -914,7 +964,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   type="submit"
                   className="w-full h-8 rounded-lg bg-[#222922] hover:bg-[#2C352C] border border-[#313B31] text-xs font-medium text-[#F3F6F1] transition-colors cursor-pointer"
                 >
-                  Terapkan Ukuran
+                  Apply Size
                 </button>
               </form>
             </div>
@@ -925,7 +975,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             <div className="space-y-1.5">
               {layersTopToBottom.length === 0 ? (
                 <div className="py-10 text-center text-xs text-[#637061]">
-                  Belum ada layer di kanvas.
+                  No layers on the canvas yet.
                 </div>
               ) : (
                 <>
@@ -938,7 +988,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           className="flex-1 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Group className="w-3 h-3" />
-                          Grup ({selectedLayerIds.length})
+                          Group ({selectedLayerIds.length})
                         </button>
                       )}
                       {layers.some((l) => selectedLayerIds.includes(l.id) && l.groupId) && (
@@ -948,13 +998,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                           className="flex-1 h-7 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Ungroup className="w-3 h-3" />
-                          Pisahkan Grup
+                          Ungroup
                         </button>
                       )}
                     </div>
                   )}
                   <p className="text-[10px] text-[#637061] pb-1">
-                    Klik dua kali nama untuk ubah nama. Seret pegangan untuk ubah urutan.
+                    Double-click a name to rename. Drag the handle to reorder.
                   </p>
                   {layersTopToBottom.map((layer, topIdx) => {
                     const isSelected = selectedLayerIds.includes(layer.id);
@@ -1007,7 +1057,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       >
                         <span
                           className="text-[#4C594B] hover:text-[#98A695] shrink-0 cursor-grab"
-                          title="Seret untuk urutkan"
+                          title="Drag to reorder"
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                         </span>
@@ -1060,7 +1110,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               <button
                                 type="submit"
                                 className="p-0.5 text-[#A3E635] cursor-pointer"
-                                aria-label="Simpan nama layer"
+                                aria-label="Save layer name"
                               >
                                 <Check className="w-3 h-3" />
                               </button>
@@ -1071,7 +1121,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               {layer.groupId && (
                                 <Group
                                   className="w-3 h-3 text-[#A3E635]/80 shrink-0"
-                                  aria-label="Dalam grup"
+                                  aria-label="In group"
                                 />
                               )}
                             </div>
@@ -1089,7 +1139,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
                                 mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
                               }`}
-                              title="Ubah nama layer"
+                              title="Rename layer"
                             >
                               <Pencil className="w-3 h-3" />
                             </button>
@@ -1100,7 +1150,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 onMoveLayer(layer.id, 'up');
                               }}
                               className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title="Naikkan layer"
+                              title="Move layer up"
                             >
                               <ArrowUp className="w-3 h-3" />
                             </button>
@@ -1111,7 +1161,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 onMoveLayer(layer.id, 'down');
                               }}
                               className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title="Turunkan layer"
+                              title="Move layer down"
                             >
                               <ArrowDown className="w-3 h-3" />
                             </button>
@@ -1122,7 +1172,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 onToggleVisibility(layer.id);
                               }}
                               className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title={layer.visible ? 'Sembunyikan' : 'Tampilkan'}
+                              title={layer.visible ? 'Hide' : 'Show'}
                             >
                               {layer.visible ? (
                                 <Eye className="w-3 h-3" />
@@ -1137,7 +1187,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 onToggleLock(layer.id);
                               }}
                               className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title={layer.locked ? 'Buka kunci' : 'Kunci layer'}
+                              title={layer.locked ? 'Unlock' : 'Lock layer'}
                             >
                               {layer.locked ? (
                                 <Lock className="w-3 h-3 text-[#F59E0B]" />
@@ -1154,7 +1204,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
                                 mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
                               }`}
-                              title="Duplikat"
+                              title="Duplicate"
                             >
                               <Copy className="w-3 h-3" />
                             </button>
@@ -1167,7 +1217,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               className={`p-1 text-[#637061] hover:text-[#EF4444] cursor-pointer ${
                                 mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
                               }`}
-                              title="Hapus"
+                              title="Delete"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>

@@ -9,15 +9,15 @@ export interface PreparedImage {
 export function compressImageFile(file: File): Promise<PreparedImage> {
   return new Promise((resolve, reject) => {
     if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
-      reject(new Error('Format foto harus PNG, JPG, atau WebP.'));
+      reject(new Error('Photo format must be PNG, JPG, or WebP.'));
       return;
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onerror = () => reject(new Error('Failed to read image file.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('File gambar tidak valid.'));
+      img.onerror = () => reject(new Error('Invalid image file.'));
       img.onload = () => {
         let w = img.naturalWidth;
         let h = img.naturalHeight;
@@ -32,7 +32,7 @@ export function compressImageFile(file: File): Promise<PreparedImage> {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          reject(new Error('Browser gagal memproses kanvas gambar.'));
+          reject(new Error('Browser failed to process the image canvas.'));
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
@@ -65,15 +65,15 @@ const ELEMENT_MAX_DATA_URL_LEN = 1_400_000; // safely fits within max 7 x 220KB 
 export function compressElementForCloud(file: File): Promise<PreparedElementImage> {
   return new Promise((resolve, reject) => {
     if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
-      reject(new Error('Format elemen harus PNG, JPG, atau WebP.'));
+      reject(new Error('Element format must be PNG, JPG, or WebP.'));
       return;
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file elemen.'));
+    reader.onerror = () => reject(new Error('Failed to read element file.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('File elemen tidak valid.'));
+      img.onerror = () => reject(new Error('Invalid element file.'));
       img.onload = () => {
         let w = img.naturalWidth;
         let h = img.naturalHeight;
@@ -93,7 +93,7 @@ export function compressElementForCloud(file: File): Promise<PreparedElementImag
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
-          if (!ctx) throw new Error('Browser gagal memproses kanvas elemen.');
+          if (!ctx) throw new Error('Browser failed to process the element canvas.');
           ctx.drawImage(img, 0, 0, width, height);
           return canvas.toDataURL(mime, quality);
         };
@@ -121,7 +121,7 @@ export function compressElementForCloud(file: File): Promise<PreparedElementImag
           }
 
           if (dataUrl.length > ELEMENT_MAX_DATA_URL_LEN) {
-            reject(new Error('Ukuran gambar terlalu besar untuk disimpan. Coba gunakan file lebih kecil.'));
+            reject(new Error('Image is too large to save. Please try a smaller file.'));
             return;
           }
 
@@ -141,7 +141,7 @@ export function loadHtmlImage(src: string): Promise<HTMLImageElement> {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`Gagal memuat gambar: ${src}`));
+    img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
     img.src = src;
   });
 }
@@ -152,15 +152,15 @@ const BRAND_LOGO_MAX_LEN = 220_000;
 export function compressBrandLogo(file: File): Promise<PreparedElementImage> {
   return new Promise((resolve, reject) => {
     if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type)) {
-      reject(new Error('Logo harus berformat PNG, JPG, atau WebP.'));
+      reject(new Error('Logo format must be PNG, JPG, or WebP.'));
       return;
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file logo.'));
+    reader.onerror = () => reject(new Error('Failed to read logo file.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('File logo tidak valid.'));
+      img.onerror = () => reject(new Error('Invalid logo file.'));
       img.onload = () => {
         let w = img.naturalWidth;
         let h = img.naturalHeight;
@@ -175,7 +175,7 @@ export function compressBrandLogo(file: File): Promise<PreparedElementImage> {
           c.width = width;
           c.height = height;
           const ctx = c.getContext('2d');
-          if (!ctx) throw new Error('Browser gagal memproses kanvas logo.');
+          if (!ctx) throw new Error('Browser failed to process the logo canvas.');
           ctx.drawImage(img, 0, 0, width, height);
           return c.toDataURL(mime, q);
         };
@@ -195,7 +195,7 @@ export function compressBrandLogo(file: File): Promise<PreparedElementImage> {
             dataUrl = render(w, h, mimeType, 0.78);
           }
           if (dataUrl.length > BRAND_LOGO_MAX_LEN) {
-            reject(new Error('Ukuran logo terlalu besar. Gunakan PNG/WebP yang lebih ringkas.'));
+            reject(new Error('Logo file is too large. Please use a smaller PNG or WebP.'));
             return;
           }
           resolve({ dataUrl, mimeType, naturalWidth: w, naturalHeight: h });

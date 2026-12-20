@@ -112,7 +112,7 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                   Slide {idx + 1}
                 </span>
                 <span className="text-[9px] font-mono tabular-nums text-[#637061]">
-                  {slide.layers.length} layer
+                  {slide.layers.length} {slide.layers.length === 1 ? 'layer' : 'layers'}
                 </span>
               </div>
 
@@ -127,8 +127,8 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                     }}
                     disabled={idx === 0}
                     className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer"
-                    title="Geser kiri"
-                    aria-label="Geser slide ke kiri"
+                    title="Move left"
+                    aria-label="Move slide left"
                   >
                     <ChevronLeft className="w-3 h-3" />
                   </button>
@@ -140,8 +140,8 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                     }}
                     disabled={idx === slides.length - 1}
                     className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer"
-                    title="Geser kanan"
-                    aria-label="Geser slide ke kanan"
+                    title="Move right"
+                    aria-label="Move slide right"
                   >
                     <ChevronRight className="w-3 h-3" />
                   </button>
@@ -152,8 +152,8 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                       onDuplicateSlide(slide.id);
                     }}
                     className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
-                    title="Duplikat slide"
-                    aria-label="Duplikat slide"
+                    title="Duplicate slide"
+                    aria-label="Duplicate slide"
                   >
                     <Copy className="w-3 h-3" />
                   </button>
@@ -165,8 +165,8 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                         onDeleteSlide(slide.id);
                       }}
                       className="p-0.5 text-[#98A695] hover:text-[#EF4444] cursor-pointer"
-                      title="Hapus slide"
-                      aria-label="Hapus slide"
+                      title="Delete slide"
+                      aria-label="Delete slide"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -181,10 +181,10 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
           type="button"
           onClick={onAddSlide}
           className="h-[40px] lg:h-[46px] px-2.5 lg:px-3 rounded-lg border border-dashed border-[#313B31] hover:border-[#84CC16] bg-[#131713]/70 hover:bg-[#84CC16]/10 text-[#98A695] hover:text-[#A3E635] flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-          title="Tambah slide baru"
+          title="Add new slide"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Slide Baru</span>
+          <span className="hidden sm:inline">New Slide</span>
         </button>
 
         {onOpenGrid && (
@@ -192,8 +192,8 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
             type="button"
             onClick={onOpenGrid}
             className="h-[40px] lg:h-[46px] px-2.5 lg:px-3 rounded-lg border border-[#242C24] hover:border-[#84CC16]/70 bg-[#131713] hover:bg-[#1A1F1A] text-[#CBD5C8] hover:text-[#A3E635] flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Lihat semua slide dalam grid"
-            aria-label="Pratinjau grid semua slide"
+            title="View all slides in a grid"
+            aria-label="Preview all slides grid"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Grid</span>

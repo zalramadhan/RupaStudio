@@ -53,6 +53,12 @@ import {
   parseKerningPairs,
 } from '../lib/textMetrics';
 import {
+  getExtrudeVector,
+  interpolateExtrudeColor,
+  isTextEffect3DActive,
+  normalizeTextEffect3D,
+} from '../lib/textEffects';
+import {
   isBlurConfigActive,
   makeBlurPinId,
   normalizeBlurConfig,
@@ -578,36 +584,155 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               const sx = layer.textScaleX ?? 1;
               const sy = layer.textScaleY ?? 1;
               const baselineShift = layer.baselineShift ?? 0;
-              let dist = 0;
+              const has3D = isTextEffect3DActive(layer);
+              const fx3d = has3D ? normalizeTextEffect3D(layer.effect3d) : null;
+              const extrudeVec =
+                fx3d && fx3d.depth > 0 ? getExtrudeVector(fx3d.depth, fx3d.angle) : null;
 
-              for (let i = 0; i < chars.length; i++) {
-                const ch = chars[i];
-                const gw = glyphWidths[i];
-                const adv = advances[i];
-                const charCenter = dist + gw / 2;
-                const ratio =
-                  curvedTextGeometry.totalLen > 0
-                    ? charCenter / curvedTextGeometry.totalLen
-                    : 0.5;
-
-                const theta = positive
-                  ? -Math.PI / 2 - effectiveArcRad / 2 + ratio * effectiveArcRad
-                  : Math.PI / 2 + effectiveArcRad / 2 - ratio * effectiveArcRad;
-
-                const px = cx + Math.cos(theta) * radius;
-                const py = cy + Math.sin(theta) * radius;
-                const rot = positive ? theta + Math.PI / 2 : theta - Math.PI / 2;
-
+              const drawCurvedPass = (
+                offsetX: number,
+                offsetY: number,
+                opts: {
+                  fillColor?: string | CanvasGradient | null;
+                  strokeColor?: string | null;
+                  strokeW?: number;
+                  shadowColor?: string;
+                  shadowBlur?: number;
+                  shadowOffsetX?: number;
+                  shadowOffsetY?: number;
+                }
+              ) => {
                 rawCtx.save();
-                rawCtx.translate(px, py);
-                rawCtx.rotate(rot);
-                if (baselineShift) rawCtx.translate(0, -baselineShift);
-                if (sx !== 1 || sy !== 1) rawCtx.scale(sx, sy);
-                if (layer.strokeWidth > 0) rawCtx.strokeText(ch, 0, 0);
-                rawCtx.fillText(ch, 0, 0);
-                rawCtx.restore();
+                rawCtx.translate(offsetX, offsetY);
+                if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+                  rawCtx.shadowColor = opts.shadowColor;
+                  rawCtx.shadowBlur = opts.shadowBlur ?? 0;
+                  rawCtx.shadowOffsetX = opts.shadowOffsetX ?? 0;
+                  rawCtx.shadowOffsetY = opts.shadowOffsetY ?? 0;
+                } else {
+                  rawCtx.shadowColor = 'transparent';
+                  rawCtx.shadowBlur = 0;
+                  rawCtx.shadowOffsetX = 0;
+                  rawCtx.shadowOffsetY = 0;
+                }
+                if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+                  rawCtx.strokeStyle = opts.strokeColor;
+                  rawCtx.lineWidth = opts.strokeW ?? 0;
+                }
+                if (opts.fillColor) {
+                  rawCtx.fillStyle = opts.fillColor;
+                }
 
-                dist += adv;
+                let dist = 0;
+                for (let i = 0; i < chars.length; i++) {
+                  const ch = chars[i];
+                  const gw = glyphWidths[i];
+                  const adv = advances[i];
+                  const charCenter = dist + gw / 2;
+                  const ratio =
+                    curvedTextGeometry.totalLen > 0
+                      ? charCenter / curvedTextGeometry.totalLen
+                      : 0.5;
+
+                  const theta = positive
+                    ? -Math.PI / 2 - effectiveArcRad / 2 + ratio * effectiveArcRad
+                    : Math.PI / 2 + effectiveArcRad / 2 - ratio * effectiveArcRad;
+
+                  const px = cx + Math.cos(theta) * radius;
+                  const py = cy + Math.sin(theta) * radius;
+                  const rot = positive ? theta + Math.PI / 2 : theta - Math.PI / 2;
+
+                  rawCtx.save();
+                  rawCtx.translate(px, py);
+                  rawCtx.rotate(rot);
+                  if (baselineShift) rawCtx.translate(0, -baselineShift);
+                  if (sx !== 1 || sy !== 1) rawCtx.scale(sx, sy);
+                  if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+                    rawCtx.strokeText(ch, 0, 0);
+                  }
+                  if (opts.fillColor) {
+                    rawCtx.fillText(ch, 0, 0);
+                  }
+                  rawCtx.restore();
+
+                  dist += adv;
+                }
+                rawCtx.restore();
+              };
+
+              if (has3D && fx3d) {
+                rawCtx.miterLimit = 2;
+                const outerTotalW = layer.strokeWidth + fx3d.outerStrokeWidth;
+                const backShadow = layer.shadowEnabled
+                  ? {
+                      shadowColor: layer.shadowColor || '#000000',
+                      shadowBlur: layer.shadowBlur ?? 16,
+                      shadowOffsetX: layer.shadowOffsetX ?? 0,
+                      shadowOffsetY: layer.shadowOffsetY ?? 6,
+                    }
+                  : {};
+
+                // 1. Outer outline pass spanning extrusion depth
+                if (fx3d.outerStrokeWidth > 0) {
+                  const oSteps = extrudeVec ? Math.max(1, extrudeVec.steps) : 0;
+                  for (let s = oSteps; s >= 0; s--) {
+                    const frac = oSteps > 0 ? s / oSteps : 0;
+                    const ox = extrudeVec ? extrudeVec.totalDx * frac : 0;
+                    const oy = extrudeVec ? extrudeVec.totalDy * frac : 0;
+                    drawCurvedPass(ox, oy, {
+                      strokeColor: fx3d.outerStrokeColor,
+                      strokeW: outerTotalW,
+                      fillColor: fx3d.outerStrokeColor,
+                      ...(s === oSteps ? backShadow : {}),
+                    });
+                  }
+                }
+
+                // 2. Neon glow pass behind front face
+                if (fx3d.neonEnabled && fx3d.neonBlur > 0) {
+                  drawCurvedPass(0, 0, {
+                    strokeColor: fx3d.neonColor,
+                    strokeW: Math.max(2, layer.strokeWidth),
+                    fillColor: fx3d.hollow ? null : fx3d.neonColor,
+                    shadowColor: fx3d.neonColor,
+                    shadowBlur: fx3d.neonBlur,
+                  });
+                }
+
+                // 3. 3D Extrude steps (back to front)
+                if (extrudeVec && extrudeVec.steps > 0) {
+                  for (let s = extrudeVec.steps; s >= 1; s--) {
+                    const frac = s / extrudeVec.steps;
+                    const col = interpolateExtrudeColor(
+                      fx3d.extrudeColor,
+                      fx3d.extrudeEndColor || undefined,
+                      frac
+                    );
+                    drawCurvedPass(extrudeVec.totalDx * frac, extrudeVec.totalDy * frac, {
+                      fillColor: col,
+                      strokeColor: layer.strokeWidth > 0 ? col : null,
+                      strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                      ...(fx3d.outerStrokeWidth <= 0 && s === extrudeVec.steps ? backShadow : {}),
+                    });
+                  }
+                }
+
+                // 4. Front face stroke + optional solid/hollow fill
+                drawCurvedPass(0, 0, {
+                  strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+                  strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                  fillColor: fx3d.hollow ? null : fillStyle,
+                });
+              } else {
+                drawCurvedPass(0, 0, {
+                  strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+                  strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                  fillColor: fillStyle,
+                  shadowColor: layer.shadowEnabled ? layer.shadowColor || '#000000' : undefined,
+                  shadowBlur: layer.shadowEnabled ? (layer.shadowBlur ?? 16) : 0,
+                  shadowOffsetX: layer.shadowEnabled ? (layer.shadowOffsetX ?? 0) : 0,
+                  shadowOffsetY: layer.shadowEnabled ? (layer.shadowOffsetY ?? 6) : 0,
+                });
               }
               rawCtx.restore();
             }}
@@ -673,39 +798,169 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
 
               const unscaledBoxW = layer.width / sx;
               rawCtx.scale(sx, sy);
+              rawCtx.miterLimit = 2;
 
-              advancedLayout.lines.forEach((line, lineIdx) => {
-                const baseY = lineIdx * advancedLayout.lineHeightPx - baselineShift / sy;
-                let cursorX = 0;
-                if (layer.textAlign === 'center') {
-                  cursorX = (unscaledBoxW - line.width) / 2;
-                } else if (layer.textAlign === 'right') {
-                  cursorX = unscaledBoxW - line.width;
-                }
-                const startX = cursorX;
+              const has3D = isTextEffect3DActive(layer);
+              const fx3d = has3D ? normalizeTextEffect3D(layer.effect3d) : null;
+              const extrudeVec =
+                fx3d && fx3d.depth > 0 ? getExtrudeVector(fx3d.depth, fx3d.angle) : null;
 
-                for (let i = 0; i < line.chars.length; i++) {
-                  const ch = line.chars[i];
-                  if (layer.strokeWidth > 0) rawCtx.strokeText(ch, cursorX, baseY);
-                  rawCtx.fillText(ch, cursorX, baseY);
-                  cursorX += line.advances[i];
+              const drawLinesPass = (
+                offsetX: number,
+                offsetY: number,
+                opts: {
+                  fillColor?: string | CanvasGradient | null;
+                  strokeColor?: string | null;
+                  strokeW?: number;
+                  shadowColor?: string;
+                  shadowBlur?: number;
+                  shadowOffsetX?: number;
+                  shadowOffsetY?: number;
+                  drawDeco?: boolean;
+                }
+              ) => {
+                rawCtx.save();
+                rawCtx.translate(offsetX / sx, offsetY / sy);
+                if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+                  rawCtx.shadowColor = opts.shadowColor;
+                  rawCtx.shadowBlur = opts.shadowBlur ?? 0;
+                  rawCtx.shadowOffsetX = opts.shadowOffsetX ?? 0;
+                  rawCtx.shadowOffsetY = opts.shadowOffsetY ?? 0;
+                } else {
+                  rawCtx.shadowColor = 'transparent';
+                  rawCtx.shadowBlur = 0;
+                  rawCtx.shadowOffsetX = 0;
+                  rawCtx.shadowOffsetY = 0;
+                }
+                if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+                  rawCtx.strokeStyle = opts.strokeColor;
+                  rawCtx.lineWidth = opts.strokeW ?? 0;
+                }
+                if (opts.fillColor) {
+                  rawCtx.fillStyle = opts.fillColor;
                 }
 
-                if (decoration !== 'none' && line.width > 1) {
-                  rawCtx.save();
-                  rawCtx.strokeStyle = fillStyle;
-                  rawCtx.lineWidth = Math.max(1.5, layer.fontSize * 0.065);
-                  const decY =
-                    decoration === 'underline'
-                      ? baseY + layer.fontSize * 1.06
-                      : baseY + layer.fontSize * 0.56;
-                  rawCtx.beginPath();
-                  rawCtx.moveTo(startX, decY);
-                  rawCtx.lineTo(startX + line.width, decY);
-                  rawCtx.stroke();
-                  rawCtx.restore();
+                advancedLayout.lines.forEach((line, lineIdx) => {
+                  const baseY = lineIdx * advancedLayout.lineHeightPx - baselineShift / sy;
+                  let cursorX = 0;
+                  if (layer.textAlign === 'center') {
+                    cursorX = (unscaledBoxW - line.width) / 2;
+                  } else if (layer.textAlign === 'right') {
+                    cursorX = unscaledBoxW - line.width;
+                  }
+                  const startX = cursorX;
+
+                  for (let i = 0; i < line.chars.length; i++) {
+                    const ch = line.chars[i];
+                    if (opts.strokeColor && (opts.strokeW ?? 0) > 0) {
+                      rawCtx.strokeText(ch, cursorX, baseY);
+                    }
+                    if (opts.fillColor) {
+                      rawCtx.fillText(ch, cursorX, baseY);
+                    }
+                    cursorX += line.advances[i];
+                  }
+
+                  if (opts.drawDeco && decoration !== 'none' && line.width > 1 && opts.fillColor) {
+                    rawCtx.save();
+                    rawCtx.strokeStyle = opts.fillColor;
+                    rawCtx.lineWidth = Math.max(1.5, layer.fontSize * 0.065);
+                    const decY =
+                      decoration === 'underline'
+                        ? baseY + layer.fontSize * 1.06
+                        : baseY + layer.fontSize * 0.56;
+                    rawCtx.beginPath();
+                    rawCtx.moveTo(startX, decY);
+                    rawCtx.lineTo(startX + line.width, decY);
+                    rawCtx.stroke();
+                    rawCtx.restore();
+                  }
+                });
+                rawCtx.restore();
+              };
+
+              if (has3D && fx3d) {
+                const outerTotalW = layer.strokeWidth + fx3d.outerStrokeWidth;
+                const backShadow = layer.shadowEnabled
+                  ? {
+                      shadowColor: layer.shadowColor || '#000000',
+                      shadowBlur: layer.shadowBlur ?? 16,
+                      shadowOffsetX: layer.shadowOffsetX ?? 0,
+                      shadowOffsetY: layer.shadowOffsetY ?? 6,
+                    }
+                  : {};
+
+                // 1. Seamless Outer Outline spanning full extrusion depth
+                if (fx3d.outerStrokeWidth > 0) {
+                  const oSteps = extrudeVec ? Math.max(1, extrudeVec.steps) : 0;
+                  for (let s = oSteps; s >= 0; s--) {
+                    const frac = oSteps > 0 ? s / oSteps : 0;
+                    const ox = extrudeVec ? extrudeVec.totalDx * frac : 0;
+                    const oy = extrudeVec ? extrudeVec.totalDy * frac : 0;
+                    drawLinesPass(ox, oy, {
+                      strokeColor: fx3d.outerStrokeColor,
+                      strokeW: outerTotalW,
+                      fillColor: fx3d.outerStrokeColor,
+                      ...(s === oSteps ? backShadow : {}),
+                    });
+                  }
                 }
-              });
+
+                // 2. Layered Neon Glow behind front face
+                if (fx3d.neonEnabled && fx3d.neonBlur > 0) {
+                  drawLinesPass(0, 0, {
+                    strokeColor: fx3d.neonColor,
+                    strokeW: Math.max(2, layer.strokeWidth),
+                    fillColor: fx3d.hollow ? null : fx3d.neonColor,
+                    shadowColor: fx3d.neonColor,
+                    shadowBlur: fx3d.neonBlur * 1.15,
+                  });
+                  drawLinesPass(0, 0, {
+                    strokeColor: fx3d.neonColor,
+                    strokeW: Math.max(1.5, layer.strokeWidth * 0.7),
+                    fillColor: fx3d.hollow ? null : fx3d.neonColor,
+                    shadowColor: fx3d.neonColor,
+                    shadowBlur: fx3d.neonBlur * 0.45,
+                  });
+                }
+
+                // 3. 3D Extrusion steps (back -> front with color interpolation)
+                if (extrudeVec && extrudeVec.steps > 0) {
+                  for (let s = extrudeVec.steps; s >= 1; s--) {
+                    const frac = s / extrudeVec.steps;
+                    const col = interpolateExtrudeColor(
+                      fx3d.extrudeColor,
+                      fx3d.extrudeEndColor || undefined,
+                      frac
+                    );
+                    drawLinesPass(extrudeVec.totalDx * frac, extrudeVec.totalDy * frac, {
+                      fillColor: col,
+                      strokeColor: layer.strokeWidth > 0 ? col : null,
+                      strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                      ...(fx3d.outerStrokeWidth <= 0 && s === extrudeVec.steps ? backShadow : {}),
+                    });
+                  }
+                }
+
+                // 4. Front Face Stroke + Solid/Hollow Fill
+                drawLinesPass(0, 0, {
+                  strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+                  strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                  fillColor: fx3d.hollow ? null : fillStyle,
+                  drawDeco: !fx3d.hollow,
+                });
+              } else {
+                drawLinesPass(0, 0, {
+                  strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+                  strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+                  fillColor: fillStyle,
+                  shadowColor: layer.shadowEnabled ? layer.shadowColor || '#000000' : undefined,
+                  shadowBlur: layer.shadowEnabled ? (layer.shadowBlur ?? 16) : 0,
+                  shadowOffsetX: layer.shadowEnabled ? (layer.shadowOffsetX ?? 0) : 0,
+                  shadowOffsetY: layer.shadowEnabled ? (layer.shadowOffsetY ?? 6) : 0,
+                  drawDeco: true,
+                });
+              }
 
               rawCtx.restore();
             }}
@@ -1122,7 +1377,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
           style={{ height: '14%' }}
         >
           <span className="text-[10px] font-mono text-amber-200 bg-black/55 px-1.5 py-0.5 rounded-sm">
-            Header / Profil (14%)
+            Header / Profile (14%)
           </span>
         </div>
         <div
@@ -1130,7 +1385,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
           style={{ top: '42%', height: '38%', width: '15%' }}
         >
           <span className="text-[9px] font-mono text-amber-200 bg-black/55 px-1 py-0.5 rounded-sm -rotate-90 whitespace-nowrap">
-            Ikon
+            Icons
           </span>
         </div>
         <div
@@ -1161,7 +1416,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
           style={{ right: '2%', bottom: '4%', width: '16%', height: '14%' }}
         >
           <span className="text-[10px] font-mono text-amber-100 bg-black/60 px-1 py-0.5 rounded-sm">
-            Durasi
+            Duration
           </span>
         </div>
       </div>
@@ -1176,7 +1431,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
           style={{ left: '11%', right: '11%' }}
         >
           <span className="text-[10px] font-mono text-emerald-200 bg-black/55 px-1.5 py-0.5 rounded-sm">
-            Area Aman Mobile
+            Mobile Safe Zone
           </span>
         </div>
       </div>
@@ -1190,7 +1445,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
         style={{ inset: '6%' }}
       >
         <span className="absolute -top-4 left-0 text-[9px] font-mono text-emerald-300 bg-black/55 px-1 py-0.5 rounded-sm">
-          Margin Aman 6%
+          Safe Margin 6%
         </span>
       </div>
       <div className="absolute inset-y-0 left-1/2 w-px border-l border-dashed border-white/20" />
@@ -1468,10 +1723,10 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
       >
         <span className="text-[10px] font-medium text-[#A3E635]">
           {cfg.mode === 'field'
-            ? 'Field Blur · Klik foto untuk tambah titik'
+            ? 'Field Blur · Click photo to add a pin'
             : cfg.mode === 'radial'
-              ? 'Radial Blur · Geser titik pusat'
-              : 'Tilt-Shift · Geser garis fokus'}
+              ? 'Radial Blur · Drag center point'
+              : 'Tilt-Shift · Drag focus band'}
         </span>
         <button
           type="button"
@@ -1479,7 +1734,7 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
           className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-[10px] font-semibold cursor-pointer"
         >
           <Check className="w-2.5 h-2.5" />
-          Selesai
+          Done
         </button>
       </div>
 
@@ -1528,7 +1783,7 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
                     ? 'bg-[#0A0D07]/85 border-[#A3E635] text-[#A3E635]'
                     : 'bg-[#131713]/85 border-white/90 text-white'
                 } ${isSelected ? 'scale-110 ring-2 ring-[#84CC16]/50' : ''}`}
-                title={`Pin ${idx + 1}: ${isFocus ? 'Fokus (0px)' : `Blur ${Math.round(pin.blur)}px`}`}
+                title={`Pin ${idx + 1}: ${isFocus ? 'Focus (0px)' : `Blur ${Math.round(pin.blur)}px`}`}
               >
                 <span className="text-[9px] font-mono font-bold tabular-nums leading-none">
                   {Math.round(pin.blur)}
@@ -1556,7 +1811,7 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
               dragStateRef.current = { kind: 'radial', moved: false };
             }}
             className="relative w-7 h-7 rounded-full bg-[#0A0D07]/90 border-2 border-[#A3E635] flex items-center justify-center shadow-lg cursor-grab active:cursor-grabbing"
-            title="Geser pusat radial blur"
+            title="Drag radial blur center"
           >
             <span className="w-2 h-2 rounded-full bg-[#A3E635]" />
           </button>
@@ -1610,7 +1865,7 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
                   dragStateRef.current = { kind: 'tilt', moved: false };
                 }}
                 className="pointer-events-auto absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-[#0A0D07]/90 border-2 border-[#A3E635] flex items-center justify-center shadow-lg cursor-grab active:cursor-grabbing"
-                title="Geser posisi garis fokus"
+                title="Drag focus band position"
               >
                 <span className="w-2 h-2 rounded-full bg-[#A3E635]" />
               </button>
@@ -1777,7 +2032,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const renderStageDataUrl = useCallback(
       async ({ format, quality, scale = 1, transparentBg = false }: ExportRenderOptions) => {
         const stage = stageRef.current;
-        if (!stage) throw new Error('Kanvas belum siap untuk export.');
+        if (!stage) throw new Error('Canvas is not ready for export.');
 
         const fontFamilies = layers
           .filter((l): l is TextLayer => l.type === 'text' && l.visible)
@@ -1878,7 +2133,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         setEditingTextId(null);
         return;
       }
-      const nextText = editingDraft.length > 0 ? editingDraft : 'Teks';
+      const nextText = editingDraft.length > 0 ? editingDraft : 'Text';
       const patch: Partial<TextLayer> = {};
       if (nextText !== editingLayer.text) {
         patch.text = nextText;
@@ -2089,7 +2344,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           <div className="pointer-events-none absolute inset-4 z-40 rounded-xl border-2 border-dashed border-[#84CC16] bg-[#84CC16]/10 flex flex-col items-center justify-center gap-2 backdrop-blur-[2px]">
             <Upload className="w-8 h-8 text-[#A3E635]" />
             <p className="text-sm font-medium text-white">
-              Lepaskan foto untuk menambahkannya ke kanvas
+              Drop photos to add them to the canvas
             </p>
           </div>
         )}
@@ -2616,7 +2871,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 />
                 <div className="pointer-events-none mt-1 flex items-center justify-end gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-[#101310]/90 border border-[#242C24] text-[9px] font-mono text-[#98A695]">
-                    Ctrl+Enter simpan · Esc batal
+                    Ctrl+Enter save · Esc cancel
                   </span>
                 </div>
               </div>
@@ -2631,10 +2886,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   className="text-sm sm:text-base font-semibold text-[#F3F6F1]"
                   style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
                 >
-                  Mulai desain baru
+                  Start a new design
                 </h2>
                 <p className="mt-1 text-xs text-[#98A695] leading-relaxed">
-                  Pilih foto, tambah teks Google Fonts, atau terapkan template siap pakai.
+                  Upload a photo, add Google Fonts text, or pick a ready-made template.
                 </p>
                 <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -2643,7 +2898,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0A0D07] bg-[#84CC16] hover:bg-[#A3E635] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    Foto
+                    Photo
                   </button>
                   <button
                     type="button"
@@ -2651,7 +2906,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#F3F6F1] bg-[#1E251E] hover:bg-[#273027] border border-[#2A332A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <LayoutTemplate className="w-3.5 h-3.5" />
-                    Template
+                    Templates
                   </button>
                   <button
                     type="button"
@@ -2659,7 +2914,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#F3F6F1] bg-[#1E251E] hover:bg-[#273027] border border-[#2A332A] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Type className="w-3.5 h-3.5" />
-                    Teks
+                    Text
                   </button>
                 </div>
               </div>
@@ -2678,7 +2933,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 ? 'bg-[#84CC16]/20 text-[#A3E635]'
                 : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
             }`}
-            title="Tampilkan garis grid"
+            title="Show grid lines"
             aria-label="Toggle grid"
           >
             <Grid3X3 className="w-3.5 h-3.5" />
@@ -2691,7 +2946,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 ? 'bg-[#84CC16]/20 text-[#A3E635]'
                 : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
             }`}
-            title="Area aman sosial media"
+            title="Social media safe zones"
             aria-label="Toggle safe zone"
           >
             <Frame className="w-3.5 h-3.5" />
@@ -2701,8 +2956,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             type="button"
             onClick={() => onZoomChange(Math.max(0.14, Math.round((zoom - 0.1) * 100) / 100))}
             className="p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
-            title="Perkecil"
-            aria-label="Perkecil zoom"
+            title="Zoom out"
+            aria-label="Zoom out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
@@ -2710,7 +2965,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             type="button"
             onClick={onFitZoom}
             className="px-1.5 py-1 rounded-md text-[11px] font-mono tabular-nums text-[#E4EBE1] hover:bg-[#1E251E] cursor-pointer"
-            title="Pas di layar"
+            title="Fit to screen"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -2718,8 +2973,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             type="button"
             onClick={() => onZoomChange(Math.min(2.5, Math.round((zoom + 0.1) * 100) / 100))}
             className="p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
-            title="Perbesar"
-            aria-label="Perbesar zoom"
+            title="Zoom in"
+            aria-label="Zoom in"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
@@ -2727,7 +2982,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             type="button"
             onClick={onFitZoom}
             className="hidden sm:inline-flex p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
-            title="Pas di layar"
+            title="Fit to screen"
             aria-label="Fit zoom"
           >
             <Maximize className="w-3.5 h-3.5" />

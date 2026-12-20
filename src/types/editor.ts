@@ -118,6 +118,32 @@ export interface TextLayer extends BaseLayer {
   textScaleY?: number; // 0.5 to 2.0
   baselineShift?: number; // -40 to 40 px
   autoFitBox?: boolean; // tight bounding box fitted to text content
+  effect3d?: TextEffect3D;
+}
+
+export type TextEffectPresetId =
+  | 'none'
+  | 'outline3d'
+  | 'retro'
+  | 'pop'
+  | 'neon'
+  | 'hollow'
+  | 'isometric'
+  | 'custom';
+
+export interface TextEffect3D {
+  enabled: boolean;
+  presetId?: TextEffectPresetId;
+  depth: number; // 0 to 60 px
+  angle: number; // 0 to 360 deg
+  extrudeColor: string;
+  extrudeEndColor?: string;
+  outerStrokeWidth: number; // 0 to 32 px
+  outerStrokeColor: string;
+  hollow: boolean;
+  neonEnabled: boolean;
+  neonColor: string;
+  neonBlur: number; // 0 to 60 px
 }
 
 export interface SavedElement {

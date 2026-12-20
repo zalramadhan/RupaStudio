@@ -32,7 +32,7 @@ interface ProjectsModalProps {
 
 function formatDate(ms: number): string {
   try {
-    return new Intl.DateTimeFormat('id-ID', {
+    return new Intl.DateTimeFormat('en-US', {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -106,24 +106,24 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
               style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
             >
               <FolderOpen className="w-4 h-4 text-[#A3E635]" />
-              Galeri Proyek
+              Projects Gallery
             </h2>
             <p className="text-[11px] text-[#98A695] mt-0.5 flex items-center gap-1.5">
               {cloudConnected ? (
                 <>
                   <Cloud className="w-3 h-3 text-[#A3E635]" />
-                  <span>Tersinkron ke cloud Google Anda</span>
+                  <span>Synced to your Google cloud</span>
                 </>
               ) : (
                 <>
                   <HardDrive className="w-3 h-3" />
-                  <span>Tersimpan lokal di browser</span>
+                  <span>Saved locally in browser</span>
                   <button
                     type="button"
                     onClick={onSignInGoogle}
                     className="text-[#A3E635] font-semibold hover:underline ml-1 cursor-pointer"
                   >
-                    Masuk Google
+                    Sign in with Google
                   </button>
                 </>
               )}
@@ -140,7 +140,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
               className="h-8 px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#E3E9E0] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Baru
+              New
             </button>
             {activeProjectId && (
               <button
@@ -149,7 +149,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                 onClick={() => onSaveCurrent(true)}
                 className="h-8 px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-50 text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5 cursor-pointer"
               >
-                Simpan Salinan
+                Save Copy
               </button>
             )}
             <button
@@ -163,13 +163,13 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
               ) : (
                 <Save className="w-3.5 h-3.5" />
               )}
-              {activeProjectId ? 'Simpan' : 'Simpan Proyek'}
+              {activeProjectId ? 'Save' : 'Save Project'}
             </button>
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 text-[#98A695] hover:text-[#F3F6F1] rounded-md hover:bg-[#1A1F1A] cursor-pointer"
-              aria-label="Tutup galeri proyek"
+              aria-label="Close projects gallery"
             >
               <X className="w-4 h-4" />
             </button>
@@ -179,11 +179,11 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
         {/* Active project bar */}
         <div className="px-5 py-2 bg-[#0E110E] border-b border-[#242C24] flex items-center justify-between gap-2 text-[11px] shrink-0">
           <span className="text-[#98A695] truncate">
-            Proyek aktif:{' '}
+            Active project:{' '}
             <span className="text-[#F3F6F1] font-medium">{activeTitle}</span>
           </span>
           <span className="font-mono tabular-nums text-[#637061] shrink-0">
-            {projects.length} tersimpan
+            {projects.length} saved
           </span>
         </div>
 
@@ -192,13 +192,13 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-[#98A695]">
               <Loader2 className="w-5 h-5 animate-spin text-[#A3E635]" />
-              Memuat proyek tersimpan...
+              Loading saved projects...
             </div>
           ) : projects.length === 0 ? (
             <div className="py-14 px-6 rounded-xl border border-dashed border-[#242C24] bg-[#090B09]/60 text-center space-y-2">
-              <p className="text-sm font-medium text-[#F3F6F1]">Belum ada proyek tersimpan</p>
+              <p className="text-sm font-medium text-[#F3F6F1]">No saved projects yet</p>
               <p className="text-xs text-[#637061] max-w-sm mx-auto leading-relaxed">
-                Klik <span className="text-[#A3E635] font-medium">Simpan Proyek</span> untuk menyimpan semua slide dan gambar desain Anda agar bisa dibuka kembali kapan saja.
+                Click <span className="text-[#A3E635] font-medium">Save Project</span> to save all slides and images so you can reopen them anytime.
               </p>
             </div>
           ) : (
@@ -245,7 +245,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                         </div>
                       )}
                       <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono tabular-nums text-[#E3E9E0]">
-                        {prj.slideCount} slide
+                        {prj.slideCount} {prj.slideCount === 1 ? 'slide' : 'slides'}
                       </span>
                     </button>
 
@@ -270,7 +270,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                           <button
                             type="submit"
                             className="p-1 text-[#A3E635] cursor-pointer"
-                            aria-label="Simpan nama"
+                            aria-label="Save name"
                           >
                             <Check className="w-3.5 h-3.5" />
                           </button>
@@ -288,7 +288,7 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                                 setEditTitle(prj.title);
                               }}
                               className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title="Ubah nama proyek"
+                              title="Rename project"
                             >
                               <Pencil className="w-3 h-3" />
                             </button>
@@ -307,9 +307,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
                                   ? 'bg-[#7F1D1D] text-white font-medium'
                                   : 'text-[#637061] hover:text-[#FCA5A5]'
                               }`}
-                              title={isConfirming ? 'Klik lagi untuk hapus permanen' : 'Hapus proyek'}
+                              title={isConfirming ? 'Click again to delete permanently' : 'Delete project'}
                             >
-                              {isConfirming ? 'Hapus?' : <Trash2 className="w-3 h-3" />}
+                              {isConfirming ? 'Delete?' : <Trash2 className="w-3 h-3" />}
                             </button>
                           </div>
                         </div>

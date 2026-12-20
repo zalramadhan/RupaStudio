@@ -67,6 +67,7 @@ import {
   type AlignAction,
 } from './lib/layoutUtils';
 import { fitTextLayerBox } from './lib/textMetrics';
+import { TEXT_EFFECT_PRESET_MAP } from './lib/textEffects';
 import { VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
@@ -207,17 +208,17 @@ const MOBILE_NAV_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'template', label: 'Template', icon: LayoutTemplate },
-  { id: 'text', label: 'Teks', icon: Type },
-  { id: 'photo', label: 'Foto', icon: ImageIcon },
-  { id: 'elements', label: 'Elemen', icon: Shapes },
-  { id: 'size', label: 'Ukuran', icon: Maximize2 },
-  { id: 'layers', label: 'Layer', icon: Layers },
-  { id: 'inspector', label: 'Properti', icon: SlidersHorizontal },
+  { id: 'template', label: 'Templates', icon: LayoutTemplate },
+  { id: 'text', label: 'Text', icon: Type },
+  { id: 'photo', label: 'Photos', icon: ImageIcon },
+  { id: 'elements', label: 'Elements', icon: Shapes },
+  { id: 'size', label: 'Size', icon: Maximize2 },
+  { id: 'layers', label: 'Layers', icon: Layers },
+  { id: 'inspector', label: 'Properties', icon: SlidersHorizontal },
 ];
 
 export default function App() {
-  const [title, setTitle] = useState('Desain Tanpa Judul');
+  const [title, setTitle] = useState('Untitled Design');
   const [slides, setSlides] = useState<Slide[]>([INITIAL_SLIDE]);
   const [activeSlideId, setActiveSlideId] = useState<string>(INITIAL_SLIDE.id);
   const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
@@ -322,7 +323,7 @@ export default function App() {
       })
       .catch(() => {
         if (!active) return;
-        showToast('Katalog font sedang menggunakan koleksi cadangan.', 'error');
+        showToast('Font catalog is using the fallback collection.', 'error');
       })
       .finally(() => {
         if (active) setFontsLoading(false);
@@ -341,14 +342,14 @@ export default function App() {
         if (draft && draft.slides.length > 0) {
           const targetSlide =
             draft.slides.find((s) => s.id === draft.activeSlideId) || draft.slides[0];
-          setTitle(draft.title || 'Desain Tanpa Judul');
+          setTitle(draft.title || 'Untitled Design');
           setSlides(draft.slides);
           setActiveSlideId(targetSlide.id);
           setZoom(computeFitZoom(targetSlide.canvas.width, targetSlide.canvas.height, true));
           const hasContent = draft.slides.some((s) => s.layers.length > 0);
           if (hasContent) {
-            setDraftSavedLabel('Draf browser dipulihkan');
-            showToast('Draf terakhir dipulihkan dari browser.');
+            setDraftSavedLabel('Browser draft restored');
+            showToast('Latest draft restored from browser.');
           }
         }
       })
@@ -428,7 +429,7 @@ export default function App() {
               fetchCloudElements(user.uid),
             ]);
             if (active) {
-              showToast('Koleksi lokal berhasil disinkronkan ke cloud.');
+              showToast('Local library synced to the cloud.');
             }
           }
         }
@@ -451,7 +452,7 @@ export default function App() {
         }
       } catch {
         if (active) {
-          showToast('Gagal memuat koleksi cloud. Menampilkan data lokal.', 'error');
+          showToast('Failed to load cloud library. Showing local data.', 'error');
         }
       } finally {
         if (active) {
@@ -471,11 +472,11 @@ export default function App() {
     setAuthBusy(true);
     try {
       await signInWithGoogle();
-      showToast('Berhasil masuk dengan akun Google.');
+      showToast('Signed in with Google.');
     } catch (err) {
       const msg = (err as Error)?.message || '';
       if (!msg.includes('popup-closed-by-user')) {
-        showToast('Gagal masuk Google. Silakan coba lagi.', 'error');
+        showToast('Google sign-in failed. Please try again.', 'error');
       }
     } finally {
       setAuthBusy(false);
@@ -486,9 +487,9 @@ export default function App() {
     setAuthBusy(true);
     try {
       await signOutUser();
-      showToast('Anda keluar dari sinkronisasi cloud.');
+      showToast('Signed out of cloud sync.');
     } catch {
-      showToast('Gagal keluar dari akun.', 'error');
+      showToast('Failed to sign out.', 'error');
     } finally {
       setAuthBusy(false);
     }
@@ -508,7 +509,7 @@ export default function App() {
         const now = new Date();
         const hh = String(now.getHours()).padStart(2, '0');
         const mm = String(now.getMinutes()).padStart(2, '0');
-        setDraftSavedLabel(`Tersimpan lokal ${hh}:${mm}`);
+        setDraftSavedLabel(`Saved locally ${hh}:${mm}`);
       });
     }, 800);
     return () => clearTimeout(timer);
@@ -665,7 +666,7 @@ export default function App() {
     setSelectedLayerIds([]);
     setUndoStack([]);
     setRedoStack([]);
-    showToast(`Slide ${slidesRef.current.length + 1} ditambahkan.`);
+    showToast(`Slide ${slidesRef.current.length + 1} added.`);
   }, [canvas, showToast]);
 
   const handleDuplicateSlide = useCallback(
@@ -679,7 +680,7 @@ export default function App() {
       }));
       const copy: Slide = {
         id: `slide-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-        name: `${source.name} (Salinan)`,
+        name: `${source.name} (Copy)`,
         canvas: {
           ...source.canvas,
           backgroundGradient: { ...source.canvas.backgroundGradient },
@@ -695,7 +696,7 @@ export default function App() {
       setSelectedLayerIds([]);
       setUndoStack([]);
       setRedoStack([]);
-      showToast(`Slide ${idx + 1} diduplikasi.`);
+      showToast(`Slide ${idx + 1} duplicated.`);
     },
     [showToast]
   );
@@ -714,7 +715,7 @@ export default function App() {
         setUndoStack([]);
         setRedoStack([]);
       }
-      showToast('Slide dihapus.');
+      showToast('Slide deleted.');
     },
     [showToast]
   );
@@ -804,13 +805,13 @@ export default function App() {
     setSelectedLayerIds([]);
     setUndoStack([]);
     setRedoStack([]);
-    setTitle('Desain Tanpa Judul');
+    setTitle('Untitled Design');
     setMobileSheet(null);
     userZoomedRef.current = false;
     setZoom(computeFitZoom(INITIAL_CANVAS.width, INITIAL_CANVAS.height, desktopDrawerOpen));
     setDraftSavedLabel(null);
     await clearDraft();
-    showToast('Kanvas baru siap digunakan.');
+    showToast('New canvas is ready.');
   }, [desktopDrawerOpen, showToast]);
 
   // -------------------------------------------------------------------------
@@ -850,8 +851,8 @@ export default function App() {
       handleUpdateCanvas({ presetId, width, height });
       showToast(
         changed && autoScaleOnResize && layersRef.current.length > 0
-          ? `Kanvas & layer diskalakan ke ${width} × ${height} px.`
-          : `Ukuran kanvas diubah ke ${width} × ${height} px.`
+          ? `Canvas & layers scaled to ${width} × ${height} px.`
+          : `Canvas resized to ${width} × ${height} px.`
       );
     },
     [autoScaleOnResize, canvas.height, canvas.width, handleUpdateCanvas, pushUndo, setActiveLayers, showToast]
@@ -989,7 +990,7 @@ export default function App() {
       const copy: CanvasLayer = {
         ...source,
         id: makeLayerId(source.type === 'text' ? 'txt' : source.type === 'image' ? 'img' : 'shp'),
-        name: `${source.name} (Salinan)`,
+        name: `${source.name} (Copy)`,
         x: Math.round(source.x + 24),
         y: Math.round(source.y + 24),
         locked: false,
@@ -1008,7 +1009,7 @@ export default function App() {
     const copies: CanvasLayer[] = sources.map((source) => ({
       ...source,
       id: makeLayerId(source.type === 'text' ? 'txt' : source.type === 'image' ? 'img' : 'shp'),
-      name: `${source.name} (Salinan)`,
+      name: `${source.name} (Copy)`,
       x: Math.round(source.x + 24),
       y: Math.round(source.y + 24),
       locked: false,
@@ -1109,7 +1110,7 @@ export default function App() {
         },
       }))
     );
-    showToast(`Latar diterapkan ke semua ${slidesRef.current.length} slide.`);
+    showToast(`Background applied to all ${slidesRef.current.length} slides.`);
   }, [canvas.backgroundColor, canvas.backgroundGradient, showToast]);
 
   const handleRenameLayer = useCallback(
@@ -1129,7 +1130,7 @@ export default function App() {
     setActiveLayers((prev) =>
       prev.map((l) => (idSet.has(l.id) ? ({ ...l, groupId: newGroupId } as CanvasLayer) : l))
     );
-    showToast(`${selectedLayerIds.length} layer digabungkan ke grup.`);
+    showToast(`${selectedLayerIds.length} layers grouped.`);
   }, [pushUndo, selectedLayerIds, setActiveLayers, showToast]);
 
   const handleUngroupSelected = useCallback(() => {
@@ -1151,7 +1152,7 @@ export default function App() {
         return l;
       })
     );
-    showToast('Grup layer dipisahkan.');
+    showToast('Layer group ungrouped.');
   }, [pushUndo, selectedLayerIds, setActiveLayers, showToast]);
 
   const handleCopyLayers = useCallback(() => {
@@ -1161,7 +1162,7 @@ export default function App() {
       .map((l) => ({ ...l } as CanvasLayer));
     if (items.length === 0) return;
     setClipboardLayers(items);
-    showToast(items.length > 1 ? `${items.length} layer disalin.` : 'Layer disalin.');
+    showToast(items.length > 1 ? `${items.length} layers copied.` : 'Layer copied.');
   }, [selectedLayerIds, showToast]);
 
   const handleCutLayers = useCallback(() => {
@@ -1172,7 +1173,7 @@ export default function App() {
     if (items.length === 0) return;
     setClipboardLayers(items);
     handleDeleteSelected();
-    showToast(items.length > 1 ? `${items.length} layer dipotong.` : 'Layer dipotong.');
+    showToast(items.length > 1 ? `${items.length} layers cut.` : 'Layer cut.');
   }, [handleDeleteSelected, selectedLayerIds, showToast]);
 
   const handlePasteLayers = useCallback(() => {
@@ -1199,7 +1200,7 @@ export default function App() {
     });
     setActiveLayers((prev) => [...prev, ...pasted]);
     handleSelectLayers(pasted.map((l) => l.id));
-    showToast(pasted.length > 1 ? `${pasted.length} layer ditempel.` : 'Layer ditempel.');
+    showToast(pasted.length > 1 ? `${pasted.length} layers pasted.` : 'Layer pasted.');
   }, [clipboardLayers, handleSelectLayers, pushUndo, setActiveLayers, showToast]);
 
   // Saved Projects (Cloud + Local IndexedDB)
@@ -1229,7 +1230,7 @@ export default function App() {
         const existingMeta = projects.find((p) => p.id === targetId);
         const projectObj: SavedProject = {
           id: targetId,
-          title: title.trim() || 'Desain Tanpa Judul',
+          title: title.trim() || 'Untitled Design',
           slideCount: slidesRef.current.length,
           width: slidesRef.current[0].canvas.width,
           height: slidesRef.current[0].canvas.height,
@@ -1255,11 +1256,11 @@ export default function App() {
         setProjects((prev) => [meta, ...prev.filter((p) => p.id !== meta.id)]);
         showToast(
           authUser
-            ? `Proyek “${meta.title}” disimpan ke cloud.`
-            : `Proyek “${meta.title}” disimpan lokal.`
+            ? `Project “${meta.title}” saved to cloud.`
+            : `Project “${meta.title}” saved locally.`
         );
       } catch (err) {
-        showToast((err as Error).message || 'Gagal menyimpan proyek.', 'error');
+        showToast((err as Error).message || 'Failed to save project.', 'error');
       } finally {
         setProjectsSaving(false);
       }
@@ -1279,12 +1280,12 @@ export default function App() {
           loaded = await loadLocalProject(id);
         }
         if (!loaded || loaded.slides.length === 0) {
-          showToast('Proyek tidak ditemukan.', 'error');
+          showToast('Project not found.', 'error');
           return;
         }
         const targetSlide =
           loaded.slides.find((s) => s.id === loaded!.activeSlideId) || loaded.slides[0];
-        setTitle(loaded.title || 'Desain Tanpa Judul');
+        setTitle(loaded.title || 'Untitled Design');
         setSlides(loaded.slides);
         setActiveSlideId(targetSlide.id);
         setActiveProjectId(loaded.id);
@@ -1294,9 +1295,9 @@ export default function App() {
         userZoomedRef.current = false;
         setZoom(computeFitZoom(targetSlide.canvas.width, targetSlide.canvas.height, desktopDrawerOpen));
         setProjectsOpen(false);
-        showToast(`Proyek “${loaded.title}” dibuka.`);
+        showToast(`Opened project “${loaded.title}”.`);
       } catch (err) {
-        showToast((err as Error).message || 'Gagal membuka proyek.', 'error');
+        showToast((err as Error).message || 'Failed to open project.', 'error');
       } finally {
         setProjectsLoading(false);
       }
@@ -1306,7 +1307,7 @@ export default function App() {
 
   const handleRenameProject = useCallback(
     async (id: string, nextTitle: string) => {
-      const clean = nextTitle.trim().slice(0, 80) || 'Desain Tanpa Judul';
+      const clean = nextTitle.trim().slice(0, 80) || 'Untitled Design';
       try {
         if (authUser) {
           await renameCloudProject(authUser.uid, id, clean);
@@ -1319,9 +1320,9 @@ export default function App() {
           prev.map((p) => (p.id === id ? { ...p, title: clean, updatedAt: Date.now() } : p))
         );
         if (activeProjectId === id) setTitle(clean);
-        showToast('Nama proyek diperbarui.');
+        showToast('Project name updated.');
       } catch {
-        showToast('Gagal mengubah nama proyek.', 'error');
+        showToast('Failed to rename project.', 'error');
       }
     },
     [activeProjectId, authUser, showToast]
@@ -1336,9 +1337,9 @@ export default function App() {
         await deleteLocalProject(id);
         setProjects((prev) => prev.filter((p) => p.id !== id));
         if (activeProjectId === id) setActiveProjectId(null);
-        showToast('Proyek dihapus.');
+        showToast('Project deleted.');
       } catch {
-        showToast('Gagal menghapus proyek.', 'error');
+        showToast('Failed to delete project.', 'error');
       }
     },
     [activeProjectId, authUser, showToast]
@@ -1355,7 +1356,7 @@ export default function App() {
       }
       await saveLocalBrandKit(saved);
       setBrandKit(saved);
-      showToast(authUser ? 'Brand Kit disimpan ke cloud.' : 'Brand Kit disimpan lokal.');
+      showToast(authUser ? 'Brand Kit saved to cloud.' : 'Brand Kit saved locally.');
     },
     [authUser, showToast]
   );
@@ -1365,11 +1366,11 @@ export default function App() {
       const clean = hex.trim().toUpperCase();
       if (!/^#[0-9A-F]{6}$/.test(clean)) return;
       if (brandKit.colors.includes(clean)) {
-        showToast(`${clean} sudah ada di Brand Kit.`);
+        showToast(`${clean} is already in Brand Kit.`);
         return;
       }
       if (brandKit.colors.length >= 24) {
-        showToast('Maksimal 24 warna di Brand Kit.', 'error');
+        showToast('Maximum of 24 colors in Brand Kit.', 'error');
         return;
       }
       const nextKit: BrandKit = {
@@ -1382,7 +1383,7 @@ export default function App() {
       if (authUser) {
         void saveCloudBrandKit(authUser.uid, nextKit).catch(() => {});
       }
-      showToast(`Warna ${clean} disimpan ke Brand Kit.`);
+      showToast(`Color ${clean} saved to Brand Kit.`);
     },
     [authUser, brandKit, showToast]
   );
@@ -1397,7 +1398,7 @@ export default function App() {
       const imgLayer: ImageLayer = {
         id: makeLayerId('img'),
         type: 'image',
-        name: name || 'Logo Brand',
+        name: name || 'Brand Logo',
         src: logoSrc,
         naturalWidth,
         naturalHeight,
@@ -1428,7 +1429,7 @@ export default function App() {
       setActiveLayers((prev) => [...prev, imgLayer]);
       handleSelectLayers([imgLayer.id]);
       setBrandKitOpen(false);
-      showToast('Logo brand ditambahkan ke kanvas.');
+      showToast('Brand logo added to canvas.');
     },
     [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
@@ -1455,37 +1456,37 @@ export default function App() {
         }
       > = {
         heading: {
-          name: 'Judul Utama',
-          text: 'Judul Utama Anda',
+          name: 'Headline',
+          text: 'Your Main Headline',
           fontFamily: 'Plus Jakarta Sans',
           size: 76,
           weight: 700,
         },
         subheading: {
-          name: 'Subjudul',
-          text: 'Subjudul yang mendukung pesan',
+          name: 'Subheading',
+          text: 'A supporting subheading for your message',
           fontFamily: 'DM Sans',
           size: 42,
           weight: 500,
         },
         body: {
-          name: 'Paragraf',
-          text: 'Tulis cerita atau informasi singkat di sini dengan jelas dan rapi.',
+          name: 'Body Text',
+          text: 'Write a short, clear story or description right here.',
           fontFamily: 'DM Sans',
           size: 30,
           weight: 400,
         },
         kicker: {
-          name: 'Label Kecil',
-          text: 'LABEL · EDISI 2026',
+          name: 'Kicker Label',
+          text: 'LABEL · EDITION 2026',
           fontFamily: 'JetBrains Mono',
           size: 22,
           weight: 600,
           tracking: 2,
         },
         quote: {
-          name: 'Kutipan',
-          text: '“Kesederhanaan adalah bentuk tertinggi dari ketajaman.”',
+          name: 'Quote',
+          text: '“Simplicity is the highest form of clarity.”',
           fontFamily: 'Playfair Display',
           size: 54,
           weight: 500,
@@ -1547,6 +1548,68 @@ export default function App() {
     [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
+  // Add Hero Text with 3D Outline Effect Preset
+  const handleAddTextEffectPreset = useCallback(
+    async (presetId: string) => {
+      const preset = TEXT_EFFECT_PRESET_MAP[presetId];
+      if (!preset) return;
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const fontFamily = preset.fontFamily || 'Plus Jakarta Sans';
+      await loadGoogleFont(fontFamily, fontsMap.get(fontFamily));
+
+      const w = Math.round(canvas.width * 0.78);
+      const fontSize = Math.max(24, Math.round(112 * scale));
+      const layer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: preset.name,
+        x: Math.round((canvas.width - w) / 2),
+        y: Math.round(canvas.height * 0.38),
+        width: w,
+        height: Math.round(fontSize * 1.4),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: preset.previewText,
+        fontFamily,
+        fontSize,
+        fontWeight: preset.fontWeight ?? 800,
+        fontStyle: 'normal',
+        textAlign: 'center',
+        lineHeight: 1.15,
+        letterSpacing: preset.id === 'retro' || preset.id === 'hollow' ? 2 : 0,
+        fill: preset.fill,
+        textTransform: 'uppercase',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: false,
+        shadowColor: '#000000',
+        shadowBlur: 18,
+        shadowOffsetX: 0,
+        shadowOffsetY: 8,
+        shadowOpacity: 0.5,
+        stroke: preset.stroke,
+        strokeWidth: preset.strokeWidth,
+        curveAngle: 0,
+        autoFitBox: true,
+        effect3d: { ...preset.effect3d },
+      };
+      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
+      layer.width = fitted.width;
+      layer.height = fitted.height;
+      layer.x = Math.round((canvas.width - fitted.width) / 2);
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
   // Apply Text Layout Template
   const handleApplyTemplate = useCallback(
     async (template: TextTemplate, replaceExisting: boolean) => {
@@ -1587,7 +1650,7 @@ export default function App() {
       const firstText = newLayers.find((l) => l.type === 'text');
       if (firstText) handleSelectLayers([firstText.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
-      showToast(`Template “${template.name}” diterapkan.`);
+      showToast(`Template “${template.name}” applied.`);
     },
     [canvas, fontsMap, handleSelectLayers, handleUpdateCanvas, pushUndo, setActiveLayers, showToast]
   );
@@ -1614,8 +1677,8 @@ export default function App() {
       setActiveTab('template');
       showToast(
         authUser
-          ? `Template “${saved.name}” disimpan ke cloud.`
-          : `Template “${saved.name}” disimpan lokal.`
+          ? `Template “${saved.name}” saved to cloud.`
+          : `Template “${saved.name}” saved locally.`
       );
     },
     [authUser, canvas, showToast]
@@ -1629,9 +1692,9 @@ export default function App() {
         }
         await deleteCustomTemplateLocal(id);
         setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
-        showToast('Template kustom dihapus.');
+        showToast('Custom template deleted.');
       } catch {
-        showToast('Gagal menghapus template kustom.', 'error');
+        showToast('Failed to delete custom template.', 'error');
       }
     },
     [authUser, showToast]
@@ -1647,7 +1710,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type: 'rect',
-          name: 'Overlay Gelap',
+          name: 'Dark Overlay',
           x: 0,
           y: 0,
           width: canvas.width,
@@ -1666,7 +1729,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type: 'line',
-          name: 'Garis',
+          name: 'Line',
           x: Math.round((canvas.width - w) / 2),
           y: Math.round(canvas.height / 2),
           width: w,
@@ -1686,7 +1749,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type: 'arrow',
-          name: 'Panah',
+          name: 'Arrow',
           x: Math.round((canvas.width - w) / 2),
           y: Math.round((canvas.height - h) / 2),
           width: w,
@@ -1705,7 +1768,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type: 'star',
-          name: 'Bintang',
+          name: 'Star',
           x: Math.round((canvas.width - size) / 2),
           y: Math.round((canvas.height - size) / 2),
           width: size,
@@ -1724,7 +1787,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type: 'badge',
-          name: 'Badge Promo',
+          name: 'Promo Badge',
           x: Math.round((canvas.width - size) / 2),
           y: Math.round((canvas.height - size) / 2),
           width: size,
@@ -1743,7 +1806,7 @@ export default function App() {
         layer = {
           id: makeLayerId('shp'),
           type,
-          name: type === 'circle' ? 'Lingkaran' : 'Persegi',
+          name: type === 'circle' ? 'Circle' : 'Rectangle',
           x: Math.round((canvas.width - size) / 2),
           y: Math.round((canvas.height - size) / 2),
           width: size,
@@ -1820,7 +1883,7 @@ export default function App() {
           const imgLayer: ImageLayer = {
             id: makeLayerId('img'),
             type: 'image',
-            name: file.name.replace(/\.[^/.]+$/, '') || 'Foto',
+            name: file.name.replace(/\.[^/.]+$/, '') || 'Photo',
             src: prepared.dataUrl,
             naturalWidth: prepared.naturalWidth,
             naturalHeight: prepared.naturalHeight,
@@ -1854,10 +1917,10 @@ export default function App() {
         }
         if (window.innerWidth < 1024) setMobileSheet(null);
         showToast(
-          list.length > 1 ? `${list.length} foto berhasil ditambahkan.` : 'Foto berhasil ditambahkan.'
+          list.length > 1 ? `${list.length} photos added.` : 'Photo added.'
         );
       } catch (err) {
-        showToast((err as Error).message || 'Gagal membuka foto.', 'error');
+        showToast((err as Error).message || 'Failed to open photo.', 'error');
       } finally {
         setUploadingPhoto(false);
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1879,7 +1942,7 @@ export default function App() {
           const prepared = await compressElementForCloud(file);
           const draftItem: SavedElement = {
             id: `el-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-            name: (file.name.replace(/\.[^/.]+$/, '') || 'Elemen').slice(0, 80),
+            name: (file.name.replace(/\.[^/.]+$/, '') || 'Element').slice(0, 80),
             src: prepared.dataUrl,
             mimeType: prepared.mimeType,
             naturalWidth: prepared.naturalWidth,
@@ -1898,11 +1961,11 @@ export default function App() {
         setSavedElements((prev) => [...added.reverse(), ...prev]);
         showToast(
           added.length > 1
-            ? `${added.length} elemen disimpan${authUser ? ' ke cloud.' : ' lokal.'}`
-            : `Elemen “${added[0].name}” disimpan${authUser ? ' ke cloud.' : ' lokal.'}`
+            ? `${added.length} elements saved${authUser ? ' to cloud.' : ' locally.'}`
+            : `Element “${added[0].name}” saved${authUser ? ' to cloud.' : ' locally.'}`
         );
       } catch (err) {
-        showToast((err as Error).message || 'Gagal menyimpan elemen.', 'error');
+        showToast((err as Error).message || 'Failed to save element.', 'error');
       } finally {
         setUploadingElement(false);
         if (elementInputRef.current) elementInputRef.current.value = '';
@@ -1953,7 +2016,7 @@ export default function App() {
       setActiveLayers((prev) => [...prev, imgLayer]);
       handleSelectLayers([imgLayer.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
-      showToast(`Elemen “${el.name}” ditambahkan.`);
+      showToast(`Element “${el.name}” added.`);
     },
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
@@ -1966,9 +2029,9 @@ export default function App() {
         }
         await deleteElementItem(id);
         setSavedElements((prev) => prev.filter((item) => item.id !== id));
-        showToast('Elemen dihapus dari koleksi.');
+        showToast('Element removed from library.');
       } catch {
-        showToast('Gagal menghapus elemen.', 'error');
+        showToast('Failed to delete element.', 'error');
       }
     },
     [authUser, showToast]
@@ -2010,7 +2073,7 @@ export default function App() {
       setActiveLayers((prev) => [imgLayer, ...prev]);
       handleSelectLayers([imgLayer.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
-      showToast(`Foto “${photo.title}” ditambahkan ke kanvas.`);
+      showToast(`Photo “${photo.title}” added to canvas.`);
     },
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
@@ -2048,7 +2111,7 @@ export default function App() {
       { format, quality, scale, transparentBg, scope }: ExportOptions,
       onProgress?: (current: number, total: number) => void
     ) => {
-      if (!stageHandleRef.current) throw new Error('Kanvas belum siap.');
+      if (!stageHandleRef.current) throw new Error('Canvas is not ready.');
       const safeName =
         title
           .toLowerCase()
@@ -2079,7 +2142,7 @@ export default function App() {
             canvas.height
           );
           pdf.save(`${safeName}.pdf`);
-          showToast('Desain berhasil diunduh sebagai PDF.');
+          showToast('Design downloaded as PDF.');
           return;
         }
 
@@ -2094,7 +2157,7 @@ export default function App() {
           dataUrl,
           `${safeName}${suffix}-${canvas.width * scale}x${canvas.height * scale}.${ext}`
         );
-        showToast(`Desain berhasil diunduh (${ext.toUpperCase()} ${scale}×).`);
+        showToast(`Design downloaded (${ext.toUpperCase()} ${scale}×).`);
         return;
       }
 
@@ -2126,7 +2189,7 @@ export default function App() {
         const url = URL.createObjectURL(zipBlob);
         triggerDownload(url, `${safeName}-${allSlides.length}-slide.zip`);
         setTimeout(() => URL.revokeObjectURL(url), 3000);
-        showToast(`${allSlides.length} slide berhasil dikemas dalam ZIP.`);
+        showToast(`${allSlides.length} slides packaged into ZIP.`);
         return;
       }
 
@@ -2169,7 +2232,7 @@ export default function App() {
         }
         setActiveSlideId(originalSlideId);
         pdf.save(`${safeName}-${allSlides.length}-slide.pdf`);
-        showToast(`Carousel ${allSlides.length} slide diunduh sebagai PDF.`);
+        showToast(`${allSlides.length}-slide carousel downloaded as PDF.`);
         return;
       }
 
@@ -2193,7 +2256,7 @@ export default function App() {
         await new Promise<void>((resolve) => setTimeout(resolve, 180));
       }
       setActiveSlideId(originalSlideId);
-      showToast(`${allSlides.length} slide berhasil diunduh (${ext.toUpperCase()}).`);
+      showToast(`${allSlides.length} slides downloaded (${ext.toUpperCase()}).`);
     },
     [activeSlideIndex, canvas.width, canvas.height, showToast, title]
   );
@@ -2201,9 +2264,9 @@ export default function App() {
   // Copy active slide as PNG to clipboard
   const handleCopyImage = useCallback(
     async ({ scale, transparentBg }: Omit<ExportOptions, 'scope'>) => {
-      if (!stageHandleRef.current) throw new Error('Kanvas belum siap.');
+      if (!stageHandleRef.current) throw new Error('Canvas is not ready.');
       if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
-        throw new Error('Browser ini tidak mendukung salin gambar ke clipboard.');
+        throw new Error('This browser does not support copying images to clipboard.');
       }
       const blob = await stageHandleRef.current.exportToBlob({
         format: 'png',
@@ -2212,7 +2275,7 @@ export default function App() {
         transparentBg,
       });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      showToast('Gambar slide berhasil disalin ke clipboard.');
+      showToast('Slide image copied to clipboard.');
     },
     [showToast]
   );
@@ -2421,7 +2484,7 @@ export default function App() {
             value={title}
             maxLength={80}
             onChange={(e) => setTitle(e.target.value)}
-            aria-label="Judul desain"
+            aria-label="Design title"
             className="hidden sm:block w-36 md:w-52 lg:w-64 h-8 px-2 rounded-md bg-transparent hover:bg-[#1A1F1A] focus:bg-[#1A1F1A] border border-transparent focus:border-[#313B31] text-xs font-medium text-[#E3E9E0] outline-none truncate select-text"
           />
         </div>
@@ -2433,8 +2496,8 @@ export default function App() {
             onClick={handleUndo}
             disabled={undoStack.length === 0}
             className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
-            title="Urungkan (Ctrl+Z)"
-            aria-label="Urungkan"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
           >
             <Undo2 className="w-4 h-4" />
           </button>
@@ -2443,8 +2506,8 @@ export default function App() {
             onClick={handleRedo}
             disabled={redoStack.length === 0}
             className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
-            title="Ulangi (Ctrl+Shift+Z)"
-            aria-label="Ulangi"
+            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
           >
             <Redo2 className="w-4 h-4" />
           </button>
@@ -2458,13 +2521,13 @@ export default function App() {
               onClick={() => setTopMenuOpen((prev) => !prev)}
               aria-expanded={topMenuOpen}
               aria-haspopup="menu"
-              aria-label="Menu lainnya"
+              aria-label="More options"
               className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 topMenuOpen
                   ? 'bg-[#1E251E] border-[#84CC16]/60 text-[#A3E635]'
                   : 'bg-[#1A1F1A] hover:bg-[#222922] border-[#242C24] text-[#E3E9E0]'
               }`}
-              title="Menu lainnya"
+              title="More options"
             >
               <MoreHorizontal className="w-4 h-4" />
               <span className="hidden sm:inline">Menu</span>
@@ -2489,7 +2552,7 @@ export default function App() {
                   className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5 text-[#A3E635]" />
-                  <span>Proyek Tersimpan</span>
+                  <span>Saved Projects</span>
                 </button>
                 <button
                   type="button"
@@ -2513,7 +2576,7 @@ export default function App() {
                   className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center gap-2.5 transition-colors cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 text-[#98A695]" />
-                  <span>Kanvas Baru</span>
+                  <span>New Canvas</span>
                 </button>
                 <button
                   type="button"
@@ -2526,17 +2589,17 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <LayoutGrid className="w-3.5 h-3.5 text-[#A3E635]" />
-                    Pratinjau Grid Slide
+                    Slide Grid Preview
                   </span>
                   <span className="text-[10px] font-mono tabular-nums text-[#637061]">
                     {slides.length}
                   </span>
                 </button>
 
-                {/* Section 2: Tampilan (Desktop) */}
+                {/* Section 2: View (Desktop) */}
                 <div className="hidden lg:block my-1.5 border-t border-[#242C24]" />
                 <div className="hidden lg:block px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
-                  Tampilan
+                  View
                 </div>
                 <button
                   type="button"
@@ -2546,7 +2609,7 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <PanelLeft className="w-3.5 h-3.5 text-[#98A695]" />
-                    Panel Kiri
+                    Left Panel
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="text-[10px] font-mono text-[#637061]">Ctrl+\</span>
@@ -2561,7 +2624,7 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <PanelRight className="w-3.5 h-3.5 text-[#98A695]" />
-                    Panel Kanan
+                    Right Panel
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="text-[10px] font-mono text-[#637061]">Ctrl+⇧+\</span>
@@ -2581,17 +2644,17 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Maximize2 className="w-3.5 h-3.5 text-[#98A695]" />
-                    Ukuran Kanvas
+                    Canvas Size
                   </span>
                   <span className="text-[10px] font-mono tabular-nums text-[#637061]">
                     {canvas.width}×{canvas.height}
                   </span>
                 </button>
 
-                {/* Section 3: Panduan Kanvas */}
+                {/* Section 3: Canvas Guides */}
                 <div className="my-1.5 border-t border-[#242C24]" />
                 <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
-                  Panduan Kanvas
+                  Canvas Guides
                 </div>
                 <button
                   type="button"
@@ -2601,7 +2664,7 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Grid3X3 className="w-3.5 h-3.5 text-[#98A695]" />
-                    Grid Presisi
+                    Precision Grid
                   </span>
                   {showGrid && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
                 </button>
@@ -2628,17 +2691,17 @@ export default function App() {
                 >
                   <span className="inline-flex items-center gap-2.5">
                     <Maximize className="w-3.5 h-3.5 text-[#98A695]" />
-                    Zoom Pas di Layar
+                    Fit to Screen
                   </span>
                   <span className="text-[10px] font-mono tabular-nums text-[#637061]">
                     {Math.round(zoom * 100)}%
                   </span>
                 </button>
 
-                {/* Section 4: Akun */}
+                {/* Section 4: Account */}
                 <div className="my-1.5 border-t border-[#242C24]" />
                 <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#637061]">
-                  Akun
+                  Account
                 </div>
                 {authUser ? (
                   <div className="px-3 py-1.5 flex items-center justify-between gap-2">
@@ -2646,7 +2709,7 @@ export default function App() {
                       {authUser.photoURL ? (
                         <img
                           src={authUser.photoURL}
-                          alt={authUser.displayName || 'Akun'}
+                          alt={authUser.displayName || 'Account'}
                           referrerPolicy="no-referrer"
                           className="w-6 h-6 rounded-full object-cover shrink-0"
                         />
@@ -2657,7 +2720,7 @@ export default function App() {
                       )}
                       <div className="min-w-0">
                         <div className="text-xs font-medium text-[#E3E9E0] truncate">
-                          {authUser.displayName || 'Akun Google'}
+                          {authUser.displayName || 'Google Account'}
                         </div>
                         <div className="text-[10px] text-[#637061] truncate">
                           {authUser.email}
@@ -2672,8 +2735,8 @@ export default function App() {
                       }}
                       disabled={authBusy}
                       className="p-1.5 rounded-md text-[#98A695] hover:text-[#FCA5A5] hover:bg-[#2A1619] disabled:opacity-50 cursor-pointer shrink-0"
-                      title="Keluar dari sinkronisasi cloud"
-                      aria-label="Keluar"
+                      title="Sign out of cloud sync"
+                      aria-label="Sign out"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                     </button>
@@ -2690,7 +2753,7 @@ export default function App() {
                     className="w-full px-3 py-2 text-xs font-medium text-[#A3E635] hover:bg-[#1A1F1A] disabled:opacity-50 flex items-center gap-2.5 transition-colors cursor-pointer"
                   >
                     <LogIn className="w-3.5 h-3.5" />
-                    <span>Masuk dengan Google</span>
+                    <span>Sign in with Google</span>
                   </button>
                 )}
               </div>
@@ -2748,6 +2811,7 @@ export default function App() {
             onDeleteCustomTemplate={handleDeleteCustomTemplate}
             onSignInGoogle={handleSignInGoogle}
             onAddTextPreset={handleAddTextPreset}
+            onAddTextEffectPreset={handleAddTextEffectPreset}
             onTriggerUpload={() => fileInputRef.current?.click()}
             onTriggerUploadElement={() => elementInputRef.current?.click()}
             onAddSavedElement={handleAddSavedElement}
@@ -2775,8 +2839,8 @@ export default function App() {
             type="button"
             onClick={() => setLeftPanelVisible(true)}
             className="hidden lg:flex fixed left-0 top-1/2 -translate-y-1/2 z-30 h-14 w-5 items-center justify-center rounded-r-lg bg-[#131713]/92 hover:bg-[#1E251E] border border-l-0 border-[#242C24] hover:border-[#84CC16]/60 text-[#98A695] hover:text-[#A3E635] shadow-xl transition-colors cursor-pointer"
-            title="Tampilkan panel kiri (Ctrl+\)"
-            aria-label="Tampilkan panel kiri"
+            title="Show left panel (Ctrl+\)"
+            aria-label="Show left panel"
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
@@ -2848,8 +2912,8 @@ export default function App() {
             type="button"
             onClick={() => setRightPanelVisible(true)}
             className="hidden lg:flex fixed right-0 top-1/2 -translate-y-1/2 z-30 h-14 w-5 items-center justify-center rounded-l-lg bg-[#131713]/92 hover:bg-[#1E251E] border border-r-0 border-[#242C24] hover:border-[#84CC16]/60 text-[#98A695] hover:text-[#A3E635] shadow-xl transition-colors cursor-pointer"
-            title="Tampilkan pengaturan kanvas (Ctrl+Shift+\)"
-            aria-label="Tampilkan pengaturan kanvas"
+            title="Show canvas settings (Ctrl+Shift+\)"
+            aria-label="Show canvas settings"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
@@ -2897,8 +2961,8 @@ export default function App() {
               type="button"
               onClick={() => setMobileSheet(null)}
               className="w-full h-5 shrink-0 flex items-center justify-center bg-[#131713] hover:bg-[#1A1F1A] cursor-pointer"
-              aria-label="Tutup panel bawah"
-              title="Tutup panel"
+              aria-label="Close bottom panel"
+              title="Close panel"
             >
               <span className="w-9 h-1 rounded-full bg-[#3A463A]" />
             </button>
@@ -2940,6 +3004,7 @@ export default function App() {
                   onDeleteCustomTemplate={handleDeleteCustomTemplate}
                   onSignInGoogle={handleSignInGoogle}
                   onAddTextPreset={handleAddTextPreset}
+                  onAddTextEffectPreset={handleAddTextEffectPreset}
                   onTriggerUpload={() => fileInputRef.current?.click()}
                   onTriggerUploadElement={() => elementInputRef.current?.click()}
                   onAddSavedElement={handleAddSavedElement}
@@ -3013,13 +3078,13 @@ export default function App() {
             className="h-8 px-2.5 rounded-lg bg-[#84CC16]/20 text-[#A3E635] text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
-            Properti
+            Properties
           </button>
           <button
             type="button"
             onClick={handleDuplicateSelected}
             className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            title="Duplikat"
+            title="Duplicate"
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
@@ -3028,7 +3093,7 @@ export default function App() {
               type="button"
               onClick={() => handleBringToFront(selectedLayerIds[0])}
               className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-              title="Pindah ke depan"
+              title="Bring to front"
             >
               <ArrowUpToLine className="w-3.5 h-3.5" />
             </button>
@@ -3037,7 +3102,7 @@ export default function App() {
             type="button"
             onClick={handleDeleteSelected}
             className="h-8 px-2 rounded-lg text-[#FCA5A5] hover:bg-[#2A1619] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            title="Hapus"
+            title="Delete"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
