@@ -283,10 +283,22 @@ function renderFieldBlur(
 
       const offset = (y * w + x) * 4;
       const invT = 1 - t;
-      outPx[offset] = d0[offset] * invT + d1[offset] * t;
-      outPx[offset + 1] = d0[offset + 1] * invT + d1[offset + 1] * t;
-      outPx[offset + 2] = d0[offset + 2] * invT + d1[offset + 2] * t;
-      outPx[offset + 3] = d0[offset + 3] * invT + d1[offset + 3] * t;
+      const a0 = d0[offset + 3];
+      const a1 = d1[offset + 3];
+      const outA = a0 * invT + a1 * t;
+      if (outA <= 0.001) {
+        outPx[offset] = 0;
+        outPx[offset + 1] = 0;
+        outPx[offset + 2] = 0;
+        outPx[offset + 3] = 0;
+      } else {
+        const w0 = (a0 * invT) / outA;
+        const w1 = (a1 * t) / outA;
+        outPx[offset] = d0[offset] * w0 + d1[offset] * w1;
+        outPx[offset + 1] = d0[offset + 1] * w0 + d1[offset + 1] * w1;
+        outPx[offset + 2] = d0[offset + 2] * w0 + d1[offset + 2] * w1;
+        outPx[offset + 3] = outA;
+      }
     }
   }
 

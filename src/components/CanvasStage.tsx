@@ -942,11 +942,34 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
         })
       : compCanvas;
 
+    // Preserve exact flat RGB on solid-color text after blur so high-density grain never creates dark edge/shadow halos
+    let cleanBlurCanvas = blurredCanvas;
+    const isFlatSolidText =
+      hasBlur &&
+      !hasGradient &&
+      !fx3d &&
+      !layer.shadowEnabled &&
+      !(layer.strokeWidth > 0) &&
+      typeof layer.fill === 'string';
+    if (isFlatSolidText) {
+      const tintCanvas = document.createElement('canvas');
+      tintCanvas.width = blurredCanvas.width;
+      tintCanvas.height = blurredCanvas.height;
+      const tCtx = tintCanvas.getContext('2d');
+      if (tCtx) {
+        tCtx.drawImage(blurredCanvas, 0, 0);
+        tCtx.globalCompositeOperation = 'source-in';
+        tCtx.fillStyle = layer.fill;
+        tCtx.fillRect(0, 0, tintCanvas.width, tintCanvas.height);
+        cleanBlurCanvas = tintCanvas;
+      }
+    }
+
     // Pass 4: Grain / Dissolve (seeded stochastic alpha dissolve + optional invert)
     const finalCanvas =
       hasGrain && grainFx
-        ? applyGrainDissolveToCanvas(blurredCanvas, grainFx, scale)
-        : blurredCanvas;
+        ? applyGrainDissolveToCanvas(cleanBlurCanvas, grainFx, scale)
+        : cleanBlurCanvas;
 
     return {
       canvas: finalCanvas,

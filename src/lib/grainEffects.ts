@@ -142,8 +142,9 @@ export function applyGrainDissolveToCanvas(
   const t = fx.intensity / 100;
   const d = fx.density / 100;
   const s = (fx.softness ?? 0) / 100;
-  const exponent = 1.65 - d * 1.15;
-  const gain = 0.45 + d * 0.85;
+  // Density >= 50% keeps solid interiors (aNorm = 1) 100% opaque; lower density intentionally erodes cores
+  const exponent = 1.85 - d * 1.3;
+  const gain = d < 0.5 ? 0.35 + (d / 0.5) * 0.65 : 1.0 + ((d - 0.5) / 0.5) * 0.45;
   const seed = fx.seed | 0;
   const invert = fx.invert;
   const duotone = Boolean(fx.duotoneEnabled);
@@ -158,9 +159,9 @@ export function applyGrainDissolveToCanvas(
   const angle = Math.PI / 4 + ((seed % 37) * 0.015);
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-  // Half-width of smooth alpha transition around the threshold
-  const dissolveFeather = s * 0.42;
-  const softFeather = Math.max(0.08, s * 0.58);
+  // Half-width factor for smooth alpha transition (scaled by distance from 0/1 so solid blacks stay pure black)
+  const dissolveFeather = s * 0.5;
+  const softFeather = Math.max(0.08, s * 0.65);
   const halftoneFeather = 0.65 + s * Math.max(1.2, halftoneStep * 0.32);
 
   for (let y = 0; y < h; y++) {
@@ -200,35 +201,44 @@ export function applyGrainDissolveToCanvas(
                   );
           finalA = Math.round(origA * (1 - t) + halftoneA * t);
         } else if (isSoft) {
-          // Fine film grain: dual-frequency smooth value noise + gentle micro-dither
+          // Fine film grain: dissolves soft/blurred alpha cleanly while keeping kept pixels at full color (255)
           const keepProb = aNorm <= 0.004 ? 0 : Math.min(1, Math.pow(aNorm, exponent) * gain);
-          const sx = x * invCell;
-          const nFine = smoothValueNoise(sx * 1.45, sy * 1.45, seed);
-          const nBase = smoothValueNoise(sx * 0.72 + 13.7, sy * 0.72 - 9.3, seed + 7919);
-          const micro = hashCell(x, y, seed + 3571);
-          const blendNoise = nFine * 0.52 + nBase * 0.28 + micro * 0.2;
-          // Higher softness widens the smoothstep falloff for silky matte transitions
-          const alphaFactor =
-            1 - smoothstep(keepProb - softFeather, keepProb + softFeather, blendNoise);
-          const targetA = Math.round(aNorm * 0.35 * 255 + alphaFactor * 255 * 0.65);
-          // Blend against original alpha while subtly modulating grain on interior pixels
-          const grainTex = 0.78 + (blendNoise - 0.5) * 0.44 * (1 - s * 0.35);
-          const modulatedA = Math.round(Math.min(255, targetA * grainTex));
-          finalA = Math.round(origA * (1 - t) + modulatedA * t);
+          if (keepProb >= 0.999) {
+            finalA = Math.round(origA * (1 - t) + 255 * t);
+          } else if (keepProb <= 0.001) {
+            finalA = Math.round(origA * (1 - t));
+          } else {
+            const sx = x * invCell;
+            const nFine = smoothValueNoise(sx * 1.9, sy * 1.9, seed);
+            const micro = hashCell(x, y, seed + 3571);
+            const blendNoise = nFine * 0.58 + micro * 0.42;
+            const span = softFeather * Math.min(keepProb, 1 - keepProb) * 2;
+            const alphaFactor =
+              1 - smoothstep(keepProb - span, keepProb + span, blendNoise);
+            const targetA = Math.round(alphaFactor * 255);
+            finalA = Math.round(origA * (1 - t) + targetA * t);
+          }
         } else {
           // Classic Dissolve with optional softness feathering and decimal cell size
           const keepProb = aNorm <= 0.004 ? 0 : Math.min(1, Math.pow(aNorm, exponent) * gain);
-          const bx = Math.floor(x * invCell);
-          const rnd = hashCell(bx, by, seed);
-          let dissolvedA: number;
-          if (dissolveFeather <= 0.001) {
-            dissolvedA = rnd < keepProb ? 255 : 0;
+          if (keepProb >= 0.999) {
+            finalA = Math.round(origA * (1 - t) + 255 * t);
+          } else if (keepProb <= 0.001) {
+            finalA = Math.round(origA * (1 - t));
           } else {
-            const factor =
-              1 - smoothstep(keepProb - dissolveFeather, keepProb + dissolveFeather, rnd);
-            dissolvedA = Math.round(factor * 255);
+            const bx = Math.floor(x * invCell);
+            const rnd = hashCell(bx, by, seed);
+            let dissolvedA: number;
+            if (dissolveFeather <= 0.001) {
+              dissolvedA = rnd < keepProb ? 255 : 0;
+            } else {
+              const span = dissolveFeather * Math.min(keepProb, 1 - keepProb) * 2;
+              const factor =
+                1 - smoothstep(keepProb - span, keepProb + span, rnd);
+              dissolvedA = Math.round(factor * 255);
+            }
+            finalA = Math.round(origA * (1 - t) + dissolvedA * t);
           }
-          finalA = Math.round(origA * (1 - t) + dissolvedA * t);
         }
       }
 
