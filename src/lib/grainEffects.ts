@@ -112,7 +112,8 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 export function applyGrainDissolveToCanvas(
   sourceCanvas: HTMLCanvasElement,
   rawEffect: GrainEffect,
-  scaleRatio = 1
+  scaleRatio = 1,
+  solidFillHex?: string
 ): HTMLCanvasElement {
   const fx = normalizeGrainEffect(rawEffect);
   if (!fx.enabled || (fx.intensity <= 0 && !fx.invert && !fx.duotoneEnabled)) {
@@ -148,6 +149,10 @@ export function applyGrainDissolveToCanvas(
   const seed = fx.seed | 0;
   const invert = fx.invert;
   const duotone = Boolean(fx.duotoneEnabled);
+  const hasSolidFill = typeof solidFillHex === 'string' && solidFillHex.startsWith('#');
+  const [solidR, solidG, solidB] = hasSolidFill
+    ? parseHexRgb(solidFillHex!, [255, 255, 255])
+    : [0, 0, 0];
   const [shR, shG, shB] = duotone
     ? parseHexRgb(fx.shadowColor || '#0E120C', [14, 18, 12])
     : [0, 0, 0];
@@ -162,7 +167,7 @@ export function applyGrainDissolveToCanvas(
   // Half-width factor for smooth alpha transition (scaled by distance from 0/1 so solid blacks stay pure black)
   const dissolveFeather = s * 0.5;
   const softFeather = Math.max(0.08, s * 0.65);
-  const halftoneFeather = 0.65 + s * Math.max(1.2, halftoneStep * 0.32);
+  const halftoneFeather = 0.55 + s * Math.max(1.1, halftoneStep * 0.28);
 
   for (let y = 0; y < h; y++) {
     const sy = y * invCell;
@@ -173,32 +178,41 @@ export function applyGrainDissolveToCanvas(
       const origA = data[idx + 3];
       if (origA === 0) continue;
 
-      let rVal = data[idx];
-      let gVal = data[idx + 1];
-      let bVal = data[idx + 2];
+      let rVal = hasSolidFill ? solidR : data[idx];
+      let gVal = hasSolidFill ? solidG : data[idx + 1];
+      let bVal = hasSolidFill ? solidB : data[idx + 2];
 
       let finalA = origA;
       if (t > 0) {
         const aNorm = origA / 255;
         if (isHalftone) {
+          // Use luminance modulation mainly for opaque photos; fade transparent/blurred edges strictly by alpha
           const lum = (0.299 * rVal + 0.587 * gVal + 0.114 * bVal) / 255;
-          const weight = clamp01(aNorm * (0.35 + lum * 0.65) * (0.55 + d * 0.9));
+          const lumFactor = hasSolidFill ? 1 : 0.35 + lum * 0.65;
+          const htGain = d < 0.5 ? 0.4 + (d / 0.5) * 0.6 : 1.0 + ((d - 0.5) / 0.5) * 0.32;
+          const rawWeight =
+            aNorm <= 0.004 ? 0 : clamp01(Math.pow(aNorm, exponent) * htGain * lumFactor);
           const rx = x * cosA - y * sinA;
           const ry = x * sinA + y * cosA;
           const localX = ((rx % halftoneStep) + halftoneStep) % halftoneStep - halftoneStep / 2;
           const localY = ((ry % halftoneStep) + halftoneStep) % halftoneStep - halftoneStep / 2;
           const dist = Math.sqrt(localX * localX + localY * localY);
-          const maxR = halftoneStep * 0.62;
-          const dotR = Math.sqrt(weight) * maxR;
-          const halftoneA =
-            dist <= dotR - halftoneFeather * 0.15
-              ? 255
-              : dist >= dotR + halftoneFeather
-                ? 0
-                : Math.round(
-                    (1 - smoothstep(dotR - halftoneFeather * 0.15, dotR + halftoneFeather, dist)) *
-                      255
-                  );
+          const maxR = halftoneStep * 0.58;
+          // Sub-linear falloff near 0 prevents tiny blur halos from inflating into solid edge crusts
+          const dotR = rawWeight >= 0.999 ? halftoneStep : Math.pow(rawWeight, 0.72) * maxR;
+          // Scale feather with dotR so vanishing dots actually shrink to 0px / transparent
+          const effFeather = Math.min(halftoneFeather, Math.max(0.05, dotR * 1.15));
+          const dotMask =
+            dotR <= 0.04
+              ? 0
+              : dist <= dotR - effFeather * 0.15
+                ? 1
+                : dist >= dotR + effFeather
+                  ? 0
+                  : 1 - smoothstep(dotR - effFeather * 0.15, dotR + effFeather, dist);
+          // Smoothly taper outer low-alpha dots into full transparency (eliminates hard bumpy crust)
+          const edgeFade = smoothstep(0.02, 0.28, aNorm);
+          const halftoneA = Math.round(dotMask * edgeFade * 255);
           finalA = Math.round(origA * (1 - t) + halftoneA * t);
         } else if (isSoft) {
           // Fine film grain: dissolves soft/blurred alpha cleanly while keeping kept pixels at full color (255)

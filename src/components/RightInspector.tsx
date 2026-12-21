@@ -49,10 +49,15 @@ import {
   Frame,
   SunMedium,
   Sparkle,
+  ArrowUp,
+  ArrowDown,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import type {
   BlendMode,
   BlurMode,
+  BlurStackItem,
   BrandKit,
   CanvasConfig,
   CanvasLayer,
@@ -71,9 +76,14 @@ import type {
 import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
 import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
 import {
+  createBlurStackItem,
   createDefaultFieldPins,
+  getActiveBlurStack,
+  getBlurStack,
+  isBlurItemActive,
   makeBlurPinId,
   normalizeBlurConfig,
+  syncBlurConfigFromStack,
 } from '../lib/blurEngine';
 import {
   TEXT_EFFECT_PRESETS,
@@ -86,6 +96,7 @@ import {
 } from '../lib/grainEffects';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
+import { LayerStackPanel } from './LayerStackPanel';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
@@ -112,7 +123,8 @@ interface RightInspectorProps {
   onOpenBrandKit: () => void;
   blurOverlayActive?: boolean;
   activeBlurPinId?: string | null;
-  onToggleBlurOverlay?: (layerId: string | null) => void;
+  activeBlurStackItemId?: string | null;
+  onToggleBlurOverlay?: (layerId: string | null, stackItemId?: string | null) => void;
   onSelectBlurPin?: (pinId: string | null) => void;
   onFitTextBox?: (layerId: string) => void;
   hasCopiedStyle?: boolean;
@@ -122,6 +134,19 @@ interface RightInspectorProps {
   onSaveTextStyle?: (layer: TextLayer) => void;
   onApplyTextStyle?: (layerId: string, style: SavedTextStyle) => void;
   onDeleteTextStyle?: (styleId: string) => void;
+  inspectorTab?: 'canvas' | 'layers';
+  onInspectorTabChange?: (tab: 'canvas' | 'layers') => void;
+  allLayers?: CanvasLayer[];
+  selectedLayerIds?: string[];
+  onSelectLayer?: (id: string, additive?: boolean) => void;
+  onToggleVisibility?: (id: string) => void;
+  onToggleLock?: (id: string) => void;
+  onMoveLayer?: (id: string, direction: 'up' | 'down') => void;
+  onReorderLayer?: (fromIndex: number, toIndex: number) => void;
+  onRenameLayer?: (id: string, name: string) => void;
+  onDuplicateLayerById?: (id: string) => void;
+  onDeleteLayerById?: (id: string) => void;
+  onOpenLayers?: () => void;
   onHidePanel?: () => void;
   mobileMode?: boolean;
   onClose?: () => void;
@@ -497,7 +522,8 @@ interface BlurStudioSectionProps {
   layer: ImageLayer | TextLayer;
   blurOverlayActive?: boolean;
   activeBlurPinId?: string | null;
-  onToggleBlurOverlay?: (layerId: string | null) => void;
+  activeBlurStackItemId?: string | null;
+  onToggleBlurOverlay?: (layerId: string | null, stackItemId?: string | null) => void;
   onSelectBlurPin?: (pinId: string | null) => void;
   onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
   onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
@@ -505,10 +531,34 @@ interface BlurStudioSectionProps {
   hideHeader?: boolean;
 }
 
+const BLUR_MODE_OPTIONS: Array<{ mode: Exclude<BlurMode, 'none'>; label: string }> = [
+  { mode: 'gaussian', label: 'Gaussian' },
+  { mode: 'field', label: 'Field' },
+  { mode: 'motion', label: 'Motion' },
+  { mode: 'radial', label: 'Radial' },
+  { mode: 'tilt-shift', label: 'Tilt-Shift' },
+];
+
+const BLUR_MODE_LABEL: Record<Exclude<BlurMode, 'none'>, string> = {
+  gaussian: 'Gaussian',
+  field: 'Field',
+  motion: 'Motion',
+  radial: 'Radial',
+  'tilt-shift': 'Tilt-Shift',
+};
+
+const formatBlurItemReadout = (item: BlurStackItem): string => {
+  if (!item.enabled) return 'Off';
+  if (item.mode === 'field') return `${item.pins.length} pins`;
+  if (item.mode === 'radial') return `${Math.round(item.amount)}`;
+  return `${Math.round(item.amount)}px`;
+};
+
 const BlurStudioSection: React.FC<BlurStudioSectionProps> = ({
   layer,
   blurOverlayActive,
   activeBlurPinId,
+  activeBlurStackItemId,
   onToggleBlurOverlay,
   onSelectBlurPin,
   onUpdateLayer,
@@ -517,42 +567,68 @@ const BlurStudioSection: React.FC<BlurStudioSectionProps> = ({
   hideHeader = false,
 }) => {
   const blurCfg = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
-  const updateBlur = (next: ImageBlurConfig, live = true) => {
+  const stack = getBlurStack(blurCfg);
+  const [expandedId, setExpandedId] = useState<string | null>(
+    activeBlurStackItemId || stack[0]?.id || null
+  );
+
+  const commitStack = (nextStack: BlurStackItem[], live = false) => {
+    const synced = syncBlurConfigFromStack(nextStack);
+    const activeGaussian = nextStack.find((it) => it.enabled && it.mode === 'gaussian');
     const patch: Partial<ImageLayer | TextLayer> = {
-      blurConfig: next,
-      blur: next.mode === 'gaussian' ? next.amount : 0,
+      blurConfig: synced,
+      blur: activeGaussian ? activeGaussian.amount : 0,
     };
     if (live) onUpdateLayerLive(layer.id, patch);
     else onUpdateLayer(layer.id, patch);
   };
-  const setMode = (mode: BlurMode) => {
-    let next: ImageBlurConfig = { ...blurCfg, mode };
-    if (mode === 'none') {
-      next = { ...next, amount: 0 };
-      onToggleBlurOverlay?.(null);
-    } else if (mode === 'gaussian') {
-      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 10 };
-      onToggleBlurOverlay?.(null);
-    } else if (mode === 'field') {
-      const pins = blurCfg.pins.length > 0 ? blurCfg.pins : createDefaultFieldPins();
-      next = { ...next, pins };
-      onSelectBlurPin?.(pins[0].id);
-      onToggleBlurOverlay?.(layer.id);
-    } else if (mode === 'motion') {
-      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-      onToggleBlurOverlay?.(null);
-    } else if (mode === 'radial') {
-      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-      onToggleBlurOverlay?.(layer.id);
-    } else if (mode === 'tilt-shift') {
-      next = { ...next, amount: blurCfg.amount > 0 ? blurCfg.amount : 14 };
-      onToggleBlurOverlay?.(layer.id);
+
+  const handleAddPass = (mode: Exclude<BlurMode, 'none'>) => {
+    const newItem = createBlurStackItem(mode);
+    const nextStack = [...stack, newItem];
+    commitStack(nextStack, false);
+    setExpandedId(newItem.id);
+    if (mode === 'field') {
+      onSelectBlurPin?.(newItem.pins[0]?.id || null);
+      onToggleBlurOverlay?.(layer.id, newItem.id);
+    } else if (mode === 'radial' || mode === 'tilt-shift') {
+      onToggleBlurOverlay?.(layer.id, newItem.id);
     }
-    updateBlur(next, false);
   };
 
-  const activePin =
-    blurCfg.pins.find((p) => p.id === activeBlurPinId) || blurCfg.pins[0] || null;
+  const updateItem = (
+    itemId: string,
+    updater: (item: BlurStackItem) => BlurStackItem,
+    live = true
+  ) => {
+    const nextStack = stack.map((it) => (it.id === itemId ? updater(it) : it));
+    commitStack(nextStack, live);
+  };
+
+  const handleMoveItem = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= stack.length) return;
+    const nextStack = [...stack];
+    const [moved] = nextStack.splice(index, 1);
+    nextStack.splice(target, 0, moved);
+    commitStack(nextStack, false);
+  };
+
+  const handleRemoveItem = (itemId: string) => {
+    const nextStack = stack.filter((it) => it.id !== itemId);
+    commitStack(nextStack, false);
+    if (expandedId === itemId) setExpandedId(nextStack[0]?.id || null);
+    if (activeBlurStackItemId === itemId) {
+      onToggleBlurOverlay?.(null, null);
+    }
+  };
+
+  const effectiveExpandedId =
+    expandedId && stack.some((it) => it.id === expandedId)
+      ? expandedId
+      : activeBlurStackItemId && stack.some((it) => it.id === activeBlurStackItemId)
+        ? activeBlurStackItemId
+        : stack[0]?.id || null;
 
   return (
     <div
@@ -566,388 +642,566 @@ const BlurStudioSection: React.FC<BlurStudioSectionProps> = ({
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
             <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-            Blur Studio
+            Blur Stack
           </span>
-          {blurCfg.mode !== 'none' && (
-            <button
-              type="button"
-              onClick={() => setMode('none')}
-              className="text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
-            >
-              Off
-            </button>
-          )}
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-1">
-        {(
-          [
-            ['none', 'Off'],
-            ['gaussian', 'Gaussian'],
-            ['field', 'Field'],
-            ['motion', 'Motion'],
-            ['radial', 'Radial'],
-            ['tilt-shift', 'Tilt-Shift'],
-          ] as const
-        ).map(([m, label]) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => setMode(m)}
-            className={`h-7 rounded-md border text-[10px] font-medium transition-colors cursor-pointer ${
-              blurCfg.mode === m
-                ? 'bg-[#84CC16] border-[#84CC16] text-[#0A0D07] font-semibold'
-                : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {blurCfg.mode === 'gaussian' && (
-        <div>
-          <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
-            <span>Gaussian Radius</span>
-            <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={50}
-            step={1}
-            value={blurCfg.amount}
-            onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-            className="studio-range"
-          />
-        </div>
-      )}
-
-      {blurCfg.mode === 'field' && (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
-              className={`h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                blurOverlayActive
-                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                  : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
-              }`}
-            >
-              <Crosshair className="w-3 h-3" />
-              {blurOverlayActive ? 'Hide Pins' : 'Edit Pins'}
-            </button>
+          {stack.length > 0 && (
             <button
               type="button"
               onClick={() => {
-                const newPin = {
-                  id: makeBlurPinId(),
-                  nx: 0.5,
-                  ny: 0.5,
-                  blur: 16,
-                  falloff: 0.4,
-                };
-                updateBlur({ ...blurCfg, pins: [...blurCfg.pins, newPin] }, false);
-                onSelectBlurPin?.(newPin.id);
-                onToggleBlurOverlay?.(layer.id);
+                commitStack([], false);
+                onToggleBlurOverlay?.(null, null);
               }}
-              className="h-7 px-2 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
+              className="text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
             >
-              <Plus className="w-3 h-3" />
-              Add Pin
+              Clear All
             </button>
-          </div>
-
-          <div className="space-y-1 max-h-32 overflow-y-auto studio-scroll pr-0.5">
-            {blurCfg.pins.map((pin, idx) => {
-              const isSel = activePin?.id === pin.id;
-              return (
-                <div
-                  key={pin.id}
-                  onClick={() => onSelectBlurPin?.(pin.id)}
-                  className={`flex items-center justify-between px-2 py-1.5 rounded-md border text-[10px] cursor-pointer transition-colors ${
-                    isSel
-                      ? 'bg-[#84CC16]/12 border-[#84CC16]/60 text-[#F3F6F1]'
-                      : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:border-[#313B31]'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        pin.blur <= 0.5 ? 'bg-[#A3E635]' : 'bg-white/75'
-                      }`}
-                    />
-                    Pin {idx + 1}{' '}
-                    <span className="font-mono text-[#637061]">
-                      ({Math.round(pin.nx * 100)}%, {Math.round(pin.ny * 100)}%)
-                    </span>
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono tabular-nums text-[#A3E635]">
-                      {pin.blur <= 0.5 ? 'Focus' : `${Math.round(pin.blur)}px`}
-                    </span>
-                    {blurCfg.pins.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          const nextPins = blurCfg.pins.filter((p) => p.id !== pin.id);
-                          updateBlur({ ...blurCfg, pins: nextPins }, false);
-                          if (activePin?.id === pin.id) {
-                            onSelectBlurPin?.(nextPins[0]?.id || null);
-                          }
-                        }}
-                        className="text-[#637061] hover:text-[#FCA5A5] cursor-pointer"
-                        title="Delete pin"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {activePin && (
-            <div className="space-y-2 rounded-md bg-[#090B09] border border-[#242C24] p-2.5">
-              <div>
-                <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                  <span>Selected Pin Blur</span>
-                  <span className="font-mono tabular-nums">
-                    {activePin.blur <= 0.5 ? 'Focus (0px)' : `${Math.round(activePin.blur)}px`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={50}
-                  step={1}
-                  value={activePin.blur}
-                  onChange={(e) => {
-                    const nextPins = blurCfg.pins.map((p) =>
-                      p.id === activePin.id ? { ...p, blur: Number(e.target.value) } : p
-                    );
-                    updateBlur({ ...blurCfg, pins: nextPins });
-                  }}
-                  className="studio-range"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-                  <span>Area Radius</span>
-                  <span className="font-mono tabular-nums">
-                    {Math.round(activePin.falloff * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={0.85}
-                  step={0.02}
-                  value={activePin.falloff}
-                  onChange={(e) => {
-                    const nextPins = blurCfg.pins.map((p) =>
-                      p.id === activePin.id ? { ...p, falloff: Number(e.target.value) } : p
-                    );
-                    updateBlur({ ...blurCfg, pins: nextPins });
-                  }}
-                  className="studio-range"
-                />
-              </div>
-            </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => {
-              const preset = createDefaultFieldPins();
-              updateBlur({ ...blurCfg, pins: preset }, false);
-              onSelectBlurPin?.(preset[0].id);
-            }}
-            className="w-full h-7 rounded-md bg-[#090B09] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
-          >
-            Center Focus Preset
-          </button>
         </div>
       )}
 
-      {blurCfg.mode === 'motion' && (
-        <div className="space-y-2">
-          <div>
-            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-              <span>Motion Distance</span>
-              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={50}
-              step={1}
-              value={blurCfg.amount}
-              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-              <span>Motion Angle</span>
-              <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={360}
-              step={1}
-              value={blurCfg.angle}
-              onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
+      {/* + Add Blur picker */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+          <span className="inline-flex items-center gap-1 font-medium text-[#CBD5C8]">
+            <Plus className="w-3 h-3 text-[#A3E635]" />
+            Add Blur
+          </span>
+          {stack.length > 0 && (
+            <span className="font-mono tabular-nums text-[#637061]">
+              {stack.filter((it) => isBlurItemActive(it)).length}/{stack.length} active
+            </span>
+          )}
         </div>
-      )}
+        <div className="grid grid-cols-3 gap-1">
+          {BLUR_MODE_OPTIONS.map(({ mode, label }) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => handleAddPass(mode)}
+              className="h-7 px-1.5 rounded-md border bg-[#090B09] border-[#242C24] hover:border-[#84CC16]/70 hover:bg-[#1A1F1A] text-[10px] font-medium text-[#CBD5C8] hover:text-[#A3E635] transition-colors inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-2.5 h-2.5 shrink-0 opacity-70" />
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+          {stack.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                commitStack([], false);
+                onToggleBlurOverlay?.(null, null);
+              }}
+              className="h-7 px-1.5 rounded-md border bg-[#090B09] border-[#242C24] hover:border-[#EF4444]/60 hover:bg-[#2A1619]/60 text-[10px] font-medium text-[#98A695] hover:text-[#FCA5A5] transition-colors cursor-pointer"
+              title="Remove all blur passes"
+            >
+              Clear All
+            </button>
+          )}
+        </div>
+      </div>
 
-      {blurCfg.mode === 'radial' && (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-            {(['zoom', 'spin'] as const).map((st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => updateBlur({ ...blurCfg, radialStyle: st }, false)}
-                className={`h-6 rounded text-[10px] capitalize cursor-pointer ${
-                  blurCfg.radialStyle === st
-                    ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                    : 'text-[#98A695] hover:text-[#F3F6F1]'
+      {/* Stacked Blur Passes */}
+      {stack.length === 0 ? (
+        <div className="rounded-md border border-dashed border-[#242C24] bg-[#090B09]/70 px-3 py-2.5 text-center text-[10px] text-[#637061]">
+          No blur passes yet. Click a mode above to add one or stack multiple blurs together.
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {stack.map((item, idx) => {
+            const isExpanded = effectiveExpandedId === item.id;
+            const isTargetedOverlay = Boolean(blurOverlayActive && activeBlurStackItemId === item.id);
+            const activePin =
+              item.pins.find((p) => p.id === activeBlurPinId) || item.pins[0] || null;
+            return (
+              <div
+                key={item.id}
+                className={`rounded-md border overflow-hidden transition-colors ${
+                  item.enabled
+                    ? isTargetedOverlay
+                      ? 'bg-[#0C100C] border-[#84CC16]/70'
+                      : 'bg-[#090B09] border-[#242C24]'
+                    : 'bg-[#090B09]/60 border-[#1E241E] opacity-75'
                 }`}
               >
-                {st}
-              </button>
-            ))}
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-              <span>Radial Strength</span>
-              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={40}
-              step={1}
-              value={blurCfg.amount}
-              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
-            className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
-              blurOverlayActive
-                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
-            }`}
-          >
-            <Crosshair className="w-3 h-3" />
-            {blurOverlayActive ? 'Hide Center Point' : 'Move Center Point'}
-          </button>
-        </div>
-      )}
+                <div className="flex items-center gap-1 px-2 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExpanded ? null : item.id)}
+                    className="flex-1 min-w-0 flex items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-3 h-3 shrink-0 text-[#637061] transition-transform ${
+                        isExpanded ? 'rotate-0' : '-rotate-90'
+                      }`}
+                    />
+                    <span className="text-[11px] font-medium text-[#F3F6F1] truncate">
+                      {BLUR_MODE_LABEL[item.mode]}
+                    </span>
+                    <span
+                      className={`ml-auto text-[10px] font-mono tabular-nums shrink-0 ${
+                        item.enabled ? 'text-[#A3E635]' : 'text-[#637061]'
+                      }`}
+                    >
+                      {formatBlurItemReadout(item)}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateItem(item.id, (it) => ({ ...it, enabled: !it.enabled }), false)
+                    }
+                    className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] cursor-pointer"
+                    title={item.enabled ? 'Disable blur pass' : 'Enable blur pass'}
+                  >
+                    {item.enabled ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === 0}
+                    onClick={() => handleMoveItem(idx, -1)}
+                    className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-25 cursor-pointer"
+                    title="Move pass up"
+                  >
+                    <ArrowUp className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === stack.length - 1}
+                    onClick={() => handleMoveItem(idx, 1)}
+                    className="p-1 rounded text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-25 cursor-pointer"
+                    title="Move pass down"
+                  >
+                    <ArrowDown className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveItem(item.id)}
+                    className="p-1 rounded text-[#637061] hover:text-[#FCA5A5] hover:bg-[#2A1619]/60 cursor-pointer"
+                    title="Delete blur pass"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
 
-      {blurCfg.mode === 'tilt-shift' && (
-        <div className="space-y-2">
-          <div>
-            <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
-              <span>Outer Area Blur</span>
-              <span className="font-mono tabular-nums">{Math.round(blurCfg.amount)}px</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={50}
-              step={1}
-              value={blurCfg.amount}
-              onChange={(e) => updateBlur({ ...blurCfg, amount: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Focus Pos</span>
-                <span className="font-mono tabular-nums">{Math.round(blurCfg.focusPos * 100)}%</span>
+                {isExpanded && (
+                  <div className="px-2.5 pb-2.5 pt-2 border-t border-[#1D241D] space-y-2.5">
+                    {item.mode === 'gaussian' && (
+                      <div>
+                        <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                          <span>Gaussian Radius</span>
+                          <span className="font-mono tabular-nums">{Math.round(item.amount)}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={50}
+                          step={1}
+                          value={item.amount}
+                          onChange={(e) =>
+                            updateItem(item.id, (it) => ({ ...it, amount: Number(e.target.value) }))
+                          }
+                          className="studio-range"
+                        />
+                      </div>
+                    )}
+
+                    {item.mode === 'field' && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onToggleBlurOverlay?.(
+                                isTargetedOverlay ? null : layer.id,
+                                isTargetedOverlay ? null : item.id
+                              )
+                            }
+                            className={`h-7 px-2 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                              isTargetedOverlay
+                                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+                            }`}
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            {isTargetedOverlay ? 'Hide Pins' : 'Edit Pins'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newPin = {
+                                id: makeBlurPinId(),
+                                nx: 0.5,
+                                ny: 0.5,
+                                blur: 16,
+                                falloff: 0.4,
+                              };
+                              updateItem(
+                                item.id,
+                                (it) => ({ ...it, pins: [...it.pins, newPin] }),
+                                false
+                              );
+                              onSelectBlurPin?.(newPin.id);
+                              onToggleBlurOverlay?.(layer.id, item.id);
+                            }}
+                            className="h-7 px-2 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Add Pin
+                          </button>
+                        </div>
+
+                        <div className="space-y-1 max-h-28 overflow-y-auto studio-scroll pr-0.5">
+                          {item.pins.map((pin, pIdx) => {
+                            const isSel = activePin?.id === pin.id;
+                            return (
+                              <div
+                                key={pin.id}
+                                onClick={() => {
+                                  onSelectBlurPin?.(pin.id);
+                                  onToggleBlurOverlay?.(layer.id, item.id);
+                                }}
+                                className={`flex items-center justify-between px-2 py-1 rounded-md border text-[10px] cursor-pointer transition-colors ${
+                                  isSel
+                                    ? 'bg-[#84CC16]/12 border-[#84CC16]/60 text-[#F3F6F1]'
+                                    : 'bg-[#101310] border-[#242C24] text-[#98A695] hover:border-[#313B31]'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span
+                                    className={`w-2 h-2 rounded-full ${
+                                      pin.blur <= 0.5 ? 'bg-[#A3E635]' : 'bg-white/75'
+                                    }`}
+                                  />
+                                  Pin {pIdx + 1}{' '}
+                                  <span className="font-mono text-[#637061]">
+                                    ({Math.round(pin.nx * 100)}%, {Math.round(pin.ny * 100)}%)
+                                  </span>
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono tabular-nums text-[#A3E635]">
+                                    {pin.blur <= 0.5 ? 'Focus' : `${Math.round(pin.blur)}px`}
+                                  </span>
+                                  {item.pins.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        const nextPins = item.pins.filter((p) => p.id !== pin.id);
+                                        updateItem(item.id, (it) => ({ ...it, pins: nextPins }), false);
+                                        if (activePin?.id === pin.id) {
+                                          onSelectBlurPin?.(nextPins[0]?.id || null);
+                                        }
+                                      }}
+                                      className="text-[#637061] hover:text-[#FCA5A5] cursor-pointer"
+                                      title="Delete pin"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {activePin && (
+                          <div className="space-y-2 rounded-md bg-[#101310] border border-[#242C24] p-2">
+                            <div>
+                              <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                                <span>Selected Pin Blur</span>
+                                <span className="font-mono tabular-nums">
+                                  {activePin.blur <= 0.5
+                                    ? 'Focus (0px)'
+                                    : `${Math.round(activePin.blur)}px`}
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0}
+                                max={50}
+                                step={1}
+                                value={activePin.blur}
+                                onChange={(e) => {
+                                  const nextPins = item.pins.map((p) =>
+                                    p.id === activePin.id
+                                      ? { ...p, blur: Number(e.target.value) }
+                                      : p
+                                  );
+                                  updateItem(item.id, (it) => ({ ...it, pins: nextPins }));
+                                }}
+                                className="studio-range"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                                <span>Area Radius</span>
+                                <span className="font-mono tabular-nums">
+                                  {Math.round(activePin.falloff * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={0.85}
+                                step={0.02}
+                                value={activePin.falloff}
+                                onChange={(e) => {
+                                  const nextPins = item.pins.map((p) =>
+                                    p.id === activePin.id
+                                      ? { ...p, falloff: Number(e.target.value) }
+                                      : p
+                                  );
+                                  updateItem(item.id, (it) => ({ ...it, pins: nextPins }));
+                                }}
+                                className="studio-range"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const preset = createDefaultFieldPins();
+                            updateItem(item.id, (it) => ({ ...it, pins: preset }), false);
+                            onSelectBlurPin?.(preset[0].id);
+                          }}
+                          className="w-full h-7 rounded-md bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+                        >
+                          Center Focus Preset
+                        </button>
+                      </div>
+                    )}
+
+                    {item.mode === 'motion' && (
+                      <div className="space-y-2">
+                        <div>
+                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                            <span>Motion Distance</span>
+                            <span className="font-mono tabular-nums">{Math.round(item.amount)}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={50}
+                            step={1}
+                            value={item.amount}
+                            onChange={(e) =>
+                              updateItem(item.id, (it) => ({ ...it, amount: Number(e.target.value) }))
+                            }
+                            className="studio-range"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                            <span>Motion Angle</span>
+                            <span className="font-mono tabular-nums">{Math.round(item.angle)}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={360}
+                            step={1}
+                            value={item.angle}
+                            onChange={(e) =>
+                              updateItem(item.id, (it) => ({ ...it, angle: Number(e.target.value) }))
+                            }
+                            className="studio-range"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {item.mode === 'radial' && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#101310] border border-[#242C24]">
+                          {(['zoom', 'spin'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() =>
+                                updateItem(item.id, (it) => ({ ...it, radialStyle: st }), false)
+                              }
+                              className={`h-6 rounded text-[10px] capitalize cursor-pointer ${
+                                item.radialStyle === st
+                                  ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                                  : 'text-[#98A695] hover:text-[#F3F6F1]'
+                              }`}
+                            >
+                              {st}
+                            </button>
+                          ))}
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                            <span>Radial Strength</span>
+                            <span className="font-mono tabular-nums">{Math.round(item.amount)}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={40}
+                            step={1}
+                            value={item.amount}
+                            onChange={(e) =>
+                              updateItem(item.id, (it) => ({ ...it, amount: Number(e.target.value) }))
+                            }
+                            className="studio-range"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleBlurOverlay?.(
+                              isTargetedOverlay ? null : layer.id,
+                              isTargetedOverlay ? null : item.id
+                            )
+                          }
+                          className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            isTargetedOverlay
+                              ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                              : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3" />
+                          {isTargetedOverlay ? 'Hide Center Point' : 'Move Center Point'}
+                        </button>
+                      </div>
+                    )}
+
+                    {item.mode === 'tilt-shift' && (
+                      <div className="space-y-2">
+                        <div>
+                          <div className="flex justify-between text-[10px] text-[#98A695] mb-1">
+                            <span>Outer Area Blur</span>
+                            <span className="font-mono tabular-nums">{Math.round(item.amount)}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={50}
+                            step={1}
+                            value={item.amount}
+                            onChange={(e) =>
+                              updateItem(item.id, (it) => ({ ...it, amount: Number(e.target.value) }))
+                            }
+                            className="studio-range"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                              <span>Focus Pos</span>
+                              <span className="font-mono tabular-nums">
+                                {Math.round(item.focusPos * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={0.95}
+                              step={0.01}
+                              value={item.focusPos}
+                              onChange={(e) =>
+                                updateItem(item.id, (it) => ({
+                                  ...it,
+                                  focusPos: Number(e.target.value),
+                                }))
+                              }
+                              className="studio-range"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                              <span>Sharp Width</span>
+                              <span className="font-mono tabular-nums">
+                                {Math.round(item.focusWidth * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={0.75}
+                              step={0.01}
+                              value={item.focusWidth}
+                              onChange={(e) =>
+                                updateItem(item.id, (it) => ({
+                                  ...it,
+                                  focusWidth: Number(e.target.value),
+                                }))
+                              }
+                              className="studio-range"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                              <span>Feather</span>
+                              <span className="font-mono tabular-nums">
+                                {Math.round(item.feather * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={0.65}
+                              step={0.01}
+                              value={item.feather}
+                              onChange={(e) =>
+                                updateItem(item.id, (it) => ({
+                                  ...it,
+                                  feather: Number(e.target.value),
+                                }))
+                              }
+                              className="studio-range"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                              <span>Angle</span>
+                              <span className="font-mono tabular-nums">
+                                {Math.round(item.angle)}°
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={-90}
+                              max={90}
+                              step={1}
+                              value={item.angle}
+                              onChange={(e) =>
+                                updateItem(item.id, (it) => ({
+                                  ...it,
+                                  angle: Number(e.target.value),
+                                }))
+                              }
+                              className="studio-range"
+                            />
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleBlurOverlay?.(
+                              isTargetedOverlay ? null : layer.id,
+                              isTargetedOverlay ? null : item.id
+                            )
+                          }
+                          className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+                            isTargetedOverlay
+                              ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                              : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3" />
+                          {isTargetedOverlay ? 'Hide Band Guide' : 'Show Band Guide'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-              <input
-                type="range"
-                min={0.05}
-                max={0.95}
-                step={0.01}
-                value={blurCfg.focusPos}
-                onChange={(e) => updateBlur({ ...blurCfg, focusPos: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Sharp Width</span>
-                <span className="font-mono tabular-nums">{Math.round(blurCfg.focusWidth * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.05}
-                max={0.75}
-                step={0.01}
-                value={blurCfg.focusWidth}
-                onChange={(e) => updateBlur({ ...blurCfg, focusWidth: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Feather</span>
-                <span className="font-mono tabular-nums">{Math.round(blurCfg.feather * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.05}
-                max={0.65}
-                step={0.01}
-                value={blurCfg.feather}
-                onChange={(e) => updateBlur({ ...blurCfg, feather: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Angle</span>
-                <span className="font-mono tabular-nums">{Math.round(blurCfg.angle)}°</span>
-              </div>
-              <input
-                type="range"
-                min={-90}
-                max={90}
-                step={1}
-                value={blurCfg.angle}
-                onChange={(e) => updateBlur({ ...blurCfg, angle: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onToggleBlurOverlay?.(blurOverlayActive ? null : layer.id)}
-            className={`w-full h-7 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
-              blurOverlayActive
-                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8]'
-            }`}
-          >
-            <Crosshair className="w-3 h-3" />
-            {blurOverlayActive ? 'Hide Band Guide' : 'Show Band Guide'}
-          </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -1170,6 +1424,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onOpenBrandKit,
   blurOverlayActive = false,
   activeBlurPinId = null,
+  activeBlurStackItemId = null,
   onToggleBlurOverlay,
   onSelectBlurPin,
   onFitTextBox,
@@ -1180,6 +1435,19 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSaveTextStyle,
   onApplyTextStyle,
   onDeleteTextStyle,
+  inspectorTab = 'canvas',
+  onInspectorTabChange,
+  allLayers = [],
+  selectedLayerIds = [],
+  onSelectLayer,
+  onToggleVisibility,
+  onToggleLock,
+  onMoveLayer,
+  onReorderLayer,
+  onRenameLayer,
+  onDuplicateLayerById,
+  onDeleteLayerById,
+  onOpenLayers,
   onHidePanel,
   mobileMode = false,
   onClose,
@@ -1589,12 +1857,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       ? `${grain.mode === 'halftone' ? 'Half' : grain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(grain.intensity)}%${grain.duotoneEnabled ? ' · Duo' : ''}${grain.invert ? ' · Inv' : ''}`
       : 'Off';
 
+    const textBlurStack = getBlurStack(blurCfg);
+    const activeTextBlurs = getActiveBlurStack(blurCfg);
     const blurSummary =
-      blurCfg.mode === 'none'
-        ? 'Off'
-        : blurCfg.mode === 'field'
-          ? `Field · ${blurCfg.pins.length}`
-          : `${blurCfg.mode === 'tilt-shift' ? 'Tilt' : blurCfg.mode[0].toUpperCase() + blurCfg.mode.slice(1)} ${Math.round(blurCfg.amount)}px`;
+      activeTextBlurs.length === 0
+        ? textBlurStack.length > 0
+          ? `${textBlurStack.length} off`
+          : 'Off'
+        : activeTextBlurs.length > 1
+          ? `${activeTextBlurs.length} blurs`
+          : activeTextBlurs[0].mode === 'field'
+            ? `Field · ${activeTextBlurs[0].pins.length}`
+            : `${activeTextBlurs[0].mode === 'tilt-shift' ? 'Tilt' : activeTextBlurs[0].mode[0].toUpperCase() + activeTextBlurs[0].mode.slice(1)} ${Math.round(activeTextBlurs[0].amount)}px`;
 
     return (
       <div className="space-y-2.5">
@@ -2330,21 +2604,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 else onUpdateLayerLive(layer.id, { grainEffect: next });
               }}
               showFieldBlurButton
-              isFieldBlurActive={blurCfg.mode === 'field'}
+              isFieldBlurActive={textBlurStack.some((it) => it.enabled && it.mode === 'field')}
               onOpenFieldBlur={() => {
-                const pins =
-                  blurCfg.pins.length > 0 ? blurCfg.pins : createDefaultFieldPins();
-                if (blurCfg.mode !== 'field') {
+                const existing = textBlurStack.find((it) => it.mode === 'field');
+                if (existing) {
+                  const nextStack = existing.enabled
+                    ? textBlurStack
+                    : textBlurStack.map((it) =>
+                        it.id === existing.id ? { ...it, enabled: true } : it
+                      );
+                  if (!existing.enabled) {
+                    onUpdateLayer(layer.id, {
+                      blurConfig: syncBlurConfigFromStack(nextStack),
+                    });
+                  }
+                  onSelectBlurPin?.(existing.pins[0]?.id || null);
+                  onToggleBlurOverlay?.(layer.id, existing.id);
+                } else {
+                  const created = createBlurStackItem('field');
                   onUpdateLayer(layer.id, {
-                    blurConfig: {
-                      ...blurCfg,
-                      mode: 'field',
-                      pins,
-                    },
+                    blurConfig: syncBlurConfigFromStack([...textBlurStack, created]),
                   });
+                  onSelectBlurPin?.(created.pins[0]?.id || null);
+                  onToggleBlurOverlay?.(layer.id, created.id);
                 }
-                onSelectBlurPin?.(pins[0].id);
-                onToggleBlurOverlay?.(layer.id);
                 setSectionOpen('blur', true);
               }}
             />
@@ -2356,13 +2639,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             icon={<Droplets className="w-3.5 h-3.5" />}
             open={Boolean(openSections.blur)}
             onToggle={() => toggleSection('blur')}
-            active={blurCfg.mode !== 'none'}
+            active={activeTextBlurs.length > 0}
             summary={blurSummary}
           >
             <BlurStudioSection
               layer={layer}
               blurOverlayActive={blurOverlayActive}
               activeBlurPinId={activeBlurPinId}
+              activeBlurStackItemId={activeBlurStackItemId}
               onToggleBlurOverlay={onToggleBlurOverlay}
               onSelectBlurPin={onSelectBlurPin}
               onUpdateLayer={onUpdateLayer}
@@ -2510,12 +2794,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const imgGrainSummary = imgGrain.enabled
       ? `${imgGrain.mode === 'halftone' ? 'Half' : imgGrain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(imgGrain.intensity)}%${imgGrain.duotoneEnabled ? ' · Duo' : ''}`
       : 'Off';
+    const imgBlurStack = getBlurStack(imgBlur);
+    const activeImgBlurs = getActiveBlurStack(imgBlur);
     const imgBlurSummary =
-      imgBlur.mode === 'none'
-        ? 'Off'
-        : imgBlur.mode === 'field'
-          ? `Field · ${imgBlur.pins.length}`
-          : `${imgBlur.mode === 'tilt-shift' ? 'Tilt' : imgBlur.mode[0].toUpperCase() + imgBlur.mode.slice(1)} ${Math.round(imgBlur.amount)}px`;
+      activeImgBlurs.length === 0
+        ? imgBlurStack.length > 0
+          ? `${imgBlurStack.length} off`
+          : 'Off'
+        : activeImgBlurs.length > 1
+          ? `${activeImgBlurs.length} blurs`
+          : activeImgBlurs[0].mode === 'field'
+            ? `Field · ${activeImgBlurs[0].pins.length}`
+            : `${activeImgBlurs[0].mode === 'tilt-shift' ? 'Tilt' : activeImgBlurs[0].mode[0].toUpperCase() + activeImgBlurs[0].mode.slice(1)} ${Math.round(activeImgBlurs[0].amount)}px`;
     const hasAdjust =
       layer.brightness !== 0 ||
       layer.contrast !== 0 ||
@@ -2864,17 +3154,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               else onUpdateLayerLive(layer.id, { grainEffect: next });
             }}
             showFieldBlurButton
-            isFieldBlurActive={imgBlur.mode === 'field'}
+            isFieldBlurActive={imgBlurStack.some((it) => it.enabled && it.mode === 'field')}
             onOpenFieldBlur={() => {
-              const pins =
-                imgBlur.pins.length > 0 ? imgBlur.pins : createDefaultFieldPins();
-              if (imgBlur.mode !== 'field') {
+              const existing = imgBlurStack.find((it) => it.mode === 'field');
+              if (existing) {
+                const nextStack = existing.enabled
+                  ? imgBlurStack
+                  : imgBlurStack.map((it) =>
+                      it.id === existing.id ? { ...it, enabled: true } : it
+                    );
+                if (!existing.enabled) {
+                  onUpdateLayer(layer.id, {
+                    blurConfig: syncBlurConfigFromStack(nextStack),
+                  });
+                }
+                onSelectBlurPin?.(existing.pins[0]?.id || null);
+                onToggleBlurOverlay?.(layer.id, existing.id);
+              } else {
+                const created = createBlurStackItem('field');
                 onUpdateLayer(layer.id, {
-                  blurConfig: { ...imgBlur, mode: 'field', pins },
+                  blurConfig: syncBlurConfigFromStack([...imgBlurStack, created]),
                 });
+                onSelectBlurPin?.(created.pins[0]?.id || null);
+                onToggleBlurOverlay?.(layer.id, created.id);
               }
-              onSelectBlurPin?.(pins[0].id);
-              onToggleBlurOverlay?.(layer.id);
               setSectionOpen('imgBlur', true);
             }}
           />
@@ -2885,13 +3188,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           icon={<Droplets className="w-3.5 h-3.5" />}
           open={Boolean(openSections.imgBlur)}
           onToggle={() => toggleSection('imgBlur')}
-          active={imgBlur.mode !== 'none'}
+          active={activeImgBlurs.length > 0}
           summary={imgBlurSummary}
         >
           <BlurStudioSection
             layer={layer}
             blurOverlayActive={blurOverlayActive}
             activeBlurPinId={activeBlurPinId}
+            activeBlurStackItemId={activeBlurStackItemId}
             onToggleBlurOverlay={onToggleBlurOverlay}
             onSelectBlurPin={onSelectBlurPin}
             onUpdateLayer={onUpdateLayer}
@@ -3036,9 +3340,22 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   : selectedLayer.type === 'icon'
                     ? 'Icon Properties'
                     : 'Shape Properties'
-              : 'Canvas Settings'}
+              : inspectorTab === 'layers'
+                ? 'Layers'
+                : 'Canvas Settings'}
         </h2>
         <div className="flex items-center gap-1">
+          {(isMulti || selectedLayer) && onOpenLayers && (
+            <button
+              type="button"
+              onClick={onOpenLayers}
+              className="p-1.5 rounded-md text-[#98A695] hover:text-[#A3E635] hover:bg-[#1A1F1A] cursor-pointer"
+              title="Back to Layers"
+              aria-label="Back to Layers"
+            >
+              <Layers className="w-3.5 h-3.5" />
+            </button>
+          )}
           {selectedLayer && (
             <>
               {onCopyStyle && (
@@ -3130,7 +3447,71 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         {isMulti ? (
           renderMultiSettings()
         ) : !selectedLayer ? (
-          renderCanvasSettings()
+          <div className="space-y-3">
+            {onInspectorTabChange && (
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#090B09] border border-[#242C24]">
+                <button
+                  type="button"
+                  onClick={() => onInspectorTabChange('canvas')}
+                  className={`h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                    inspectorTab === 'canvas'
+                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                      : 'text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                >
+                  Canvas
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onInspectorTabChange('layers')}
+                  className={`h-7 rounded-md text-[11px] font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                    inspectorTab === 'layers'
+                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                      : 'text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Layers</span>
+                  <span
+                    className={`font-mono text-[9px] px-1 rounded ${
+                      inspectorTab === 'layers'
+                        ? 'bg-[#0A0D07]/15 text-[#0A0D07]'
+                        : 'bg-[#1A1F1A] text-[#637061]'
+                    }`}
+                  >
+                    {allLayers.length}
+                  </span>
+                </button>
+              </div>
+            )}
+            {inspectorTab === 'layers' &&
+            onSelectLayer &&
+            onToggleVisibility &&
+            onToggleLock &&
+            onMoveLayer &&
+            onReorderLayer &&
+            onRenameLayer &&
+            onDuplicateLayerById &&
+            onDeleteLayerById ? (
+              <LayerStackPanel
+                layers={allLayers}
+                selectedLayerIds={selectedLayerIds}
+                compact={mobileMode}
+                onSelectLayer={onSelectLayer}
+                onToggleVisibility={onToggleVisibility}
+                onToggleLock={onToggleLock}
+                onMoveLayer={onMoveLayer}
+                onReorderLayer={onReorderLayer}
+                onRenameLayer={onRenameLayer}
+                onDuplicateLayer={onDuplicateLayerById}
+                onDeleteLayer={onDeleteLayerById}
+                onGroupSelected={onGroupSelected}
+                onUngroupSelected={onUngroupSelected}
+              />
+            ) : (
+              renderCanvasSettings()
+            )}
+          </div>
         ) : (
           <>
             <AlignToolbar count={1} onAlign={onAlignSelection} />

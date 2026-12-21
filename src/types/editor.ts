@@ -167,6 +167,27 @@ export interface GrainTextEffect {
 
 export type GrainEffect = GrainTextEffect;
 
+export interface CustomTextEffectPreset {
+  id: string;
+  name: string;
+  previewText: string;
+  createdAt: number;
+  fontFamily: string;
+  fontWeight: number;
+  fill: string;
+  fillGradient?: GradientFill;
+  stroke: string;
+  strokeWidth: number;
+  effect3d?: TextEffect3D;
+  shadowEnabled?: boolean;
+  shadowColor?: string;
+  shadowBlur?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  blurConfig?: ImageBlurConfig;
+  grainEffect?: GrainEffect;
+}
+
 export interface SavedTextStyle {
   id: string;
   name: string;
@@ -232,6 +253,21 @@ export interface FieldBlurPin {
   falloff: number; // 0.08 to 0.85 relative to min dimension
 }
 
+export interface BlurStackItem {
+  id: string;
+  enabled: boolean;
+  mode: Exclude<BlurMode, 'none'>;
+  amount: number; // 0 to 50 (gaussian/motion/radial/tilt-shift)
+  angle: number; // 0 to 360 degrees (motion/tilt-shift)
+  centerX: number; // 0 to 1 (radial)
+  centerY: number; // 0 to 1 (radial)
+  radialStyle: RadialBlurStyle;
+  focusPos: number; // 0 to 1 (tilt-shift center)
+  focusWidth: number; // 0.05 to 0.75 (tilt-shift sharp band)
+  feather: number; // 0.05 to 0.65 (tilt-shift transition)
+  pins: FieldBlurPin[];
+}
+
 export interface ImageBlurConfig {
   mode: BlurMode;
   amount: number; // 0 to 50 (gaussian/motion/radial/tilt-shift)
@@ -243,6 +279,8 @@ export interface ImageBlurConfig {
   focusWidth: number; // 0.05 to 0.75 (tilt-shift sharp band)
   feather: number; // 0.05 to 0.65 (tilt-shift transition)
   pins: FieldBlurPin[];
+  /** Optional multi-pass blur stack applied sequentially in array order. */
+  stack?: BlurStackItem[];
 }
 
 export interface ImageLayer extends BaseLayer {

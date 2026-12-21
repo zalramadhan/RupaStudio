@@ -38,6 +38,7 @@ import type {
   BuiltinTemplateCategory,
   CanvasConfig,
   CanvasLayer,
+  CustomTextEffectPreset,
   GoogleFontMeta,
   ImageBlurConfig,
   ImageLayer,
@@ -61,6 +62,7 @@ import { BrandKitModal } from './components/BrandKitModal';
 import { CarouselGridModal } from './components/CarouselGridModal';
 import { CanvasContextMenu, type ContextMenuState } from './components/CanvasContextMenu';
 import { CommandPaletteModal, type CommandItem } from './components/CommandPaletteModal';
+import { CustomTextEffectModal } from './components/CustomTextEffectModal';
 import {
   applySavedTextStyleToPatch,
   buildStylePatchForLayer,
@@ -79,7 +81,12 @@ import {
   type AlignAction,
 } from './lib/layoutUtils';
 import { fitTextLayerBox } from './lib/textMetrics';
-import { TEXT_EFFECT_PRESET_MAP } from './lib/textEffects';
+import {
+  TEXT_EFFECT_PRESET_MAP,
+  loadCustomTextEffectPresets,
+  saveCustomTextEffectPresets,
+} from './lib/textEffects';
+import { getBlurStack } from './lib/blurEngine';
 import { VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
@@ -216,7 +223,7 @@ function applyAutoFitPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>): Par
 }
 
 const MOBILE_NAV_ITEMS: Array<{
-  id: SidebarTab | 'inspector';
+  id: SidebarTab | 'layers' | 'inspector';
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
@@ -241,8 +248,10 @@ export default function App() {
   const [desktopDrawerOpen, setDesktopDrawerOpen] = useState(true);
   const [leftPanelVisible, setLeftPanelVisible] = useState(true);
   const [rightPanelVisible, setRightPanelVisible] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<'canvas' | 'layers'>('canvas');
   const [blurOverlayLayerId, setBlurOverlayLayerId] = useState<string | null>(null);
   const [activeBlurPinId, setActiveBlurPinId] = useState<string | null>(null);
+  const [activeBlurStackItemId, setActiveBlurStackItemId] = useState<string | null>(null);
   const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
@@ -271,6 +280,11 @@ export default function App() {
   const [savedTextStyles, setSavedTextStyles] = useState<SavedTextStyle[]>(() =>
     loadSavedTextStyles()
   );
+  const [customTextEffects, setCustomTextEffects] = useState<CustomTextEffectPreset[]>(() =>
+    loadCustomTextEffectPresets()
+  );
+  const [customEffectModalOpen, setCustomEffectModalOpen] = useState(false);
+  const [customEffectSeedLayer, setCustomEffectSeedLayer] = useState<TextLayer | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandTab, setCommandTab] = useState<'commands' | 'shortcuts'>('commands');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -654,6 +668,7 @@ export default function App() {
   useEffect(() => {
     if (blurOverlayLayerId && !selectedLayerIds.includes(blurOverlayLayerId)) {
       setBlurOverlayLayerId(null);
+      setActiveBlurStackItemId(null);
     }
   }, [blurOverlayLayerId, selectedLayerIds]);
 
@@ -929,11 +944,22 @@ export default function App() {
     [handleCommitLayerUpdate]
   );
 
+  const handleToggleBlurOverlay = useCallback(
+    (layerId: string | null, stackItemId?: string | null) => {
+      setBlurOverlayLayerId(layerId);
+      setActiveBlurStackItemId(layerId ? stackItemId ?? null : null);
+    },
+    []
+  );
+
   const handleUpdateBlurConfig = useCallback(
     (layerId: string, config: ImageBlurConfig, live = false) => {
+      const activeGaussian = getBlurStack(config).find(
+        (it) => it.enabled && it.mode === 'gaussian'
+      );
       const patch: Partial<ImageLayer | TextLayer> = {
         blurConfig: config,
-        blur: config.mode === 'gaussian' ? config.amount : 0,
+        blur: activeGaussian ? activeGaussian.amount : 0,
       };
       if (live) handleUpdateLayerLive(layerId, patch);
       else handleCommitLayerUpdate(layerId, patch);
@@ -1614,6 +1640,114 @@ export default function App() {
         curveAngle: 0,
         autoFitBox: true,
         effect3d: { ...preset.effect3d },
+      };
+      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
+      layer.width = fitted.width;
+      layer.height = fitted.height;
+      layer.x = Math.round((canvas.width - fitted.width) / 2);
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  const handleOpenCreateCustomEffect = useCallback((fromSelected: boolean) => {
+    if (fromSelected) {
+      const sel = layersRef.current.find(
+        (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text'
+      );
+      setCustomEffectSeedLayer(sel || null);
+    } else {
+      setCustomEffectSeedLayer(null);
+    }
+    setCustomEffectModalOpen(true);
+  }, [selectedLayerIds]);
+
+  const handleSaveCustomTextEffect = useCallback(
+    (preset: CustomTextEffectPreset) => {
+      setCustomTextEffects((prev) => {
+        const next = [preset, ...prev];
+        saveCustomTextEffectPresets(next);
+        return next;
+      });
+      setCustomEffectModalOpen(false);
+      setCustomEffectSeedLayer(null);
+      showToast(`Saved "${preset.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteCustomTextEffect = useCallback(
+    (id: string) => {
+      setCustomTextEffects((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveCustomTextEffectPresets(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleAddCustomTextEffect = useCallback(
+    async (preset: CustomTextEffectPreset) => {
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const fontFamily = preset.fontFamily || 'Plus Jakarta Sans';
+      await loadGoogleFont(fontFamily, fontsMap.get(fontFamily));
+
+      const w = Math.round(canvas.width * 0.78);
+      const fontSize = Math.max(24, Math.round(112 * scale));
+      const layer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: preset.name,
+        x: Math.round((canvas.width - w) / 2),
+        y: Math.round(canvas.height * 0.38),
+        width: w,
+        height: Math.round(fontSize * 1.4),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: preset.previewText || 'STYLE',
+        fontFamily,
+        fontSize,
+        fontWeight: preset.fontWeight ?? 800,
+        fontStyle: 'normal',
+        textAlign: 'center',
+        lineHeight: 1.15,
+        letterSpacing: 0,
+        fill: preset.fill,
+        fillGradient: preset.fillGradient ? { ...preset.fillGradient } : undefined,
+        textTransform: 'uppercase',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: Boolean(preset.shadowEnabled),
+        shadowColor: preset.shadowColor ?? '#000000',
+        shadowBlur: preset.shadowBlur ?? 18,
+        shadowOffsetX: preset.shadowOffsetX ?? 0,
+        shadowOffsetY: preset.shadowOffsetY ?? 8,
+        shadowOpacity: 0.5,
+        stroke: preset.stroke,
+        strokeWidth: preset.strokeWidth,
+        curveAngle: 0,
+        autoFitBox: true,
+        effect3d: preset.effect3d ? { ...preset.effect3d } : undefined,
+        blurConfig: preset.blurConfig
+          ? {
+              ...preset.blurConfig,
+              pins: preset.blurConfig.pins.map((p) => ({ ...p })),
+              stack: preset.blurConfig.stack?.map((it) => ({
+                ...it,
+                pins: it.pins.map((p) => ({ ...p })),
+              })),
+            }
+          : undefined,
+        grainEffect: preset.grainEffect ? { ...preset.grainEffect } : undefined,
       };
       const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
       layer.width = fitted.width;
@@ -2421,6 +2555,7 @@ export default function App() {
       if (e.key === 'Escape') {
         if (blurOverlayLayerId) {
           setBlurOverlayLayerId(null);
+          setActiveBlurStackItemId(null);
           return;
         }
         setContextMenu(null);
@@ -2491,10 +2626,30 @@ export default function App() {
     [layers, selectedLayerIds]
   );
 
-  const handleMobileNavTap = (tab: SidebarTab | 'inspector') => {
+  const handleMobileNavTap = (tab: SidebarTab | 'layers' | 'inspector') => {
+    if (tab === 'layers') {
+      if (mobileSheet === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0) {
+        setMobileSheet(null);
+        return;
+      }
+      setSelectedLayerIds([]);
+      setInspectorTab('layers');
+      setMobileSheet('inspector');
+      return;
+    }
     setMobileSheet((prev) => {
-      if (prev === tab) return null;
-      if (tab !== 'inspector') setActiveTab(tab);
+      if (prev === tab) {
+        if (tab === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0) {
+          setInspectorTab('canvas');
+          return 'inspector';
+        }
+        return null;
+      }
+      if (tab === 'inspector') {
+        setInspectorTab('canvas');
+      } else {
+        setActiveTab(tab);
+      }
       return tab;
     });
   };
@@ -2882,6 +3037,11 @@ export default function App() {
             onSignInGoogle={handleSignInGoogle}
             onAddTextPreset={handleAddTextPreset}
             onAddTextEffectPreset={handleAddTextEffectPreset}
+            customTextEffects={customTextEffects}
+            hasSelectedText={selectedLayers.length === 1 && selectedLayers[0].type === 'text'}
+            onAddCustomTextEffect={handleAddCustomTextEffect}
+            onDeleteCustomTextEffect={handleDeleteCustomTextEffect}
+            onOpenCreateCustomEffect={handleOpenCreateCustomEffect}
             onTriggerUpload={() => fileInputRef.current?.click()}
             onTriggerUploadElement={() => elementInputRef.current?.click()}
             onAddSavedElement={handleAddSavedElement}
@@ -2890,16 +3050,6 @@ export default function App() {
             onAddShape={handleAddShape}
             onAddVectorIcon={handleAddVectorIcon}
             onApplyPresetSize={handleApplyPresetSize}
-            onSelectLayer={handleSidebarSelectLayer}
-            onToggleVisibility={handleToggleVisibility}
-            onToggleLock={handleToggleLock}
-            onMoveLayer={handleMoveLayer}
-            onReorderLayer={handleReorderLayer}
-            onRenameLayer={handleRenameLayer}
-            onGroupSelected={handleGroupSelected}
-            onUngroupSelected={handleUngroupSelected}
-            onDuplicateLayer={handleDuplicateLayer}
-            onDeleteLayer={handleDeleteLayer}
           />
         )}
 
@@ -2954,9 +3104,10 @@ export default function App() {
             onContextMenu={setContextMenu}
             blurOverlayLayerId={blurOverlayLayerId}
             activeBlurPinId={activeBlurPinId}
+            activeBlurStackItemId={activeBlurStackItemId}
             onSelectBlurPin={setActiveBlurPinId}
             onUpdateBlurConfig={handleUpdateBlurConfig}
-            onExitBlurOverlay={() => setBlurOverlayLayerId(null)}
+            onExitBlurOverlay={() => handleToggleBlurOverlay(null, null)}
             editTextRequestId={editTextRequestId}
             onClearEditTextRequest={() => setEditTextRequestId(null)}
             hasCopiedStyle={Boolean(copiedStyle)}
@@ -3043,7 +3194,8 @@ export default function App() {
               selectedLayers.length === 1 && blurOverlayLayerId === selectedLayers[0].id
             }
             activeBlurPinId={activeBlurPinId}
-            onToggleBlurOverlay={setBlurOverlayLayerId}
+            activeBlurStackItemId={activeBlurStackItemId}
+            onToggleBlurOverlay={handleToggleBlurOverlay}
             onSelectBlurPin={setActiveBlurPinId}
             onFitTextBox={handleFitTextBox}
             hasCopiedStyle={Boolean(copiedStyle)}
@@ -3084,6 +3236,23 @@ export default function App() {
               const next = savedTextStyles.filter((s) => s.id !== styleId);
               setSavedTextStyles(next);
               saveSavedTextStyles(next);
+            }}
+            inspectorTab={inspectorTab}
+            onInspectorTabChange={setInspectorTab}
+            allLayers={layers}
+            selectedLayerIds={selectedLayerIds}
+            onSelectLayer={handleSidebarSelectLayer}
+            onToggleVisibility={handleToggleVisibility}
+            onToggleLock={handleToggleLock}
+            onMoveLayer={handleMoveLayer}
+            onReorderLayer={handleReorderLayer}
+            onRenameLayer={handleRenameLayer}
+            onDuplicateLayerById={handleDuplicateLayer}
+            onDeleteLayerById={handleDeleteLayer}
+            onOpenLayers={() => {
+              setSelectedLayerIds([]);
+              setInspectorTab('layers');
+              setRightPanelVisible(true);
             }}
             onHidePanel={() => setRightPanelVisible(false)}
           />
@@ -3139,6 +3308,11 @@ export default function App() {
                   onSignInGoogle={handleSignInGoogle}
                   onAddTextPreset={handleAddTextPreset}
                   onAddTextEffectPreset={handleAddTextEffectPreset}
+                  customTextEffects={customTextEffects}
+                  hasSelectedText={selectedLayers.length === 1 && selectedLayers[0].type === 'text'}
+                  onAddCustomTextEffect={handleAddCustomTextEffect}
+                  onDeleteCustomTextEffect={handleDeleteCustomTextEffect}
+                  onOpenCreateCustomEffect={handleOpenCreateCustomEffect}
                   onTriggerUpload={() => fileInputRef.current?.click()}
                   onTriggerUploadElement={() => elementInputRef.current?.click()}
                   onAddSavedElement={handleAddSavedElement}
@@ -3147,16 +3321,6 @@ export default function App() {
                   onAddShape={handleAddShape}
                   onAddVectorIcon={handleAddVectorIcon}
                   onApplyPresetSize={handleApplyPresetSize}
-                  onSelectLayer={handleSidebarSelectLayer}
-                  onToggleVisibility={handleToggleVisibility}
-                  onToggleLock={handleToggleLock}
-                  onMoveLayer={handleMoveLayer}
-                  onReorderLayer={handleReorderLayer}
-                  onRenameLayer={handleRenameLayer}
-                  onGroupSelected={handleGroupSelected}
-                  onUngroupSelected={handleUngroupSelected}
-                  onDuplicateLayer={handleDuplicateLayer}
-                  onDeleteLayer={handleDeleteLayer}
                 />
               )}
 
@@ -3190,8 +3354,9 @@ export default function App() {
                     selectedLayers.length === 1 && blurOverlayLayerId === selectedLayers[0].id
                   }
                   activeBlurPinId={activeBlurPinId}
-                  onToggleBlurOverlay={(layerId) => {
-                    setBlurOverlayLayerId(layerId);
+                  activeBlurStackItemId={activeBlurStackItemId}
+                  onToggleBlurOverlay={(layerId, stackItemId) => {
+                    handleToggleBlurOverlay(layerId, stackItemId);
                     if (layerId) setMobileSheet(null);
                   }}
                   onSelectBlurPin={setActiveBlurPinId}
@@ -3234,6 +3399,22 @@ export default function App() {
                     const next = savedTextStyles.filter((s) => s.id !== styleId);
                     setSavedTextStyles(next);
                     saveSavedTextStyles(next);
+                  }}
+                  inspectorTab={inspectorTab}
+                  onInspectorTabChange={setInspectorTab}
+                  allLayers={layers}
+                  selectedLayerIds={selectedLayerIds}
+                  onSelectLayer={handleSidebarSelectLayer}
+                  onToggleVisibility={handleToggleVisibility}
+                  onToggleLock={handleToggleLock}
+                  onMoveLayer={handleMoveLayer}
+                  onReorderLayer={handleReorderLayer}
+                  onRenameLayer={handleRenameLayer}
+                  onDuplicateLayerById={handleDuplicateLayer}
+                  onDeleteLayerById={handleDeleteLayer}
+                  onOpenLayers={() => {
+                    setSelectedLayerIds([]);
+                    setInspectorTab('layers');
                   }}
                 />
               )}
@@ -3286,7 +3467,12 @@ export default function App() {
       <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center justify-around px-1 z-50">
         {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = mobileSheet === item.id;
+          const active =
+            item.id === 'layers'
+              ? mobileSheet === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0
+              : item.id === 'inspector'
+                ? mobileSheet === 'inspector' && !(inspectorTab === 'layers' && selectedLayerIds.length === 0)
+                : mobileSheet === item.id;
           return (
             <button
               key={item.id}
@@ -3456,11 +3642,23 @@ export default function App() {
             { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },
             { id: 'slide-grid', label: 'Open Slide Grid Preview', group: 'Slides', onRun: () => setCarouselGridOpen(true) },
             { id: 'add-slide', label: 'Add New Slide', group: 'Slides', onRun: handleAddSlide },
+            { id: 'open-layers', label: 'Open Layers Panel', group: 'View', onRun: () => { setSelectedLayerIds([]); setInspectorTab('layers'); setRightPanelVisible(true); if (window.innerWidth < 1024) setMobileSheet('inspector'); } },
             { id: 'open-projects', label: 'Open Saved Projects', group: 'File', onRun: () => setProjectsOpen(true) },
             { id: 'open-brand', label: 'Open Brand Kit', group: 'File', onRun: () => setBrandKitOpen(true) },
             { id: 'export', label: 'Export Design', group: 'File', onRun: () => setExportOpen(true) },
           ] as CommandItem[]
         }
+      />
+
+      {/* CUSTOM TEXT EFFECT CREATOR MODAL */}
+      <CustomTextEffectModal
+        open={customEffectModalOpen}
+        seedLayer={customEffectSeedLayer}
+        onClose={() => {
+          setCustomEffectModalOpen(false);
+          setCustomEffectSeedLayer(null);
+        }}
+        onSave={handleSaveCustomTextEffect}
       />
 
       {/* TOAST */}

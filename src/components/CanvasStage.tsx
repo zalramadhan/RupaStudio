@@ -73,11 +73,14 @@ import {
   normalizeGrainEffect,
 } from '../lib/grainEffects';
 import {
+  getBlurStack,
+  getMaxBlurPaddingRadius,
   isBlurConfigActive,
   makeBlurPinId,
   normalizeBlurConfig,
   renderBlurStudioCanvas,
   renderBlurStudioFromCanvas,
+  syncBlurConfigFromStack,
 } from '../lib/blurEngine';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
@@ -130,6 +133,7 @@ interface CanvasStageProps {
   onContextMenu?: (pos: { x: number; y: number; targetLayerId: string | null }) => void;
   blurOverlayLayerId?: string | null;
   activeBlurPinId?: string | null;
+  activeBlurStackItemId?: string | null;
   onSelectBlurPin?: (pinId: string | null) => void;
   onUpdateBlurConfig?: (layerId: string, config: ImageBlurConfig, live?: boolean) => void;
   onExitBlurOverlay?: () => void;
@@ -649,17 +653,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       ? (layer.shadowBlur ?? 16) * 1.4 +
         Math.max(Math.abs(layer.shadowOffsetX ?? 0), Math.abs(layer.shadowOffsetY ?? 6))
       : 0;
-    const blurMaxRadius = hasBlur
-      ? blurCfg.mode === 'field'
-        ? Math.max(...blurCfg.pins.map((p) => p.blur), 0)
-        : blurCfg.amount
-      : 0;
-    const blurPad = hasBlur
-      ? Math.ceil(
-          blurMaxRadius *
-            (blurCfg.mode === 'motion' ? 1.85 : blurCfg.mode === 'radial' ? 1.45 : 2.0)
-        )
-      : 0;
+    const blurPad = hasBlur ? getMaxBlurPaddingRadius(blurCfg) : 0;
     const strokePad = Math.ceil((layer.strokeWidth || 0) * 1.25);
     const pad = Math.min(
       220,
@@ -965,10 +959,15 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       }
     }
 
-    // Pass 4: Grain / Dissolve (seeded stochastic alpha dissolve + optional invert)
+    // Pass 4: Grain / Dissolve / Halftone (passes exact solid hex to bypass 8-bit premultiplied RGB shifts at faint alpha)
     const finalCanvas =
       hasGrain && grainFx
-        ? applyGrainDissolveToCanvas(cleanBlurCanvas, grainFx, scale)
+        ? applyGrainDissolveToCanvas(
+            cleanBlurCanvas,
+            grainFx,
+            scale,
+            isFlatSolidText ? layer.fill : undefined
+          )
         : cleanBlurCanvas;
 
     return {
@@ -2337,6 +2336,7 @@ interface BlurStudioOverlayProps {
   layer: ImageLayer | TextLayer;
   zoom: number;
   activePinId: string | null;
+  activeStackItemId?: string | null;
   onSelectPin: (pinId: string | null) => void;
   onUpdateBlurConfig: (layerId: string, config: ImageBlurConfig, live?: boolean) => void;
   onExit: () => void;
@@ -2346,6 +2346,7 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
   layer,
   zoom,
   activePinId,
+  activeStackItemId = null,
   onSelectPin,
   onUpdateBlurConfig,
   onExit,
@@ -2357,7 +2358,41 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
     moved: boolean;
   } | null>(null);
 
-  const cfg = useMemo(() => normalizeBlurConfig(layer), [layer]);
+  const rawCfg = useMemo(() => normalizeBlurConfig(layer), [layer]);
+  const stack = useMemo(() => getBlurStack(rawCfg), [rawCfg]);
+  const targetItem = useMemo(() => {
+    const isInteractive = (m: string) => m === 'field' || m === 'radial' || m === 'tilt-shift';
+    if (activeStackItemId) {
+      const exact = stack.find((it) => it.id === activeStackItemId && isInteractive(it.mode));
+      if (exact) return exact;
+    }
+    return (
+      stack.find((it) => it.enabled && isInteractive(it.mode)) ||
+      stack.find((it) => isInteractive(it.mode)) ||
+      null
+    );
+  }, [activeStackItemId, stack]);
+
+  const commitTargetPatch = useCallback(
+    (patch: Partial<typeof rawCfg>, live: boolean) => {
+      if (!targetItem) return;
+      const nextStack = stack.map((it) =>
+        it.id === targetItem.id
+          ? {
+              ...it,
+              ...(patch.pins !== undefined ? { pins: patch.pins } : {}),
+              ...(patch.centerX !== undefined ? { centerX: patch.centerX } : {}),
+              ...(patch.centerY !== undefined ? { centerY: patch.centerY } : {}),
+              ...(patch.focusPos !== undefined ? { focusPos: patch.focusPos } : {}),
+            }
+          : it
+      );
+      onUpdateBlurConfig(layer.id, syncBlurConfigFromStack(nextStack), live);
+    },
+    [layer.id, onUpdateBlurConfig, stack, targetItem]
+  );
+
+  const cfg = targetItem || rawCfg;
   const dispW = layer.width * zoom;
   const dispH = layer.height * zoom;
   const minDisp = Math.min(dispW, dispH);
@@ -2385,30 +2420,29 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const ds = dragStateRef.current;
-      if (!ds) return;
+      if (!ds || !targetItem) return;
       ds.moved = true;
       const { nx, ny } = toNormalized(e.clientX, e.clientY);
 
       if (ds.kind === 'pin' && ds.pinId) {
-        const nextPins = cfg.pins.map((p) =>
+        const nextPins = targetItem.pins.map((p) =>
           p.id === ds.pinId
             ? { ...p, nx: Math.round(nx * 1000) / 1000, ny: Math.round(ny * 1000) / 1000 }
             : p
         );
-        onUpdateBlurConfig(layer.id, { ...cfg, pins: nextPins }, true);
+        commitTargetPatch({ pins: nextPins }, true);
       } else if (ds.kind === 'radial') {
-        onUpdateBlurConfig(
-          layer.id,
-          { ...cfg, centerX: Math.round(nx * 1000) / 1000, centerY: Math.round(ny * 1000) / 1000 },
+        commitTargetPatch(
+          { centerX: Math.round(nx * 1000) / 1000, centerY: Math.round(ny * 1000) / 1000 },
           true
         );
       } else if (ds.kind === 'tilt') {
-        const rad = ((cfg.angle || 0) * Math.PI) / 180;
+        const rad = ((targetItem.angle || 0) * Math.PI) / 180;
         const dx = nx - 0.5;
         const dy = ny - 0.5;
         const proj = dx * Math.sin(rad) + dy * Math.cos(rad);
         const focusPos = Math.max(0.05, Math.min(0.95, 0.5 + proj));
-        onUpdateBlurConfig(layer.id, { ...cfg, focusPos: Math.round(focusPos * 1000) / 1000 }, true);
+        commitTargetPatch({ focusPos: Math.round(focusPos * 1000) / 1000 }, true);
       }
     };
 
@@ -2422,11 +2456,11 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [cfg, layer.id, onUpdateBlurConfig, toNormalized]);
+  }, [commitTargetPatch, targetItem, toNormalized]);
 
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;
-    if (cfg.mode !== 'field') return;
+    if (!targetItem || targetItem.mode !== 'field') return;
     const { nx, ny } = toNormalized(e.clientX, e.clientY);
     const newPin: FieldBlurPin = {
       id: makeBlurPinId(),
@@ -2435,12 +2469,12 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
       blur: 14,
       falloff: 0.38,
     };
-    const nextPins = [...cfg.pins, newPin];
-    onUpdateBlurConfig(layer.id, { ...cfg, pins: nextPins }, false);
+    const nextPins = [...targetItem.pins, newPin];
+    commitTargetPatch({ pins: nextPins }, false);
     onSelectPin(newPin.id);
   };
 
-  if (cfg.mode !== 'field' && cfg.mode !== 'radial' && cfg.mode !== 'tilt-shift') {
+  if (!targetItem || (cfg.mode !== 'field' && cfg.mode !== 'radial' && cfg.mode !== 'tilt-shift')) {
     return null;
   }
 
@@ -2732,6 +2766,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onContextMenu,
       blurOverlayLayerId,
       activeBlurPinId,
+      activeBlurStackItemId,
       onSelectBlurPin,
       onUpdateBlurConfig,
       onExitBlurOverlay,
@@ -3682,6 +3717,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               layer={blurOverlayLayer}
               zoom={zoom}
               activePinId={activeBlurPinId || null}
+              activeStackItemId={activeBlurStackItemId || null}
               onSelectPin={onSelectBlurPin}
               onUpdateBlurConfig={onUpdateBlurConfig}
               onExit={onExitBlurOverlay}

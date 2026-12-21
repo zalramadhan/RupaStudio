@@ -1,5 +1,10 @@
 import type { CSSProperties } from 'react';
-import type { TextEffect3D, TextEffectPresetId, TextLayer } from '../types/editor';
+import type {
+  CustomTextEffectPreset,
+  TextEffect3D,
+  TextEffectPresetId,
+  TextLayer,
+} from '../types/editor';
 
 export interface TextEffectPreset {
   id: Exclude<TextEffectPresetId, 'custom' | 'none'>;
@@ -319,5 +324,58 @@ export function buildCssTextEffectStyle(
     WebkitTextStroke:
       effectiveStrokeW > 0 ? `${Math.max(0.75, effectiveStrokeW * 0.45).toFixed(2)}px ${stroke}` : undefined,
     textShadow: shadows.length > 0 ? shadows.join(', ') : undefined,
+  };
+}
+
+const CUSTOM_TEXT_EFFECTS_KEY = 'rupa_custom_text_effects_v1';
+
+export function loadCustomTextEffectPresets(): CustomTextEffectPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_TEXT_EFFECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomTextEffectPresets(presets: CustomTextEffectPreset[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CUSTOM_TEXT_EFFECTS_KEY, JSON.stringify(presets.slice(0, 48)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function captureCustomTextEffectPreset(
+  layer: TextLayer,
+  name: string,
+  previewText?: string
+): CustomTextEffectPreset {
+  const cleanPreview =
+    (previewText || layer.text || 'TEXT').replace(/\s+/g, ' ').trim().slice(0, 8).toUpperCase() ||
+    'TEXT';
+  return {
+    id: `custom-fx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    name: name.trim() || 'Custom Effect',
+    previewText: cleanPreview,
+    createdAt: Date.now(),
+    fontFamily: layer.fontFamily,
+    fontWeight: layer.fontWeight,
+    fill: layer.fill,
+    fillGradient: layer.fillGradient ? { ...layer.fillGradient } : undefined,
+    stroke: layer.stroke,
+    strokeWidth: layer.strokeWidth,
+    effect3d: layer.effect3d ? { ...layer.effect3d } : undefined,
+    shadowEnabled: layer.shadowEnabled,
+    shadowColor: layer.shadowColor,
+    shadowBlur: layer.shadowBlur,
+    shadowOffsetX: layer.shadowOffsetX,
+    shadowOffsetY: layer.shadowOffsetY,
+    blurConfig: layer.blurConfig ? JSON.parse(JSON.stringify(layer.blurConfig)) : undefined,
+    grainEffect: layer.grainEffect ? { ...layer.grainEffect } : undefined,
   };
 }

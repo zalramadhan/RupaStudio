@@ -1,4 +1,4 @@
-import type { FieldBlurPin, ImageBlurConfig } from '../types/editor';
+import type { BlurMode, BlurStackItem, FieldBlurPin, ImageBlurConfig } from '../types/editor';
 
 export function makeBlurPinId(): string {
   return `pin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
@@ -45,10 +45,117 @@ export function normalizeBlurConfig(layer: {
   return { ...DEFAULT_BLUR_CONFIG, pins: [] };
 }
 
+export function makeBlurStackItemId(): string {
+  return `blur-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createBlurStackItem(
+  mode: Exclude<BlurMode, 'none'>,
+  partial?: Partial<BlurStackItem>
+): BlurStackItem {
+  const defaultAmount = mode === 'field' ? 0 : mode === 'gaussian' ? 10 : 14;
+  return {
+    id: partial?.id || makeBlurStackItemId(),
+    enabled: partial?.enabled ?? true,
+    mode,
+    amount: partial?.amount ?? defaultAmount,
+    angle: partial?.angle ?? 0,
+    centerX: partial?.centerX ?? 0.5,
+    centerY: partial?.centerY ?? 0.5,
+    radialStyle: partial?.radialStyle ?? 'zoom',
+    focusPos: partial?.focusPos ?? 0.5,
+    focusWidth: partial?.focusWidth ?? 0.28,
+    feather: partial?.feather ?? 0.24,
+    pins:
+      Array.isArray(partial?.pins) && partial.pins.length > 0
+        ? partial.pins
+        : mode === 'field'
+          ? createDefaultFieldPins()
+          : [],
+  };
+}
+
+export function isBlurItemActive(item: BlurStackItem): boolean {
+  if (!item.enabled) return false;
+  if (item.mode === 'field') return item.pins.some((p) => p.blur > 0.2);
+  return item.amount > 0.2;
+}
+
+export function getBlurStack(cfg: ImageBlurConfig): BlurStackItem[] {
+  if (Array.isArray(cfg.stack)) {
+    return cfg.stack.map((item) => ({
+      ...item,
+      pins: Array.isArray(item.pins) ? item.pins : [],
+    }));
+  }
+  if (cfg.mode !== 'none') {
+    const legacyActive =
+      cfg.mode === 'field' ? cfg.pins.some((p) => p.blur > 0.2) : cfg.amount > 0.2;
+    if (legacyActive || cfg.mode === 'field') {
+      return [
+        {
+          id: 'blur-legacy-0',
+          enabled: true,
+          mode: cfg.mode,
+          amount: cfg.amount,
+          angle: cfg.angle,
+          centerX: cfg.centerX,
+          centerY: cfg.centerY,
+          radialStyle: cfg.radialStyle,
+          focusPos: cfg.focusPos,
+          focusWidth: cfg.focusWidth,
+          feather: cfg.feather,
+          pins: Array.isArray(cfg.pins) ? cfg.pins : [],
+        },
+      ];
+    }
+  }
+  return [];
+}
+
+export function getActiveBlurStack(cfg: ImageBlurConfig): BlurStackItem[] {
+  return getBlurStack(cfg).filter(isBlurItemActive);
+}
+
+export function syncBlurConfigFromStack(stack: BlurStackItem[]): ImageBlurConfig {
+  const cleanStack = stack.map((item) => ({
+    ...item,
+    pins: Array.isArray(item.pins) ? item.pins : [],
+  }));
+  const primary = cleanStack.find((item) => item.enabled) || cleanStack[0];
+  if (!primary) {
+    return { ...DEFAULT_BLUR_CONFIG, pins: [], stack: [] };
+  }
+  return {
+    mode: primary.enabled ? primary.mode : 'none',
+    amount: primary.enabled ? primary.amount : 0,
+    angle: primary.angle,
+    centerX: primary.centerX,
+    centerY: primary.centerY,
+    radialStyle: primary.radialStyle,
+    focusPos: primary.focusPos,
+    focusWidth: primary.focusWidth,
+    feather: primary.feather,
+    pins: primary.pins,
+    stack: cleanStack,
+  };
+}
+
+export function getMaxBlurPaddingRadius(cfg: ImageBlurConfig): number {
+  const active = getActiveBlurStack(cfg);
+  if (active.length === 0) return 0;
+  let total = 0;
+  for (const item of active) {
+    const r =
+      item.mode === 'field' ? Math.max(...item.pins.map((p) => p.blur), 0) : item.amount;
+    const mult = item.mode === 'motion' ? 1.85 : item.mode === 'radial' ? 1.45 : 2.0;
+    total += r * mult;
+  }
+  return Math.min(200, Math.ceil(total));
+}
+
 export function isBlurConfigActive(cfg: ImageBlurConfig): boolean {
-  if (cfg.mode === 'none') return false;
-  if (cfg.mode === 'field') return cfg.pins.some((p) => p.blur > 0.2);
-  return cfg.amount > 0.2;
+  return getActiveBlurStack(cfg).length > 0;
 }
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement {
@@ -493,42 +600,78 @@ export function renderBlurStudioCanvas(
   flipY: boolean,
   highQuality = false
 ): HTMLCanvasElement {
-  const maxSide = highQuality ? 1400 : config.mode === 'field' ? 480 : 760;
+  const activeStack = getActiveBlurStack(config);
+  const hasField = activeStack.some((i) => i.mode === 'field');
+  const maxSide = highQuality ? 1400 : hasField ? 480 : 760;
   const ratio = Math.min(1, maxSide / Math.max(1, targetW, targetH));
   const workW = Math.max(24, Math.round(targetW * ratio));
   const workH = Math.max(24, Math.round(targetH * ratio));
   const scaleRatio = Math.max(0.25, workW / Math.max(1, targetW));
 
-  const base = drawCroppedBase(img, cropRect, workW, workH, flipX, flipY);
+  let cur = drawCroppedBase(img, cropRect, workW, workH, flipX, flipY);
+  for (const item of activeStack) {
+    cur = applySingleBlurPass(cur, item, scaleRatio, false);
+  }
+  return cur;
+}
 
-  switch (config.mode) {
+function applySingleBlurPass(
+  source: HTMLCanvasElement,
+  item: BlurStackItem,
+  scaleRatio: number,
+  preserveAlpha: boolean,
+  bounds?: { x: number; y: number; width: number; height: number }
+): HTMLCanvasElement {
+  switch (item.mode) {
     case 'gaussian':
-      return makeGaussianCanvas(base, config.amount * scaleRatio, false);
+      return makeGaussianCanvas(source, item.amount * scaleRatio, preserveAlpha);
     case 'field':
-      return renderFieldBlur(base, config.pins, scaleRatio, false);
+      return renderFieldBlur(source, item.pins, scaleRatio, preserveAlpha, bounds);
     case 'motion':
-      return renderMotionBlur(base, config.amount * scaleRatio * 1.6, config.angle, false);
+      return renderMotionBlur(
+        source,
+        item.amount * scaleRatio * 1.6,
+        item.angle,
+        preserveAlpha
+      );
     case 'radial':
       return renderRadialBlur(
-        base,
-        config.amount,
-        config.centerX,
-        config.centerY,
-        config.radialStyle,
-        false
+        source,
+        item.amount,
+        item.centerX,
+        item.centerY,
+        item.radialStyle,
+        preserveAlpha,
+        bounds
       );
     case 'tilt-shift':
-      return renderTiltShiftBlur(base, config, scaleRatio, false);
-    case 'none':
+      return renderTiltShiftBlur(
+        source,
+        {
+          mode: 'tilt-shift',
+          amount: item.amount,
+          angle: item.angle,
+          centerX: item.centerX,
+          centerY: item.centerY,
+          radialStyle: item.radialStyle,
+          focusPos: item.focusPos,
+          focusWidth: item.focusWidth,
+          feather: item.feather,
+          pins: item.pins,
+        },
+        scaleRatio,
+        preserveAlpha,
+        bounds
+      );
     default:
-      return base;
+      return source;
   }
 }
 
 /**
- * Applies Blur Studio (Gaussian, Field, Motion, Radial, Tilt-Shift) directly to any offscreen
- * canvas — used by text layers with `preserveAlpha: true` and optional `bounds` matching the
- * logical text box inside a padded offscreen buffer so on-canvas pins/guides align identically.
+ * Applies Blur Studio (Gaussian, Field, Motion, Radial, Tilt-Shift — single or stacked passes)
+ * directly to any offscreen canvas with optional `bounds` matching the logical text box inside
+ * a padded offscreen buffer so on-canvas pins/guides align identically.
  */
 export function renderBlurStudioFromCanvas(
   source: HTMLCanvasElement,
@@ -543,34 +686,12 @@ export function renderBlurStudioFromCanvas(
   const scaleRatio = opts?.scaleRatio ?? 1;
   const bounds = opts?.bounds;
 
-  if (!isBlurConfigActive(config)) return source;
+  const activeStack = getActiveBlurStack(config);
+  if (activeStack.length === 0) return source;
 
-  switch (config.mode) {
-    case 'gaussian':
-      return makeGaussianCanvas(source, config.amount * scaleRatio, preserveAlpha);
-    case 'field':
-      return renderFieldBlur(source, config.pins, scaleRatio, preserveAlpha, bounds);
-    case 'motion':
-      return renderMotionBlur(
-        source,
-        config.amount * scaleRatio * 1.6,
-        config.angle,
-        preserveAlpha
-      );
-    case 'radial':
-      return renderRadialBlur(
-        source,
-        config.amount,
-        config.centerX,
-        config.centerY,
-        config.radialStyle,
-        preserveAlpha,
-        bounds
-      );
-    case 'tilt-shift':
-      return renderTiltShiftBlur(source, config, scaleRatio, preserveAlpha, bounds);
-    case 'none':
-    default:
-      return source;
+  let cur = source;
+  for (const item of activeStack) {
+    cur = applySingleBlurPass(cur, item, scaleRatio, preserveAlpha, bounds);
   }
+  return cur;
 }

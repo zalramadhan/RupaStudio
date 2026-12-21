@@ -5,17 +5,10 @@ import {
   Image as ImageIcon,
   Shapes,
   Maximize2,
-  Layers,
   Upload,
   Square,
   Circle,
   Minus,
-  Eye,
-  EyeOff,
-  Lock,
-  Unlock,
-  ArrowUp,
-  ArrowDown,
   Trash2,
   Copy,
   RectangleHorizontal,
@@ -24,21 +17,18 @@ import {
   ArrowRight,
   Star,
   BadgeCheck,
-  GripVertical,
   FolderPlus,
   BookmarkPlus,
   Cloud,
   HardDrive,
-  Group,
-  Ungroup,
-  Pencil,
-  Check,
+  Plus,
   Sparkles,
   PanelLeftClose,
 } from 'lucide-react';
 import type {
   CanvasConfig,
   CanvasLayer,
+  CustomTextEffectPreset,
   GoogleFontMeta,
   SavedElement,
   TemplateCategory,
@@ -57,7 +47,7 @@ import {
 } from '../lib/textEffects';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
-export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size' | 'layers';
+export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size';
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
@@ -95,6 +85,11 @@ interface LeftSidebarProps {
   onSignInGoogle: () => void;
   onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'kicker' | 'quote') => void;
   onAddTextEffectPreset?: (presetId: string) => void;
+  customTextEffects?: CustomTextEffectPreset[];
+  hasSelectedText?: boolean;
+  onAddCustomTextEffect?: (preset: CustomTextEffectPreset) => void;
+  onDeleteCustomTextEffect?: (id: string) => void;
+  onOpenCreateCustomEffect?: (fromSelected: boolean) => void;
   onTriggerUpload: () => void;
   onTriggerUploadElement: () => void;
   onAddSavedElement: (element: SavedElement) => void;
@@ -103,16 +98,6 @@ interface LeftSidebarProps {
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
   onAddVectorIcon?: (iconId: string) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
-  onSelectLayer: (id: string, additive?: boolean) => void;
-  onToggleVisibility: (id: string) => void;
-  onToggleLock: (id: string) => void;
-  onMoveLayer: (id: string, direction: 'up' | 'down') => void;
-  onReorderLayer: (fromLayerIndex: number, toLayerIndex: number) => void;
-  onRenameLayer: (id: string, name: string) => void;
-  onGroupSelected: () => void;
-  onUngroupSelected: () => void;
-  onDuplicateLayer: (id: string) => void;
-  onDeleteLayer: (id: string) => void;
 }
 
 const RAIL_ITEMS: Array<{
@@ -125,7 +110,6 @@ const RAIL_ITEMS: Array<{
   { id: 'photo', label: 'Photo', icon: ImageIcon },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'size', label: 'Size', icon: Maximize2 },
-  { id: 'layers', label: 'Layers', icon: Layers },
 ];
 
 const TEMPLATE_CATEGORIES: TemplateCategory[] = [
@@ -174,6 +158,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSignInGoogle,
   onAddTextPreset,
   onAddTextEffectPreset,
+  customTextEffects = [],
+  hasSelectedText = false,
+  onAddCustomTextEffect,
+  onDeleteCustomTextEffect,
+  onOpenCreateCustomEffect,
   onTriggerUpload,
   onTriggerUploadElement,
   onAddSavedElement,
@@ -182,26 +171,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onAddShape,
   onAddVectorIcon,
   onApplyPresetSize,
-  onSelectLayer,
-  onToggleVisibility,
-  onToggleLock,
-  onMoveLayer,
-  onReorderLayer,
-  onRenameLayer,
-  onGroupSelected,
-  onUngroupSelected,
-  onDuplicateLayer,
-  onDeleteLayer,
 }) => {
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('Semua');
   const [iconCat, setIconCat] = useState<'All' | VectorIconCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
   const [customW, setCustomW] = useState(String(canvas.width));
   const [customH, setCustomH] = useState(String(canvas.height));
-  const [dragTopIdx, setDragTopIdx] = useState<number | null>(null);
-  const [dropTopIdx, setDropTopIdx] = useState<number | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
 
   React.useEffect(() => {
     setCustomW(String(canvas.width));
@@ -214,8 +189,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     if (templateCat === 'Template Saya') return customTemplates;
     return combined.filter((t) => t.category === templateCat);
   }, [customTemplates, templateCat]);
-
-  const layersTopToBottom = useMemo(() => [...layers].reverse(), [layers]);
 
   const handleApplyCustomSize = (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,14 +276,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             {activeTab === 'photo' && 'Photos & Gallery'}
             {activeTab === 'elements' && 'Elements & Icons'}
             {activeTab === 'size' && 'Size & Guides'}
-            {activeTab === 'layers' && 'Layer Stack'}
           </h2>
           <div className="flex items-center gap-2">
-            {activeTab === 'layers' && (
-              <span className="text-[11px] font-mono tabular-nums text-[#637061]">
-                {layers.length}
-              </span>
-            )}
             {!mobileMode && onHidePanel && (
               <button
                 type="button"
@@ -494,45 +461,134 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </button>
 
               {onAddTextEffectPreset && (
-                <div className="pt-3 mt-1 border-t border-[#242C24] space-y-2">
-                  <div className="flex items-center justify-between">
+                <div className="pt-3 mt-1 border-t border-[#242C24] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                      3D Text Effects
+                      Text Effects
                     </h3>
-                    <span className="text-[10px] text-[#637061]">Editable</span>
+                    <div className="flex items-center gap-1">
+                      {hasSelectedText && onOpenCreateCustomEffect && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCreateCustomEffect(true)}
+                          className="h-6 px-2 rounded-md bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#CBD5C8] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          title="Save selected text layer as a preset"
+                        >
+                          <BookmarkPlus className="w-3 h-3 text-[#A3E635]" />
+                          Save
+                        </button>
+                      )}
+                      {onOpenCreateCustomEffect && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCreateCustomEffect(false)}
+                          className="h-6 px-2 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          title="Create a new custom text effect preset"
+                        >
+                          <Plus className="w-3 h-3" />
+                          New
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {TEXT_EFFECT_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => onAddTextEffectPreset(preset.id)}
-                        className="group p-2.5 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
-                        title={preset.description}
-                      >
-                        <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
-                          <span
-                            className="text-[17px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
-                            style={{
-                              fontFamily: `"Plus Jakarta Sans", sans-serif`,
-                              ...buildCssTextEffectStyle(
-                                preset.fill,
-                                preset.stroke,
-                                preset.strokeWidth,
-                                preset.effect3d,
-                                0.34
-                              ),
-                            }}
-                          >
-                            {preset.previewText}
+
+                  {customTextEffects.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[10px] text-[#7D8C7B]">Custom Effects</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {customTextEffects.map((preset) => {
+                          const previewStyle = buildCssTextEffectStyle(
+                            preset.fill,
+                            preset.stroke,
+                            preset.strokeWidth,
+                            preset.effect3d,
+                            0.34
+                          );
+                          return (
+                            <div
+                              key={preset.id}
+                              className="group relative rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 overflow-hidden transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onAddCustomTextEffect?.(preset)}
+                                className="w-full p-2.5 flex flex-col items-center gap-1.5 cursor-pointer"
+                                title={`Add "${preset.name}" text effect`}
+                              >
+                                <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden px-1">
+                                  <span
+                                    className="text-[15px] tracking-tight leading-none select-none truncate transition-transform group-hover:scale-105"
+                                    style={{
+                                      fontFamily: `"${preset.fontFamily}", sans-serif`,
+                                      fontWeight: preset.fontWeight,
+                                      ...previewStyle,
+                                    }}
+                                  >
+                                    {preset.previewText || 'STYLE'}
+                                  </span>
+                                </div>
+                                <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                                  {preset.name}
+                                </span>
+                              </button>
+                              {onDeleteCustomTextEffect && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onDeleteCustomTextEffect(preset.id);
+                                  }}
+                                  className="absolute top-1 right-1 w-5 h-5 rounded bg-[#090B09]/90 border border-[#242C24] text-[#7D8C7B] hover:text-[#FCA5A5] hover:border-[#7F1D1D]/70 hidden group-hover:flex items-center justify-center cursor-pointer"
+                                  title="Delete preset"
+                                  aria-label={`Delete ${preset.name}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    {customTextEffects.length > 0 && (
+                      <div className="text-[10px] text-[#7D8C7B]">Built-in 3D Effects</div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      {TEXT_EFFECT_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => onAddTextEffectPreset(preset.id)}
+                          className="group p-2.5 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
+                          title={preset.description}
+                        >
+                          <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
+                            <span
+                              className="text-[17px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
+                              style={{
+                                fontFamily: `"Plus Jakarta Sans", sans-serif`,
+                                ...buildCssTextEffectStyle(
+                                  preset.fill,
+                                  preset.stroke,
+                                  preset.strokeWidth,
+                                  preset.effect3d,
+                                  0.34
+                                ),
+                              }}
+                            >
+                              {preset.previewText}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                            {preset.name}
                           </span>
-                        </div>
-                        <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
-                          {preset.name}
-                        </span>
-                      </button>
-                    ))}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}
@@ -970,266 +1026,6 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           )}
 
-          {/* LAYERS */}
-          {activeTab === 'layers' && (
-            <div className="space-y-1.5">
-              {layersTopToBottom.length === 0 ? (
-                <div className="py-10 text-center text-xs text-[#637061]">
-                  No layers on the canvas yet.
-                </div>
-              ) : (
-                <>
-                  {selectedLayerIds.length >= 1 && (
-                    <div className="flex items-center gap-1.5 pb-1">
-                      {selectedLayerIds.length >= 2 && (
-                        <button
-                          type="button"
-                          onClick={onGroupSelected}
-                          className="flex-1 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <Group className="w-3 h-3" />
-                          Group ({selectedLayerIds.length})
-                        </button>
-                      )}
-                      {layers.some((l) => selectedLayerIds.includes(l.id) && l.groupId) && (
-                        <button
-                          type="button"
-                          onClick={onUngroupSelected}
-                          className="flex-1 h-7 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                        >
-                          <Ungroup className="w-3 h-3" />
-                          Ungroup
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <p className="text-[10px] text-[#637061] pb-1">
-                    Double-click a name to rename. Drag the handle to reorder.
-                  </p>
-                  {layersTopToBottom.map((layer, topIdx) => {
-                    const isSelected = selectedLayerIds.includes(layer.id);
-                    const isDragging = dragTopIdx === topIdx;
-                    const isDropTarget =
-                      dragTopIdx !== null && dropTopIdx === topIdx && dragTopIdx !== topIdx;
-                    const isRenaming = renamingId === layer.id;
-                    const displayLabel =
-                      layer.name || (layer.type === 'text' ? layer.text.replace(/\n/g, ' ') : layer.type);
-
-                    return (
-                      <div
-                        key={layer.id}
-                        draggable={!isRenaming}
-                        onDragStart={(e) => {
-                          setDragTopIdx(topIdx);
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/plain', String(topIdx));
-                        }}
-                        onDragOver={(e) => {
-                          if (dragTopIdx === null) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                          if (dropTopIdx !== topIdx) setDropTopIdx(topIdx);
-                        }}
-                        onDragLeave={() => {
-                          if (dropTopIdx === topIdx) setDropTopIdx(null);
-                        }}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          if (dragTopIdx !== null && dragTopIdx !== topIdx) {
-                            const last = layers.length - 1;
-                            onReorderLayer(last - dragTopIdx, last - topIdx);
-                          }
-                          setDragTopIdx(null);
-                          setDropTopIdx(null);
-                        }}
-                        onDragEnd={() => {
-                          setDragTopIdx(null);
-                          setDropTopIdx(null);
-                        }}
-                        onClick={(e) => onSelectLayer(layer.id, e.shiftKey || e.metaKey || e.ctrlKey)}
-                        className={`group rounded-lg px-2 py-2 border flex items-center gap-1.5 transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-[#84CC16]/15 border-[#84CC16]'
-                            : 'bg-[#1A1F1A] border-[#242C24] hover:border-[#313B31]'
-                        } ${isDragging ? 'opacity-45' : ''} ${
-                          isDropTarget ? 'ring-2 ring-[#A3E635]' : ''
-                        }`}
-                      >
-                        <span
-                          className="text-[#4C594B] hover:text-[#98A695] shrink-0 cursor-grab"
-                          title="Drag to reorder"
-                        >
-                          <GripVertical className="w-3.5 h-3.5" />
-                        </span>
-                        <span className={isSelected ? 'text-[#A3E635] shrink-0' : 'text-[#98A695] shrink-0'}>
-                          {layer.type === 'text' && <Type className="w-3.5 h-3.5" />}
-                          {layer.type === 'image' && <ImageIcon className="w-3.5 h-3.5" />}
-                          {layer.type === 'rect' && <Square className="w-3.5 h-3.5" />}
-                          {layer.type === 'circle' && <Circle className="w-3.5 h-3.5" />}
-                          {layer.type === 'line' && <Minus className="w-3.5 h-3.5" />}
-                          {layer.type === 'arrow' && <ArrowRight className="w-3.5 h-3.5" />}
-                          {layer.type === 'star' && <Star className="w-3.5 h-3.5" />}
-                          {layer.type === 'badge' && <BadgeCheck className="w-3.5 h-3.5" />}
-                          {layer.type === 'icon' && <Sparkles className="w-3.5 h-3.5" />}
-                        </span>
-                        <div
-                          className="min-w-0 flex-1"
-                          onDoubleClick={(e) => {
-                            e.stopPropagation();
-                            setRenamingId(layer.id);
-                            setRenameDraft(displayLabel);
-                          }}
-                        >
-                          {isRenaming ? (
-                            <form
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                const nextName = renameDraft.trim();
-                                if (nextName) onRenameLayer(layer.id, nextName.slice(0, 60));
-                                setRenamingId(null);
-                              }}
-                              className="flex items-center gap-1"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <input
-                                type="text"
-                                value={renameDraft}
-                                autoFocus
-                                maxLength={60}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onBlur={() => {
-                                  const nextName = renameDraft.trim();
-                                  if (nextName) onRenameLayer(layer.id, nextName.slice(0, 60));
-                                  setRenamingId(null);
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Escape') setRenamingId(null);
-                                }}
-                                className="w-full h-6 px-1.5 rounded bg-[#090B09] border border-[#84CC16] text-[11px] text-[#F3F6F1] outline-none"
-                              />
-                              <button
-                                type="submit"
-                                className="p-0.5 text-[#A3E635] cursor-pointer"
-                                aria-label="Save layer name"
-                              >
-                                <Check className="w-3 h-3" />
-                              </button>
-                            </form>
-                          ) : (
-                            <div className="flex items-center gap-1 min-w-0">
-                              <div className="text-xs text-[#F3F6F1] truncate">{displayLabel}</div>
-                              {layer.groupId && (
-                                <Group
-                                  className="w-3 h-3 text-[#A3E635]/80 shrink-0"
-                                  aria-label="In group"
-                                />
-                              )}
-                            </div>
-                          )}
-                        </div>
-                        {!isRenaming && (
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setRenamingId(layer.id);
-                                setRenameDraft(displayLabel);
-                              }}
-                              className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
-                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
-                              }`}
-                              title="Rename layer"
-                            >
-                              <Pencil className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onMoveLayer(layer.id, 'up');
-                              }}
-                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title="Move layer up"
-                            >
-                              <ArrowUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onMoveLayer(layer.id, 'down');
-                              }}
-                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title="Move layer down"
-                            >
-                              <ArrowDown className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleVisibility(layer.id);
-                              }}
-                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title={layer.visible ? 'Hide' : 'Show'}
-                            >
-                              {layer.visible ? (
-                                <Eye className="w-3 h-3" />
-                              ) : (
-                                <EyeOff className="w-3 h-3 text-[#F59E0B]" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onToggleLock(layer.id);
-                              }}
-                              className="p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
-                              title={layer.locked ? 'Unlock' : 'Lock layer'}
-                            >
-                              {layer.locked ? (
-                                <Lock className="w-3 h-3 text-[#F59E0B]" />
-                              ) : (
-                                <Unlock className="w-3 h-3" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDuplicateLayer(layer.id);
-                              }}
-                              className={`p-1 text-[#637061] hover:text-[#F3F6F1] cursor-pointer ${
-                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
-                              }`}
-                              title="Duplicate"
-                            >
-                              <Copy className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDeleteLayer(layer.id);
-                              }}
-                              className={`p-1 text-[#637061] hover:text-[#EF4444] cursor-pointer ${
-                                mobileMode || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
-                              }`}
-                              title="Delete"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </>
-              )}
-            </div>
-          )}
         </div>
       </div>
     </aside>
