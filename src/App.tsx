@@ -28,6 +28,7 @@ import {
   MoreHorizontal,
   Check,
   LayoutGrid,
+  Command,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
@@ -43,6 +44,7 @@ import type {
   SavedElement,
   SavedProject,
   SavedProjectMeta,
+  SavedTextStyle,
   ShapeLayer,
   Slide,
   TextLayer,
@@ -58,6 +60,16 @@ import { ProjectsModal } from './components/ProjectsModal';
 import { BrandKitModal } from './components/BrandKitModal';
 import { CarouselGridModal } from './components/CarouselGridModal';
 import { CanvasContextMenu, type ContextMenuState } from './components/CanvasContextMenu';
+import { CommandPaletteModal, type CommandItem } from './components/CommandPaletteModal';
+import {
+  applySavedTextStyleToPatch,
+  buildStylePatchForLayer,
+  captureTextStyle,
+  extractLayerStyle,
+  loadSavedTextStyles,
+  saveSavedTextStyles,
+  type CopiedLayerStyle,
+} from './lib/styleUtils';
 import { fetchGoogleFontsCatalog, loadGoogleFont } from './lib/googleFonts';
 import { compressElementForCloud, compressImageFile } from './lib/imageUtils';
 import { buildTemplateFromSlide, instantiateTemplate, makeLayerId } from './lib/templates';
@@ -68,7 +80,6 @@ import {
 } from './lib/layoutUtils';
 import { fitTextLayerBox } from './lib/textMetrics';
 import { TEXT_EFFECT_PRESET_MAP } from './lib/textEffects';
-import { CHROME_EFFECT_PRESET_MAP } from './lib/chromeEffects';
 import { VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
@@ -256,6 +267,12 @@ export default function App() {
   const [topMenuOpen, setTopMenuOpen] = useState(false);
   const topMenuRef = useRef<HTMLDivElement | null>(null);
   const [clipboardLayers, setClipboardLayers] = useState<CanvasLayer[]>([]);
+  const [copiedStyle, setCopiedStyle] = useState<CopiedLayerStyle | null>(null);
+  const [savedTextStyles, setSavedTextStyles] = useState<SavedTextStyle[]>(() =>
+    loadSavedTextStyles()
+  );
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandTab, setCommandTab] = useState<'commands' | 'shortcuts'>('commands');
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savedElements, setSavedElements] = useState<SavedElement[]>([]);
@@ -1611,68 +1628,6 @@ export default function App() {
     [canvas.width, canvas.height, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
-  // Add Hero Text with Metallic Chrome Effect Preset
-  const handleAddChromePreset = useCallback(
-    async (presetId: string) => {
-      const preset = CHROME_EFFECT_PRESET_MAP[presetId];
-      if (!preset) return;
-      const scale = Math.min(canvas.width, canvas.height) / 1080;
-      const fontFamily = preset.fontFamily || 'Space Grotesk';
-      await loadGoogleFont(fontFamily, fontsMap.get(fontFamily));
-
-      const w = Math.round(canvas.width * 0.78);
-      const fontSize = Math.max(24, Math.round(122 * scale));
-      const layer: TextLayer = {
-        id: makeLayerId('txt'),
-        type: 'text',
-        name: `${preset.name} Chrome`,
-        x: Math.round((canvas.width - w) / 2),
-        y: Math.round(canvas.height * 0.38),
-        width: w,
-        height: Math.round(fontSize * 1.4),
-        rotation: 0,
-        opacity: 1,
-        visible: true,
-        locked: false,
-        text: preset.previewText,
-        fontFamily,
-        fontSize,
-        fontWeight: preset.fontWeight ?? 800,
-        fontStyle: 'normal',
-        textAlign: 'center',
-        lineHeight: 1.12,
-        letterSpacing: preset.id === 'obsidian' ? 2 : 0,
-        fill: '#E2E8F0',
-        textTransform: 'uppercase',
-        backgroundColor: '#111318',
-        backgroundOpacity: 0,
-        backgroundPadding: 16,
-        backgroundRadius: 8,
-        shadowEnabled: true,
-        shadowColor: '#000000',
-        shadowBlur: 24,
-        shadowOffsetX: 0,
-        shadowOffsetY: 10,
-        shadowOpacity: 0.55,
-        stroke: '#000000',
-        strokeWidth: 0,
-        curveAngle: 0,
-        autoFitBox: true,
-        chromeEffect: { ...preset.chromeEffect },
-      };
-      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
-      layer.width = fitted.width;
-      layer.height = fitted.height;
-      layer.x = Math.round((canvas.width - fitted.width) / 2);
-
-      pushUndo();
-      setActiveLayers((prev) => [...prev, layer]);
-      handleSelectLayers([layer.id]);
-      if (window.innerWidth < 1024) setMobileSheet(null);
-    },
-    [canvas.width, canvas.height, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
-  );
-
   // Apply Text Layout Template
   const handleApplyTemplate = useCallback(
     async (template: TextTemplate, replaceExisting: boolean) => {
@@ -2357,6 +2312,18 @@ export default function App() {
       if (isTyping) return;
 
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandTab('commands');
+        setCommandOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === '?' && !mod && !e.altKey) {
+        e.preventDefault();
+        setCommandTab('shortcuts');
+        setCommandOpen(true);
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -2378,6 +2345,30 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'd' && selectedLayerIds.length > 0) {
         e.preventDefault();
         handleDuplicateSelected();
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && selectedLayerIds.length === 1) {
+        e.preventDefault();
+        const target = layersRef.current.find((l) => l.id === selectedLayerIds[0]);
+        if (target) {
+          setCopiedStyle(extractLayerStyle(target));
+          showToast('Style copied');
+        }
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'v' && selectedLayerIds.length > 0 && copiedStyle) {
+        e.preventDefault();
+        const updates = selectedLayerIds
+          .map((id) => {
+            const target = layersRef.current.find((l) => l.id === id);
+            if (!target || target.locked) return null;
+            return { id, patch: buildStylePatchForLayer(target, copiedStyle) };
+          })
+          .filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u));
+        if (updates.length > 0) {
+          handleCommitBatchUpdates(updates);
+          showToast('Style pasted');
+        }
         return;
       }
       if (mod && e.key.toLowerCase() === 'c' && selectedLayerIds.length > 0) {
@@ -2457,6 +2448,8 @@ export default function App() {
   }, [
     blurOverlayLayerId,
     clipboardLayers.length,
+    copiedStyle,
+    handleCommitBatchUpdates,
     handleCopyLayers,
     handleCutLayers,
     handleDeleteSelected,
@@ -2466,6 +2459,7 @@ export default function App() {
     handleRedo,
     handleSelectLayers,
     handleUndo,
+    showToast,
     handleUngroupSelected,
     handleUpdateLayerLocal,
     leftPanelVisible,
@@ -2576,8 +2570,21 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right: Grouped Menu Dropdown + Primary Export */}
+        {/* Right: Command Search + Grouped Menu Dropdown + Primary Export */}
         <div className="flex items-center justify-end gap-1.5 lg:gap-2 shrink-0 flex-1">
+          <button
+            type="button"
+            onClick={() => {
+              setCommandTab('commands');
+              setCommandOpen(true);
+            }}
+            className="hidden sm:inline-flex h-8 px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs text-[#98A695] hover:text-[#F3F6F1] items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            title="Command search & shortcuts (Ctrl+K)"
+            aria-label="Command search"
+          >
+            <Command className="w-3.5 h-3.5" />
+            <span className="font-mono text-[10px] text-[#637061]">Ctrl+K</span>
+          </button>
           <div className="relative" ref={topMenuRef}>
             <button
               type="button"
@@ -2875,7 +2882,6 @@ export default function App() {
             onSignInGoogle={handleSignInGoogle}
             onAddTextPreset={handleAddTextPreset}
             onAddTextEffectPreset={handleAddTextEffectPreset}
-            onAddChromePreset={handleAddChromePreset}
             onTriggerUpload={() => fileInputRef.current?.click()}
             onTriggerUploadElement={() => elementInputRef.current?.click()}
             onAddSavedElement={handleAddSavedElement}
@@ -2953,6 +2959,31 @@ export default function App() {
             onExitBlurOverlay={() => setBlurOverlayLayerId(null)}
             editTextRequestId={editTextRequestId}
             onClearEditTextRequest={() => setEditTextRequestId(null)}
+            hasCopiedStyle={Boolean(copiedStyle)}
+            onCopyStyle={() => {
+              if (selectedLayers.length === 1) {
+                setCopiedStyle(extractLayerStyle(selectedLayers[0]));
+                showToast('Style copied');
+              }
+            }}
+            onPasteStyle={() => {
+              if (!copiedStyle || selectedLayerIds.length === 0) return;
+              const updates = selectedLayerIds
+                .map((id) => {
+                  const target = layersRef.current.find((l) => l.id === id);
+                  if (!target || target.locked) return null;
+                  return { id, patch: buildStylePatchForLayer(target, copiedStyle) };
+                })
+                .filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u));
+              if (updates.length > 0) {
+                handleCommitBatchUpdates(updates);
+                showToast('Style pasted');
+              }
+            }}
+            onDuplicateLayer={handleDuplicateLayer}
+            onBringToFront={handleBringToFront}
+            onDeleteLayer={handleDeleteLayer}
+            onToggleLockLayer={handleToggleLock}
           />
 
           <div className={mobileSheet ? 'hidden lg:block' : 'block'}>
@@ -3015,6 +3046,45 @@ export default function App() {
             onToggleBlurOverlay={setBlurOverlayLayerId}
             onSelectBlurPin={setActiveBlurPinId}
             onFitTextBox={handleFitTextBox}
+            hasCopiedStyle={Boolean(copiedStyle)}
+            onCopyStyle={() => {
+              if (selectedLayers.length === 1) {
+                setCopiedStyle(extractLayerStyle(selectedLayers[0]));
+                showToast('Style copied');
+              }
+            }}
+            onPasteStyle={() => {
+              if (!copiedStyle || selectedLayerIds.length === 0) return;
+              const updates = selectedLayerIds
+                .map((id) => {
+                  const target = layersRef.current.find((l) => l.id === id);
+                  if (!target || target.locked) return null;
+                  return { id, patch: buildStylePatchForLayer(target, copiedStyle) };
+                })
+                .filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u));
+              if (updates.length > 0) {
+                handleCommitBatchUpdates(updates);
+                showToast('Style pasted');
+              }
+            }}
+            savedTextStyles={savedTextStyles}
+            onSaveTextStyle={(layer) => {
+              const next = [captureTextStyle(layer), ...savedTextStyles].slice(0, 12);
+              setSavedTextStyles(next);
+              saveSavedTextStyles(next);
+              showToast('Text style saved');
+            }}
+            onApplyTextStyle={(layerId, style) => {
+              void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
+                handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
+                showToast(`Applied ${style.name}`);
+              });
+            }}
+            onDeleteTextStyle={(styleId) => {
+              const next = savedTextStyles.filter((s) => s.id !== styleId);
+              setSavedTextStyles(next);
+              saveSavedTextStyles(next);
+            }}
             onHidePanel={() => setRightPanelVisible(false)}
           />
         )}
@@ -3069,7 +3139,6 @@ export default function App() {
                   onSignInGoogle={handleSignInGoogle}
                   onAddTextPreset={handleAddTextPreset}
                   onAddTextEffectPreset={handleAddTextEffectPreset}
-                  onAddChromePreset={handleAddChromePreset}
                   onTriggerUpload={() => fileInputRef.current?.click()}
                   onTriggerUploadElement={() => elementInputRef.current?.click()}
                   onAddSavedElement={handleAddSavedElement}
@@ -3127,6 +3196,45 @@ export default function App() {
                   }}
                   onSelectBlurPin={setActiveBlurPinId}
                   onFitTextBox={handleFitTextBox}
+                  hasCopiedStyle={Boolean(copiedStyle)}
+                  onCopyStyle={() => {
+                    if (selectedLayers.length === 1) {
+                      setCopiedStyle(extractLayerStyle(selectedLayers[0]));
+                      showToast('Style copied');
+                    }
+                  }}
+                  onPasteStyle={() => {
+                    if (!copiedStyle || selectedLayerIds.length === 0) return;
+                    const updates = selectedLayerIds
+                      .map((id) => {
+                        const target = layersRef.current.find((l) => l.id === id);
+                        if (!target || target.locked) return null;
+                        return { id, patch: buildStylePatchForLayer(target, copiedStyle) };
+                      })
+                      .filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u));
+                    if (updates.length > 0) {
+                      handleCommitBatchUpdates(updates);
+                      showToast('Style pasted');
+                    }
+                  }}
+                  savedTextStyles={savedTextStyles}
+                  onSaveTextStyle={(layer) => {
+                    const next = [captureTextStyle(layer), ...savedTextStyles].slice(0, 12);
+                    setSavedTextStyles(next);
+                    saveSavedTextStyles(next);
+                    showToast('Text style saved');
+                  }}
+                  onApplyTextStyle={(layerId, style) => {
+                    void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
+                      handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
+                      showToast(`Applied ${style.name}`);
+                    });
+                  }}
+                  onDeleteTextStyle={(styleId) => {
+                    const next = savedTextStyles.filter((s) => s.id !== styleId);
+                    setSavedTextStyles(next);
+                    saveSavedTextStyles(next);
+                  }}
                 />
               )}
             </div>
@@ -3275,11 +3383,32 @@ export default function App() {
         canGroup={selectedLayers.length >= 2}
         canUngroup={selectedLayers.some((l) => Boolean(l.groupId))}
         hasClipboard={clipboardLayers.length > 0}
+        hasCopiedStyle={Boolean(copiedStyle)}
         isLocked={selectedLayers.length === 1 ? Boolean(selectedLayers[0].locked) : false}
         onClose={() => setContextMenu(null)}
         onCopy={handleCopyLayers}
         onCut={handleCutLayers}
         onPaste={handlePasteLayers}
+        onCopyStyle={() => {
+          if (selectedLayers.length === 1) {
+            setCopiedStyle(extractLayerStyle(selectedLayers[0]));
+            showToast('Style copied');
+          }
+        }}
+        onPasteStyle={() => {
+          if (!copiedStyle || selectedLayerIds.length === 0) return;
+          const updates = selectedLayerIds
+            .map((id) => {
+              const target = layersRef.current.find((l) => l.id === id);
+              if (!target || target.locked) return null;
+              return { id, patch: buildStylePatchForLayer(target, copiedStyle) };
+            })
+            .filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u));
+          if (updates.length > 0) {
+            handleCommitBatchUpdates(updates);
+            showToast('Style pasted');
+          }
+        }}
         onDuplicate={handleDuplicateSelected}
         onGroup={handleGroupSelected}
         onUngroup={handleUngroupSelected}
@@ -3299,6 +3428,39 @@ export default function App() {
           if (selectedLayerIds.length === 1) handleToggleLock(selectedLayerIds[0]);
         }}
         onDelete={handleDeleteSelected}
+      />
+
+      {/* QUICK COMMAND SEARCH & KEYBOARD SHORTCUTS MODAL */}
+      <CommandPaletteModal
+        open={commandOpen}
+        initialTab={commandTab}
+        onClose={() => setCommandOpen(false)}
+        commands={
+          [
+            { id: 'add-heading', label: 'Add Heading Text', group: 'Create', onRun: () => void handleAddTextPreset('heading') },
+            { id: 'add-3d', label: 'Add 3D Effect Text', group: 'Create', onRun: () => void handleAddTextEffectPreset('retro') },
+            { id: 'upload-photo', label: 'Upload Photo', group: 'Create', onRun: () => fileInputRef.current?.click() },
+            { id: 'add-rect', label: 'Add Rectangle Shape', group: 'Create', onRun: () => handleAddShape('rect') },
+            { id: 'add-circle', label: 'Add Circle Shape', group: 'Create', onRun: () => handleAddShape('circle') },
+            { id: 'copy-style', label: 'Copy Selected Layer Style', group: 'Style', shortcut: 'Ctrl+Shift+C', disabled: selectedLayers.length !== 1, onRun: () => { if (selectedLayers.length === 1) { setCopiedStyle(extractLayerStyle(selectedLayers[0])); showToast('Style copied'); } } },
+            { id: 'paste-style', label: 'Paste Style to Selected', group: 'Style', shortcut: 'Ctrl+Shift+V', disabled: !copiedStyle || selectedLayers.length === 0, onRun: () => { if (!copiedStyle) return; const updates = selectedLayerIds.map((id) => { const t = layersRef.current.find((l) => l.id === id); return t && !t.locked ? { id, patch: buildStylePatchForLayer(t, copiedStyle) } : null; }).filter((u): u is { id: string; patch: Partial<CanvasLayer> } => Boolean(u)); if (updates.length > 0) { handleCommitBatchUpdates(updates); showToast('Style pasted'); } } },
+            { id: 'duplicate', label: 'Duplicate Selected Layer', group: 'Edit', shortcut: 'Ctrl+D', disabled: selectedLayers.length === 0, onRun: handleDuplicateSelected },
+            { id: 'group', label: 'Group Selected Layers', group: 'Edit', shortcut: 'Ctrl+G', disabled: selectedLayers.length < 2, onRun: handleGroupSelected },
+            { id: 'ungroup', label: 'Ungroup Layers', group: 'Edit', shortcut: 'Ctrl+Shift+G', disabled: !selectedLayers.some((l) => Boolean(l.groupId)), onRun: handleUngroupSelected },
+            { id: 'align-center', label: 'Center Horizontally & Vertically', group: 'Layout', disabled: selectedLayers.length === 0, onRun: () => { const hMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-h'); const vMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-v'); const merged = new Map<string, Partial<CanvasLayer>>(); hMap.forEach((p, id) => merged.set(id, { ...p })); vMap.forEach((p, id) => merged.set(id, { ...(merged.get(id) ?? {}), ...p })); if (merged.size > 0) { const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = []; merged.forEach((patch, id) => updates.push({ id, patch })); handleCommitBatchUpdates(updates); } } },
+            { id: 'fit-text', label: 'Fit Text Box to Content', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text', onRun: () => { if (selectedLayers[0]) handleFitTextBox(selectedLayers[0].id); } },
+            { id: 'undo', label: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', disabled: undoStack.length === 0, onRun: handleUndo },
+            { id: 'redo', label: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', disabled: redoStack.length === 0, onRun: handleRedo },
+            { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },
+            { id: 'toggle-safe', label: 'Toggle Safe Zones', group: 'View', onRun: () => setShowSafeZones((prev) => !prev) },
+            { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },
+            { id: 'slide-grid', label: 'Open Slide Grid Preview', group: 'Slides', onRun: () => setCarouselGridOpen(true) },
+            { id: 'add-slide', label: 'Add New Slide', group: 'Slides', onRun: handleAddSlide },
+            { id: 'open-projects', label: 'Open Saved Projects', group: 'File', onRun: () => setProjectsOpen(true) },
+            { id: 'open-brand', label: 'Open Brand Kit', group: 'File', onRun: () => setBrandKitOpen(true) },
+            { id: 'export', label: 'Export Design', group: 'File', onRun: () => setExportOpen(true) },
+          ] as CommandItem[]
+        }
       />
 
       {/* TOAST */}

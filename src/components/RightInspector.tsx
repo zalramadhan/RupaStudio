@@ -42,6 +42,13 @@ import {
   SlidersHorizontal,
   Move,
   Square,
+  Grid3X3,
+  Paintbrush,
+  ClipboardPaste,
+  BookmarkPlus,
+  Frame,
+  SunMedium,
+  Sparkle,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -49,12 +56,14 @@ import type {
   BrandKit,
   CanvasConfig,
   CanvasLayer,
-  ChromeTextEffect,
   GoogleFontMeta,
   GradientFill,
+  GrainEffect,
+  GrainTextEffect,
   ImageBlurConfig,
   ImageFrameShape,
   ImageLayer,
+  SavedTextStyle,
   ShapeLayer,
   TextEffect3D,
   TextLayer,
@@ -72,11 +81,11 @@ import {
   normalizeTextEffect3D,
 } from '../lib/textEffects';
 import {
-  CHROME_EFFECT_PRESETS,
-  buildCssChromeStyle,
-  normalizeChromeEffect,
-} from '../lib/chromeEffects';
+  DEFAULT_GRAIN_EFFECT,
+  normalizeGrainEffect,
+} from '../lib/grainEffects';
 import { GoogleFontPicker } from './GoogleFontPicker';
+import { GrainEffectControls } from './GrainEffectControls';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
@@ -106,6 +115,13 @@ interface RightInspectorProps {
   onToggleBlurOverlay?: (layerId: string | null) => void;
   onSelectBlurPin?: (pinId: string | null) => void;
   onFitTextBox?: (layerId: string) => void;
+  hasCopiedStyle?: boolean;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  savedTextStyles?: SavedTextStyle[];
+  onSaveTextStyle?: (layer: TextLayer) => void;
+  onApplyTextStyle?: (layerId: string, style: SavedTextStyle) => void;
+  onDeleteTextStyle?: (styleId: string) => void;
   onHidePanel?: () => void;
   mobileMode?: boolean;
   onClose?: () => void;
@@ -174,7 +190,7 @@ const InspectorAccordion: React.FC<InspectorAccordionProps> = ({
   children,
 }) => (
   <div
-    className={`rounded-lg border transition-colors overflow-hidden ${
+    className={`rounded-lg border transition-colors ${
       active
         ? open
           ? 'bg-[#111611] border-[#84CC16]/45'
@@ -194,7 +210,9 @@ const InspectorAccordion: React.FC<InspectorAccordionProps> = ({
           onToggle();
         }
       }}
-      className="w-full h-9 px-2.5 flex items-center justify-between gap-2 select-none cursor-pointer"
+      className={`w-full h-9 px-2.5 flex items-center justify-between gap-2 select-none cursor-pointer ${
+        open ? 'rounded-t-lg' : 'rounded-lg'
+      }`}
       aria-expanded={open}
     >
       <div className="flex items-center gap-2 min-w-0">
@@ -1155,6 +1173,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onToggleBlurOverlay,
   onSelectBlurPin,
   onFitTextBox,
+  hasCopiedStyle = false,
+  onCopyStyle,
+  onPasteStyle,
+  savedTextStyles = [],
+  onSaveTextStyle,
+  onApplyTextStyle,
+  onDeleteTextStyle,
   onHidePanel,
   mobileMode = false,
   onClose,
@@ -1168,10 +1193,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     color: false,
     outline: false,
     effect3d: false,
-    chrome: false,
+    grain: false,
     blur: false,
     curve: false,
     bgbox: false,
+    imgFrame: true,
+    imgTone: false,
+    imgAdjust: false,
+    imgGrain: false,
+    imgBlur: false,
+    shapeFill: true,
+    shapeBorder: false,
+    shapeGrain: false,
     shadow: false,
     transform: false,
   });
@@ -1511,7 +1544,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const curveAngle = layer.curveAngle ?? 0;
     const autoFit = layer.autoFitBox !== false;
     const fx = normalizeTextEffect3D(layer.effect3d);
-    const chrome = normalizeChromeEffect(layer.chromeEffect);
+    const grain = normalizeGrainEffect(layer.grainEffect);
     const blurCfg = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
 
     const updateFx = (patch: Partial<TextEffect3D>, commit = false) => {
@@ -1527,14 +1560,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       }
     };
 
-    const updateChrome = (patch: Partial<ChromeTextEffect>, commit = false) => {
-      const next: ChromeTextEffect = {
-        ...chrome,
+    const updateGrain = (patch: Partial<GrainTextEffect>, commit = false) => {
+      const next: GrainTextEffect = {
+        ...grain,
         ...patch,
-        presetId: patch.presetId ?? chrome.presetId ?? 'custom',
       };
-      if (commit) onUpdateLayer(layer.id, { chromeEffect: next });
-      else onUpdateLayerLive(layer.id, { chromeEffect: next });
+      if (commit) onUpdateLayer(layer.id, { grainEffect: next });
+      else onUpdateLayerLive(layer.id, { grainEffect: next });
     };
 
     const angleShortcuts = [
@@ -1553,13 +1585,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         : `${fx.depth}px`
       : 'Off';
 
-    const chromeSummary = chrome.enabled
-      ? chrome.presetId && chrome.presetId !== 'custom' && chrome.presetId !== 'none'
-        ? (CHROME_EFFECT_PRESETS.find((p) => p.id === chrome.presetId)?.name ?? 'Chrome')
-            .replace('Classic ', '')
-            .replace('Liquid ', '')
-            .replace(' Metal', '')
-        : 'Custom'
+    const grainSummary = grain.enabled
+      ? `${grain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(grain.intensity)}%${grain.duotoneEnabled ? ' · Duo' : ''}${grain.invert ? ' · Inv' : ''}`
       : 'Off';
 
     const blurSummary =
@@ -1607,6 +1634,66 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             className="w-full rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none px-2.5 py-2 text-xs text-[#F3F6F1] leading-snug resize-y"
           />
         </div>
+
+        {/* Saved Custom Text Styles */}
+        {(onSaveTextStyle || savedTextStyles.length > 0) && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-medium text-[#7D8C7B]">Saved Styles</span>
+              {onSaveTextStyle && (
+                <button
+                  type="button"
+                  onClick={() => onSaveTextStyle(layer)}
+                  className="h-5 px-1.5 rounded bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Bookmark current text style"
+                >
+                  <BookmarkPlus className="w-2.5 h-2.5" />
+                  Save
+                </button>
+              )}
+            </div>
+            {savedTextStyles.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar-x">
+                {savedTextStyles.map((st) => (
+                  <div
+                    key={st.id}
+                    className="group shrink-0 inline-flex items-center rounded-md bg-[#0C0F0C] border border-[#242C24] hover:border-[#84CC16]/60 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onApplyTextStyle?.(layer.id, st)}
+                      className="h-6 px-2 text-[10px] text-[#E3E9E0] hover:text-[#A3E635] inline-flex items-center gap-1.5 cursor-pointer"
+                      title={`Apply ${st.name} (${st.fontFamily})`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm border border-white/20 shrink-0"
+                        style={{
+                          background: st.fillGradient?.enabled
+                            ? `linear-gradient(${st.fillGradient.angle}deg, ${st.fillGradient.from}, ${st.fillGradient.to})`
+                            : st.fill,
+                        }}
+                      />
+                      <span className="max-w-[78px] truncate" style={{ fontFamily: `"${st.fontFamily}", sans-serif` }}>
+                        {st.name}
+                      </span>
+                    </button>
+                    {onDeleteTextStyle && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTextStyle(st.id)}
+                        className="h-6 px-1 text-[#637061] hover:text-[#FCA5A5] hover:bg-[#2A1619] cursor-pointer"
+                        title="Remove saved style"
+                        aria-label={`Remove ${st.name}`}
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Collapsible Section Stack */}
         <div className="space-y-1.5">
@@ -2214,264 +2301,53 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             )}
           </InspectorAccordion>
 
-          {/* Chrome Effect Dropdown */}
+          {/* Grain / Halftone / Duotone Effect Dropdown */}
           <InspectorAccordion
-            title="Chrome Effect"
-            icon={<Sparkles className="w-3.5 h-3.5" />}
-            open={Boolean(openSections.chrome)}
-            onToggle={() => toggleSection('chrome')}
-            active={chrome.enabled}
-            summary={chromeSummary}
+            title="Grain & Halftone"
+            icon={<Grid3X3 className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.grain)}
+            onToggle={() => toggleSection('grain')}
+            active={grain.enabled}
+            summary={grainSummary}
             trailingAction={
               <input
                 type="checkbox"
-                checked={chrome.enabled}
+                checked={grain.enabled}
                 onChange={(e) => {
                   const on = e.target.checked;
-                  if (on && chrome.presetId === 'none') {
-                    const def = CHROME_EFFECT_PRESETS[0];
-                    onUpdateLayer(layer.id, {
-                      chromeEffect: { ...def.chromeEffect },
-                    });
-                  } else {
-                    updateChrome({ enabled: on }, true);
-                  }
-                  if (on) setSectionOpen('chrome', true);
+                  updateGrain({ enabled: on }, true);
+                  if (on) setSectionOpen('grain', true);
                 }}
                 className="accent-[#84CC16] cursor-pointer"
-                aria-label="Toggle Chrome effect"
+                aria-label="Toggle Grain & Halftone effect"
               />
             }
           >
-            <div className="grid grid-cols-3 gap-1.5">
-              {CHROME_EFFECT_PRESETS.map((preset) => {
-                const isActive = chrome.enabled && chrome.presetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() =>
-                      onUpdateLayer(layer.id, {
-                        chromeEffect: { ...preset.chromeEffect },
-                      })
-                    }
-                    className={`p-1.5 rounded-lg border flex flex-col items-center gap-1 transition-colors cursor-pointer overflow-hidden ${
-                      isActive
-                        ? 'bg-[#84CC16]/15 border-[#84CC16]'
-                        : 'bg-[#090B09] border-[#242C24] hover:border-[#313B31]'
-                    }`}
-                    title={preset.description}
-                  >
-                    <span
-                      className="text-[11px] font-extrabold leading-tight select-none"
-                      style={buildCssChromeStyle(preset.chromeEffect, preset.id)}
-                    >
-                      Aa
-                    </span>
-                    <span className="text-[9px] text-[#CBD5C8] truncate w-full text-center leading-none">
-                      {preset.name.replace('Classic ', '').replace('Liquid ', '').replace(' Metal', '')}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {chrome.enabled && (
-              <div className="space-y-2.5 pt-1">
-                {layer.effect3d?.enabled && layer.effect3d?.hollow && (
-                  <p className="text-[10px] text-amber-300/90 leading-snug">
-                    Disable Hollow Text in 3D Effects to reveal the Chrome face fill.
-                  </p>
-                )}
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Sheen Angle</span>
-                      <span className="font-mono tabular-nums text-[#A3E635]">
-                        {Math.round(chrome.angle)}°
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={360}
-                      step={2}
-                      value={Math.round(chrome.angle)}
-                      onChange={(e) => updateChrome({ angle: Number(e.target.value) })}
-                      className="studio-range"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Refl. Scale</span>
-                      <span className="font-mono tabular-nums text-[#A3E635]">
-                        {chrome.reflectionScale.toFixed(2)}×
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.4}
-                      max={2.4}
-                      step={0.05}
-                      value={chrome.reflectionScale}
-                      onChange={(e) =>
-                        updateChrome({ reflectionScale: Number(e.target.value) })
-                      }
-                      className="studio-range"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Bevel Size</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(chrome.bevelSize)}px
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={24}
-                      step={1}
-                      value={chrome.bevelSize}
-                      onChange={(e) => updateChrome({ bevelSize: Number(e.target.value) })}
-                      className="studio-range"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Bevel Depth</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(chrome.bevelStrength * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.5}
-                      step={0.05}
-                      value={chrome.bevelStrength}
-                      onChange={(e) =>
-                        updateChrome({ bevelStrength: Number(e.target.value) })
-                      }
-                      className="studio-range"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Contrast</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(chrome.contrast * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.6}
-                      max={2.4}
-                      step={0.05}
-                      value={chrome.contrast}
-                      onChange={(e) => updateChrome({ contrast: Number(e.target.value) })}
-                      className="studio-range"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                      <span>Gloss</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(chrome.gloss * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.5}
-                      step={0.05}
-                      value={chrome.gloss}
-                      onChange={(e) => updateChrome({ gloss: Number(e.target.value) })}
-                      className="studio-range"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5 pt-1 border-t border-[#242C24]/70">
-                  <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                    <span className="text-[11px] text-[#98A695]">Metallic Tint</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-mono text-[#7D8C7B] uppercase">
-                        {chrome.tintColor}
-                      </span>
-                      <input
-                        type="color"
-                        value={chrome.tintColor.startsWith('#') ? chrome.tintColor : '#E2E8F0'}
-                        onChange={(e) =>
-                          updateChrome({
-                            tintColor: e.target.value,
-                            tintStrength: Math.max(0.2, chrome.tintStrength),
-                          })
-                        }
-                        className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                      />
-                    </div>
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                        <span>Tint Mix</span>
-                        <span className="font-mono tabular-nums">
-                          {Math.round(chrome.tintStrength * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.02}
-                        value={chrome.tintStrength}
-                        onChange={(e) =>
-                          updateChrome({ tintStrength: Number(e.target.value) })
-                        }
-                        className="studio-range"
-                      />
-                    </div>
-                    <div>
-                      <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                        <span>Film Grain</span>
-                        <span className="font-mono tabular-nums">
-                          {Math.round(chrome.grain * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.02}
-                        value={chrome.grain}
-                        onChange={(e) => updateChrome({ grain: Number(e.target.value) })}
-                        className="studio-range"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, {
-                      chromeEffect: { ...chrome, enabled: false, presetId: 'none' },
-                    })
-                  }
-                  className="w-full h-7 rounded-md bg-[#090B09] hover:bg-[#2A1619] border border-[#242C24] hover:border-[#7F1D1D]/60 text-[10px] text-[#98A695] hover:text-[#FCA5A5] cursor-pointer"
-                >
-                  Disable Chrome Effect
-                </button>
-              </div>
-            )}
+            <GrainEffectControls
+              value={grain}
+              onChange={(next, commit) => {
+                if (commit) onUpdateLayer(layer.id, { grainEffect: next });
+                else onUpdateLayerLive(layer.id, { grainEffect: next });
+              }}
+              showFieldBlurButton
+              isFieldBlurActive={blurCfg.mode === 'field'}
+              onOpenFieldBlur={() => {
+                const pins =
+                  blurCfg.pins.length > 0 ? blurCfg.pins : createDefaultFieldPins();
+                if (blurCfg.mode !== 'field') {
+                  onUpdateLayer(layer.id, {
+                    blurConfig: {
+                      ...blurCfg,
+                      mode: 'field',
+                      pins,
+                    },
+                  });
+                }
+                onSelectBlurPin?.(pins[0].id);
+                onToggleBlurOverlay?.(layer.id);
+                setSectionOpen('blur', true);
+              }}
+            />
           </InspectorAccordion>
 
           {/* Blur Studio Dropdown */}
@@ -2629,89 +2505,169 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const cropY = layer.cropY ?? 0;
     const hue = layer.hue ?? 0;
     const activePreset = layer.filterPreset ?? 'none';
+    const imgGrain = normalizeGrainEffect(layer.grainEffect);
+    const imgBlur = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
+    const imgGrainSummary = imgGrain.enabled
+      ? `${imgGrain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(imgGrain.intensity)}%${imgGrain.duotoneEnabled ? ' · Duo' : ''}`
+      : 'Off';
+    const imgBlurSummary =
+      imgBlur.mode === 'none'
+        ? 'Off'
+        : imgBlur.mode === 'field'
+          ? `Field · ${imgBlur.pins.length}`
+          : `${imgBlur.mode === 'tilt-shift' ? 'Tilt' : imgBlur.mode[0].toUpperCase() + imgBlur.mode.slice(1)} ${Math.round(imgBlur.amount)}px`;
+    const hasAdjust =
+      layer.brightness !== 0 ||
+      layer.contrast !== 0 ||
+      layer.saturation !== 0 ||
+      hue !== 0 ||
+      layer.grayscale ||
+      layer.cornerRadius > 0;
 
     return (
-      <div className="space-y-4">
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={() => onFitImageToCanvas(layer.id)}
-            className="col-span-3 h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#F3F6F1] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Maximize className="w-3.5 h-3.5" />
-            Fit to Canvas
-          </button>
-          <button
-            type="button"
-            onClick={() => onUpdateLayer(layer.id, { flipX: !layer.flipX })}
-            className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              layer.flipX
-                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
-            }`}
-            title="Flip Horizontal"
-          >
-            <FlipHorizontal2 className="w-3.5 h-3.5" />
-            Flip H
-          </button>
-          <button
-            type="button"
-            onClick={() => onUpdateLayer(layer.id, { flipY: !layer.flipY })}
-            className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              layer.flipY
-                ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                : 'bg-[#1A1F1A] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
-            }`}
-            title="Flip Vertical"
-          >
-            <FlipVertical2 className="w-3.5 h-3.5" />
-            Flip V
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onUpdateLayer(layer.id, {
-                cropScale: 1,
-                cropX: 0,
-                cropY: 0,
-              })
-            }
-            className="h-8 rounded-md bg-[#1A1F1A] border border-[#242C24] text-[11px] text-[#CBD5C8] hover:text-[#F3F6F1] flex items-center justify-center gap-1 cursor-pointer"
-            title="Reset Crop"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Crop
-          </button>
-        </div>
-
-        {/* Photo Frame Mask Shape */}
-        <div className="pt-3 border-t border-[#242C24]">
-          <SectionTitle>Photo Frame (Mask Shape)</SectionTitle>
-          <div className="grid grid-cols-4 gap-1.5">
-            {FRAME_SHAPES.map((fs) => {
-              const active = (layer.frameShape || 'none') === fs.id;
-              return (
-                <button
-                  key={fs.id}
-                  type="button"
-                  onClick={() => onUpdateLayer(layer.id, { frameShape: fs.id })}
-                  className={`h-8 px-1 rounded-md border text-[10px] font-medium truncate transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                  }`}
-                  title={fs.label}
-                >
-                  {fs.label}
-                </button>
-              );
-            })}
+      <div className="space-y-1.5">
+        <InspectorAccordion
+          title="Frame & Crop"
+          icon={<Frame className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgFrame)}
+          onToggle={() => toggleSection('imgFrame')}
+          summary={`${cropScale.toFixed(1)}×`}
+        >
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onFitImageToCanvas(layer.id)}
+              className="col-span-3 h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#F3F6F1] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Maximize className="w-3.5 h-3.5" />
+              Fit to Canvas
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateLayer(layer.id, { flipX: !layer.flipX })}
+              className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                layer.flipX
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+              }`}
+              title="Flip Horizontal"
+            >
+              <FlipHorizontal2 className="w-3.5 h-3.5" />
+              Flip H
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateLayer(layer.id, { flipY: !layer.flipY })}
+              className={`h-8 rounded-md border text-[11px] flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                layer.flipY
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:text-[#F3F6F1]'
+              }`}
+              title="Flip Vertical"
+            >
+              <FlipVertical2 className="w-3.5 h-3.5" />
+              Flip V
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateLayer(layer.id, {
+                  cropScale: 1,
+                  cropX: 0,
+                  cropY: 0,
+                })
+              }
+              className="h-8 rounded-md bg-[#090B09] border border-[#242C24] text-[11px] text-[#CBD5C8] hover:text-[#F3F6F1] flex items-center justify-center gap-1 cursor-pointer"
+              title="Reset Crop"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Crop
+            </button>
           </div>
-        </div>
 
-        {/* Filter Presets */}
-        <div className="pt-3 border-t border-[#242C24]">
-          <SectionTitle>Photo Tone Presets</SectionTitle>
+          <div className="pt-1 space-y-1.5">
+            <span className="text-[10px] text-[#637061]">Mask Shape</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {FRAME_SHAPES.map((fs) => {
+                const active = (layer.frameShape || 'none') === fs.id;
+                return (
+                  <button
+                    key={fs.id}
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { frameShape: fs.id })}
+                    className={`h-7 px-1 rounded-md border text-[10px] font-medium truncate transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                    }`}
+                    title={fs.label}
+                  >
+                    {fs.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 pt-1">
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Photo Zoom</span>
+                <span className="font-mono tabular-nums">{cropScale.toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.05}
+                value={cropScale}
+                onChange={(e) => onUpdateLayerLive(layer.id, { cropScale: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Pan X</span>
+                  <span className="font-mono tabular-nums">{Math.round(cropX * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.02}
+                  value={cropX}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { cropX: Number(e.target.value) })}
+                  className="studio-range"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Pan Y</span>
+                  <span className="font-mono tabular-nums">{Math.round(cropY * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.02}
+                  value={cropY}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { cropY: Number(e.target.value) })}
+                  className="studio-range"
+                />
+              </div>
+            </div>
+          </div>
+        </InspectorAccordion>
+
+        <InspectorAccordion
+          title="Tone Presets"
+          icon={<Sparkle className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgTone)}
+          onToggle={() => toggleSection('imgTone')}
+          active={activePreset !== 'none'}
+          summary={activePreset === 'none' ? 'None' : activePreset[0].toUpperCase() + activePreset.slice(1)}
+        >
           <div className="grid grid-cols-4 gap-1.5">
             {PHOTO_FILTER_PRESETS.map((preset) => (
               <button
@@ -2739,64 +2695,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </button>
             ))}
           </div>
-        </div>
+        </InspectorAccordion>
 
-        {/* Crop & Reframe Controls */}
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <SectionTitle>Crop & Reframe Inside Frame</SectionTitle>
-          <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
-              <span>Photo Zoom</span>
-              <span className="font-mono tabular-nums">{cropScale.toFixed(2)}×</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={3}
-              step={0.05}
-              value={cropScale}
-              onChange={(e) => onUpdateLayerLive(layer.id, { cropScale: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Pan X</span>
-                <span className="font-mono tabular-nums">{Math.round(cropX * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={-0.5}
-                max={0.5}
-                step={0.02}
-                value={cropX}
-                onChange={(e) => onUpdateLayerLive(layer.id, { cropX: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Pan Y</span>
-                <span className="font-mono tabular-nums">{Math.round(cropY * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={-0.5}
-                max={0.5}
-                step={0.02}
-                value={cropY}
-                onChange={(e) => onUpdateLayerLive(layer.id, { cropY: Number(e.target.value) })}
-                className="studio-range"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Fine Adjustments */}
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <SectionTitle>Color Adjustments</SectionTitle>
+        <InspectorAccordion
+          title="Color Adjustments"
+          icon={<SunMedium className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgAdjust)}
+          onToggle={() => toggleSection('imgAdjust')}
+          active={hasAdjust}
+          summary={layer.grayscale ? 'B&W' : hasAdjust ? 'Edited' : 'Default'}
+        >
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() =>
@@ -2811,15 +2720,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   cornerRadius: 0,
                 })
               }
-              className="inline-flex items-center gap-1 text-[11px] text-[#A3E635] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1 text-[10px] text-[#A3E635] hover:underline cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               Reset
             </button>
           </div>
-
           <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
               <span>Temperature / Hue</span>
               <span className="font-mono tabular-nums">{Math.round(hue)}°</span>
             </div>
@@ -2835,9 +2743,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="studio-range"
             />
           </div>
-
           <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
               <span>Brightness</span>
               <span className="font-mono tabular-nums">{Math.round(layer.brightness * 100)}</span>
             </div>
@@ -2856,9 +2763,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="studio-range"
             />
           </div>
-
           <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
               <span>Contrast</span>
               <span className="font-mono tabular-nums">{Math.round(layer.contrast)}</span>
             </div>
@@ -2877,9 +2783,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="studio-range"
             />
           </div>
-
           <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
               <span>Saturation</span>
               <span className="font-mono tabular-nums">{Math.round(layer.saturation * 50)}</span>
             </div>
@@ -2898,20 +2803,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="studio-range"
             />
           </div>
-
-          {/* Blur Studio (Photoshop-style) */}
-          <BlurStudioSection
-            layer={layer}
-            blurOverlayActive={blurOverlayActive}
-            activeBlurPinId={activeBlurPinId}
-            onToggleBlurOverlay={onToggleBlurOverlay}
-            onSelectBlurPin={onSelectBlurPin}
-            onUpdateLayer={onUpdateLayer}
-            onUpdateLayerLive={onUpdateLayerLive}
-          />
-
           <div>
-            <div className="flex justify-between text-[11px] text-[#98A695] mb-1">
+            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
               <span>Corner Radius</span>
               <span className="font-mono tabular-nums">{Math.round(layer.cornerRadius)}px</span>
             </div>
@@ -2927,8 +2820,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="studio-range"
             />
           </div>
-
-          <label className="flex items-center justify-between text-xs text-[#CBD5C8] pt-1 cursor-pointer">
+          <label className="flex items-center justify-between text-[11px] text-[#CBD5C8] pt-1 cursor-pointer">
             <span>Black & White (Grayscale)</span>
             <input
               type="checkbox"
@@ -2942,63 +2834,184 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               className="accent-[#84CC16] cursor-pointer"
             />
           </label>
-        </div>
+        </InspectorAccordion>
+
+        <InspectorAccordion
+          title="Grain & Halftone"
+          icon={<Grid3X3 className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgGrain)}
+          onToggle={() => toggleSection('imgGrain')}
+          active={imgGrain.enabled}
+          summary={imgGrainSummary}
+          trailingAction={
+            <input
+              type="checkbox"
+              checked={imgGrain.enabled}
+              onChange={(e) => {
+                const on = e.target.checked;
+                onUpdateLayer(layer.id, { grainEffect: { ...imgGrain, enabled: on } });
+                if (on) setSectionOpen('imgGrain', true);
+              }}
+              className="accent-[#84CC16] cursor-pointer"
+              aria-label="Toggle photo Grain & Halftone"
+            />
+          }
+        >
+          <GrainEffectControls
+            value={imgGrain}
+            onChange={(next, commit) => {
+              if (commit) onUpdateLayer(layer.id, { grainEffect: next });
+              else onUpdateLayerLive(layer.id, { grainEffect: next });
+            }}
+            showFieldBlurButton
+            isFieldBlurActive={imgBlur.mode === 'field'}
+            onOpenFieldBlur={() => {
+              const pins =
+                imgBlur.pins.length > 0 ? imgBlur.pins : createDefaultFieldPins();
+              if (imgBlur.mode !== 'field') {
+                onUpdateLayer(layer.id, {
+                  blurConfig: { ...imgBlur, mode: 'field', pins },
+                });
+              }
+              onSelectBlurPin?.(pins[0].id);
+              onToggleBlurOverlay?.(layer.id);
+              setSectionOpen('imgBlur', true);
+            }}
+          />
+        </InspectorAccordion>
+
+        <InspectorAccordion
+          title="Blur Studio"
+          icon={<Droplets className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgBlur)}
+          onToggle={() => toggleSection('imgBlur')}
+          active={imgBlur.mode !== 'none'}
+          summary={imgBlurSummary}
+        >
+          <BlurStudioSection
+            layer={layer}
+            blurOverlayActive={blurOverlayActive}
+            activeBlurPinId={activeBlurPinId}
+            onToggleBlurOverlay={onToggleBlurOverlay}
+            onSelectBlurPin={onSelectBlurPin}
+            onUpdateLayer={onUpdateLayer}
+            onUpdateLayerLive={onUpdateLayerLive}
+            hideHeader
+          />
+        </InspectorAccordion>
       </div>
     );
   };
 
-  const renderShapeSettings = (layer: ShapeLayer) => (
-    <div className="space-y-4">
-      <GradientFillEditor
-        solidLabel="Shape Fill"
-        solidValue={layer.fill}
-        gradient={layer.fillGradient}
-        brandColors={brandKit.colors}
-        onSaveSwatch={onSaveCustomSwatch}
-        onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
-        onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
-      />
-      {layer.type !== 'line' && (
-        <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-          <SectionTitle>Border & Corners</SectionTitle>
-          <div className="grid grid-cols-2 gap-2">
-            <NumberField
-              label="Width"
-              value={layer.strokeWidth}
-              min={0}
-              max={40}
-              onChange={(v) =>
-                onUpdateLayer(layer.id, {
-                  strokeWidth: Math.max(0, v),
-                  stroke: layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke,
-                })
-              }
-            />
-            {layer.type === 'rect' && (
+  const renderShapeSettings = (layer: ShapeLayer) => {
+    const shGrain = normalizeGrainEffect(layer.grainEffect);
+    const shGrainSummary = shGrain.enabled
+      ? `${shGrain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(shGrain.intensity)}%${shGrain.duotoneEnabled ? ' · Duo' : ''}`
+      : 'Off';
+
+    return (
+      <div className="space-y-1.5">
+        <InspectorAccordion
+          title="Fill & Color"
+          icon={<PaintBucket className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.shapeFill)}
+          onToggle={() => toggleSection('shapeFill')}
+          summary={
+            layer.fillGradient?.enabled ? 'Grad' : layer.fill.toUpperCase()
+          }
+        >
+          <GradientFillEditor
+            solidLabel="Shape Fill"
+            solidValue={layer.fill}
+            gradient={layer.fillGradient}
+            brandColors={brandKit.colors}
+            onSaveSwatch={onSaveCustomSwatch}
+            onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
+            onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+          />
+        </InspectorAccordion>
+
+        {layer.type !== 'line' && (
+          <InspectorAccordion
+            title="Border & Corners"
+            icon={<Square className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.shapeBorder)}
+            onToggle={() => toggleSection('shapeBorder')}
+            active={layer.strokeWidth > 0 || (layer.type === 'rect' && layer.cornerRadius > 0)}
+            summary={
+              layer.strokeWidth > 0 ? `${Math.round(layer.strokeWidth)}px` : `${Math.round(layer.cornerRadius)}r`
+            }
+          >
+            <div className="grid grid-cols-2 gap-2">
               <NumberField
-                label="Radius"
-                value={layer.cornerRadius}
+                label="Width"
+                value={layer.strokeWidth}
                 min={0}
-                max={200}
-                onChange={(v) => onUpdateLayer(layer.id, { cornerRadius: Math.max(0, v) })}
+                max={40}
+                onChange={(v) =>
+                  onUpdateLayer(layer.id, {
+                    strokeWidth: Math.max(0, v),
+                    stroke: layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke,
+                  })
+                }
               />
+              {layer.type === 'rect' && (
+                <NumberField
+                  label="Radius"
+                  value={layer.cornerRadius}
+                  min={0}
+                  max={200}
+                  onChange={(v) => onUpdateLayer(layer.id, { cornerRadius: Math.max(0, v) })}
+                />
+              )}
+            </div>
+            {layer.strokeWidth > 0 && (
+              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[11px] text-[#98A695]">Border Color</span>
+                <input
+                  type="color"
+                  value={layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke}
+                  onChange={(e) => onUpdateLayer(layer.id, { stroke: e.target.value })}
+                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                />
+              </label>
             )}
-          </div>
-          {layer.strokeWidth > 0 && (
-            <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-              <span className="text-[11px] text-[#98A695]">Border Color</span>
-              <input
-                type="color"
-                value={layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke}
-                onChange={(e) => onUpdateLayer(layer.id, { stroke: e.target.value })}
-                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-              />
-            </label>
-          )}
-        </div>
-      )}
-    </div>
-  );
+          </InspectorAccordion>
+        )}
+
+        <InspectorAccordion
+          title="Grain & Halftone"
+          icon={<Grid3X3 className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.shapeGrain)}
+          onToggle={() => toggleSection('shapeGrain')}
+          active={shGrain.enabled}
+          summary={shGrainSummary}
+          trailingAction={
+            <input
+              type="checkbox"
+              checked={shGrain.enabled}
+              onChange={(e) => {
+                const on = e.target.checked;
+                onUpdateLayer(layer.id, { grainEffect: { ...shGrain, enabled: on } });
+                if (on) setSectionOpen('shapeGrain', true);
+              }}
+              className="accent-[#84CC16] cursor-pointer"
+              aria-label="Toggle shape Grain & Halftone"
+            />
+          }
+        >
+          <GrainEffectControls
+            value={shGrain}
+            onChange={(next, commit) => {
+              if (commit) onUpdateLayer(layer.id, { grainEffect: next });
+              else onUpdateLayerLive(layer.id, { grainEffect: next });
+            }}
+            hintText="Applies seeded dissolve grain, angled halftone dots, duotone tint, or color invert directly to this shape."
+          />
+        </InspectorAccordion>
+      </div>
+    );
+  };
 
   return (
     <aside
@@ -3028,6 +3041,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <div className="flex items-center gap-1">
           {selectedLayer && (
             <>
+              {onCopyStyle && (
+                <button
+                  type="button"
+                  onClick={onCopyStyle}
+                  className="p-1.5 rounded-md text-[#98A695] hover:text-[#A3E635] hover:bg-[#1A1F1A] cursor-pointer"
+                  title="Copy Style (Ctrl+Shift+C)"
+                >
+                  <Paintbrush className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {onPasteStyle && (
+                <button
+                  type="button"
+                  disabled={!hasCopiedStyle}
+                  onClick={onPasteStyle}
+                  className="p-1.5 rounded-md text-[#98A695] hover:text-[#A3E635] hover:bg-[#1A1F1A] disabled:opacity-30 cursor-pointer"
+                  title="Paste Style (Ctrl+Shift+V)"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                </button>
+              )}
               {selectedLayer.groupId && (
                 <button
                   type="button"

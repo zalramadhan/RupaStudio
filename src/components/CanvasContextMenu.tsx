@@ -8,6 +8,7 @@ import {
   Copy,
   Group,
   Lock,
+  Paintbrush,
   Scissors,
   Trash2,
   Ungroup,
@@ -26,11 +27,14 @@ interface CanvasContextMenuProps {
   canGroup: boolean;
   canUngroup: boolean;
   hasClipboard: boolean;
+  hasCopiedStyle?: boolean;
   isLocked: boolean;
   onClose: () => void;
   onCopy: () => void;
   onCut: () => void;
   onPaste: () => void;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
   onDuplicate: () => void;
   onGroup: () => void;
   onUngroup: () => void;
@@ -48,11 +52,14 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   canGroup,
   canUngroup,
   hasClipboard,
+  hasCopiedStyle = false,
   isLocked,
   onClose,
   onCopy,
   onCut,
   onPaste,
+  onCopyStyle,
+  onPasteStyle,
   onDuplicate,
   onGroup,
   onUngroup,
@@ -85,8 +92,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
 
   if (!menu) return null;
 
-  const menuW = 208;
-  const menuH = selectedCount > 0 ? 330 : 60;
+  const menuW = 220;
+  const menuH = selectedCount > 0 ? 390 : 60;
   const left = Math.min(menu.x, window.innerWidth - menuW - 8);
   const top = Math.min(menu.y, window.innerHeight - menuH - 8);
 
@@ -118,6 +125,28 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
       {selectedCount > 0 && (
         <>
           <MenuItem icon={Copy} label="Duplicate" hint="Ctrl+D" onClick={() => run(onDuplicate)} />
+          {(onCopyStyle || onPasteStyle) && (
+            <>
+              <Divider />
+              {selectedCount === 1 && onCopyStyle && (
+                <MenuItem
+                  icon={Paintbrush}
+                  label="Copy Style"
+                  hint="Ctrl+Shift+C"
+                  onClick={() => run(onCopyStyle)}
+                />
+              )}
+              {onPasteStyle && (
+                <MenuItem
+                  icon={ClipboardPaste}
+                  label="Paste Style"
+                  hint="Ctrl+Shift+V"
+                  disabled={!hasCopiedStyle}
+                  onClick={() => run(onPasteStyle)}
+                />
+              )}
+            </>
+          )}
           <Divider />
           {canGroup && (
             <MenuItem icon={Group} label="Group Layers" hint="Ctrl+G" onClick={() => run(onGroup)} />

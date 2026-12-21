@@ -31,6 +31,15 @@ import {
   Grid3X3,
   Frame,
   Check,
+  Copy,
+  Trash2,
+  Lock,
+  Unlock,
+  ArrowUpToLine,
+  Paintbrush,
+  ClipboardPaste,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -59,10 +68,10 @@ import {
   normalizeTextEffect3D,
 } from '../lib/textEffects';
 import {
-  isChromeEffectActive,
-  normalizeChromeEffect,
-  renderChromeFaceCanvas,
-} from '../lib/chromeEffects';
+  applyGrainDissolveToCanvas,
+  isGrainEffectActive,
+  normalizeGrainEffect,
+} from '../lib/grainEffects';
 import {
   isBlurConfigActive,
   makeBlurPinId,
@@ -126,6 +135,13 @@ interface CanvasStageProps {
   onExitBlurOverlay?: () => void;
   editTextRequestId?: string | null;
   onClearEditTextRequest?: () => void;
+  hasCopiedStyle?: boolean;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onDuplicateLayer?: (id: string) => void;
+  onBringToFront?: (id: string) => void;
+  onDeleteLayer?: (id: string) => void;
+  onToggleLockLayer?: (id: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -280,19 +296,92 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     flipY,
   ]);
 
+  const hasGrain = isGrainEffectActive(layer);
+  const grainFx = useMemo(
+    () => (hasGrain ? normalizeGrainEffect(layer.grainEffect) : null),
+    [hasGrain, layer.grainEffect]
+  );
+
+  const grainImageCanvas = useMemo(() => {
+    if (!img || !hasGrain || !grainFx) return null;
+    if (typeof document === 'undefined') return null;
+    try {
+      const source = studioBlurredCanvas || img;
+      const maxSide = 720;
+      const scale = Math.min(1, maxSide / Math.max(1, layer.width, layer.height));
+      const cw = Math.max(16, Math.round(layer.width * scale));
+      const ch = Math.max(16, Math.round(layer.height * scale));
+      const off = document.createElement('canvas');
+      off.width = cw;
+      off.height = ch;
+      const ctx = off.getContext('2d');
+      if (!ctx) return null;
+
+      const filterParts: string[] = [];
+      if (layer.brightness !== 0) filterParts.push(`brightness(${Math.max(0, 1 + layer.brightness).toFixed(3)})`);
+      if (layer.contrast !== 0) filterParts.push(`contrast(${Math.max(0, 1 + layer.contrast / 100).toFixed(3)})`);
+      if (layer.saturation !== 0) filterParts.push(`saturate(${Math.max(0, 1 + layer.saturation).toFixed(3)})`);
+      if (hue !== 0) filterParts.push(`hue-rotate(${Math.round(hue)}deg)`);
+      if (layer.grayscale) filterParts.push('grayscale(1)');
+      if (filterParts.length > 0 && 'filter' in ctx) {
+        ctx.filter = filterParts.join(' ');
+      }
+
+      if (studioBlurredCanvas) {
+        ctx.drawImage(source, 0, 0, cw, ch);
+      } else {
+        ctx.save();
+        ctx.translate(flipX ? cw : 0, flipY ? ch : 0);
+        ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+        ctx.drawImage(
+          img,
+          cropRect.x,
+          cropRect.y,
+          cropRect.width,
+          cropRect.height,
+          0,
+          0,
+          cw,
+          ch
+        );
+        ctx.restore();
+      }
+      ctx.filter = 'none';
+      return applyGrainDissolveToCanvas(off, grainFx, scale);
+    } catch {
+      return null;
+    }
+  }, [
+    img,
+    studioBlurredCanvas,
+    hasGrain,
+    grainFx,
+    layer.width,
+    layer.height,
+    layer.brightness,
+    layer.contrast,
+    layer.saturation,
+    hue,
+    layer.grayscale,
+    flipX,
+    flipY,
+    cropRect,
+  ]);
+
   const filters = useMemo(() => {
+    if (grainImageCanvas) return [];
     const activeFilters: Array<typeof Konva.Filters.Brighten> = [];
     if (layer.brightness !== 0) activeFilters.push(Konva.Filters.Brighten);
     if (layer.contrast !== 0) activeFilters.push(Konva.Filters.Contrast);
     if (layer.saturation !== 0 || hue !== 0) activeFilters.push(Konva.Filters.HSL);
     if (layer.grayscale) activeFilters.push(Konva.Filters.Grayscale);
     return activeFilters;
-  }, [layer.brightness, layer.contrast, layer.saturation, hue, layer.grayscale]);
+  }, [grainImageCanvas, layer.brightness, layer.contrast, layer.saturation, hue, layer.grayscale]);
 
   useEffect(() => {
     const node = imageRef.current;
     if (!node || !img) return;
-    if (filters.length > 0) {
+    if (!grainImageCanvas && filters.length > 0) {
       node.cache({ pixelRatio: 1 });
     } else {
       node.clearCache();
@@ -301,6 +390,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   }, [
     img,
     studioBlurredCanvas,
+    grainImageCanvas,
     filters,
     layer.width,
     layer.height,
@@ -327,7 +417,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   const useClip = Boolean(
     (layer.frameShape && layer.frameShape !== 'none') || layer.cornerRadius > 0
   );
-  const usingCanvasSource = Boolean(studioBlurredCanvas);
+  const usingCanvasSource = Boolean(grainImageCanvas || studioBlurredCanvas);
 
   return (
     <Group
@@ -363,7 +453,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
           y={!usingCanvasSource && flipY ? layer.height : 0}
           scaleX={!usingCanvasSource && flipX ? -1 : 1}
           scaleY={!usingCanvasSource && flipY ? -1 : 1}
-          image={studioBlurredCanvas || img}
+          image={grainImageCanvas || studioBlurredCanvas || img}
           width={layer.width}
           height={layer.height}
           crop={usingCanvasSource ? undefined : cropRect}
@@ -494,17 +584,17 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     };
   }, [isCurved, displayedText, layer, textH, curveAngle]);
 
-  const hasChrome = isChromeEffectActive(layer);
-  const chromeFx = useMemo(
-    () => (hasChrome ? normalizeChromeEffect(layer.chromeEffect) : null),
-    [hasChrome, layer.chromeEffect]
+  const hasGrain = isGrainEffectActive(layer);
+  const grainFx = useMemo(
+    () => (hasGrain ? normalizeGrainEffect(layer.grainEffect) : null),
+    [hasGrain, layer.grainEffect]
   );
   const blurCfg = useMemo(
     () => normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig }),
     [layer.blur, layer.blurConfig]
   );
   const hasBlur = isBlurConfigActive(blurCfg);
-  const useComposite = hasChrome || hasBlur;
+  const useComposite = hasBlur || hasGrain;
 
   const compositeLayout = useMemo(() => {
     if (!useComposite || isCurved) return null;
@@ -571,10 +661,9 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
         )
       : 0;
     const strokePad = Math.ceil((layer.strokeWidth || 0) * 1.25);
-    const bevelPad = chromeFx ? Math.ceil(chromeFx.bevelSize * 0.85) : 0;
     const pad = Math.min(
       220,
-      Math.max(14, Math.ceil(Math.max(extrudePad + strokePad, neonPad, shadowPad, bevelPad) + blurPad + 12))
+      Math.max(14, Math.ceil(Math.max(extrudePad + strokePad, neonPad, shadowPad) + blurPad + 12))
     );
 
     const logicalW = boxW + pad * 2;
@@ -828,53 +917,19 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       }
     }
 
-    // Pass 2: Front Face (Chrome metallic or normal fill + stroke)
+    // Pass 2: Front Face (solid / gradient fill + stroke)
     const isHollow = Boolean(fx3d?.hollow);
-    if (chromeFx && !isHollow) {
-      if (layer.strokeWidth > 0) {
-        drawPassOnCtx(compCtx, 0, 0, {
-          strokeColor: layer.stroke || '#000000',
-          strokeW: layer.strokeWidth,
-          fillColor: null,
-          ...(!fx3d ? backShadow : {}),
-        });
-      }
-
-      const maskCanvas = document.createElement('canvas');
-      maskCanvas.width = canvasW;
-      maskCanvas.height = canvasH;
-      const maskCtx = maskCanvas.getContext('2d');
-      if (maskCtx) {
-        drawPassOnCtx(maskCtx, 0, 0, {
-          fillColor: '#FFFFFF',
-          strokeColor: null,
-          strokeW: 0,
-          drawDeco: true,
-        });
-        const chromeFace = renderChromeFaceCanvas(maskCanvas, chromeFx, scale);
-        compCtx.save();
-        if (!fx3d && layer.shadowEnabled && layer.strokeWidth <= 0) {
-          compCtx.shadowColor = layer.shadowColor || '#000000';
-          compCtx.shadowBlur = (layer.shadowBlur ?? 16) * scale;
-          compCtx.shadowOffsetX = (layer.shadowOffsetX ?? 0) * scale;
-          compCtx.shadowOffsetY = (layer.shadowOffsetY ?? 6) * scale;
-        }
-        compCtx.drawImage(chromeFace, 0, 0);
-        compCtx.restore();
-      }
-    } else {
-      const fillStyle = isHollow ? null : makeFillStyle(compCtx);
-      drawPassOnCtx(compCtx, 0, 0, {
-        strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
-        strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
-        fillColor: fillStyle,
-        drawDeco: !isHollow,
-        ...(!fx3d ? backShadow : {}),
-      });
-    }
+    const fillStyle = isHollow ? null : makeFillStyle(compCtx);
+    drawPassOnCtx(compCtx, 0, 0, {
+      strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
+      strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
+      fillColor: fillStyle,
+      drawDeco: !isHollow,
+      ...(!fx3d ? backShadow : {}),
+    });
 
     // Pass 3: Blur Studio (alpha-safe across entire padded composite)
-    const finalCanvas = hasBlur
+    const blurredCanvas = hasBlur
       ? renderBlurStudioFromCanvas(compCanvas, blurCfg, {
           preserveAlpha: true,
           scaleRatio: scale,
@@ -886,6 +941,12 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           },
         })
       : compCanvas;
+
+    // Pass 4: Grain / Dissolve (seeded stochastic alpha dissolve + optional invert)
+    const finalCanvas =
+      hasGrain && grainFx
+        ? applyGrainDissolveToCanvas(blurredCanvas, grainFx, scale)
+        : blurredCanvas;
 
     return {
       canvas: finalCanvas,
@@ -903,7 +964,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     textH,
     hasGradient,
     gradPts,
-    chromeFx,
+    hasGrain,
+    grainFx,
     hasBlur,
     blurCfg,
   ]);
@@ -1459,6 +1521,191 @@ interface ShapeNodeProps {
   onRegisterNode: (id: string, node: Konva.Node | null) => void;
 }
 
+function renderShapeGrainCanvas(layer: ShapeLayer): {
+  canvas: HTMLCanvasElement;
+  pad: number;
+  logicalW: number;
+  logicalH: number;
+} | null {
+  if (typeof document === 'undefined' || !isGrainEffectActive(layer)) return null;
+  const grainFx = normalizeGrainEffect(layer.grainEffect);
+  const w = Math.max(2, layer.width);
+  const h = Math.max(2, layer.height);
+  const pad = Math.ceil((layer.strokeWidth || 0) + 8);
+  const logicalW = w + pad * 2;
+  const logicalH = h + pad * 2;
+  const maxSide = 760;
+  const scale = Math.min(1, maxSide / Math.max(1, logicalW, logicalH));
+  const cw = Math.max(16, Math.round(logicalW * scale));
+  const ch = Math.max(16, Math.round(logicalH * scale));
+
+  const off = document.createElement('canvas');
+  off.width = cw;
+  off.height = ch;
+  const ctx = off.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(pad, pad);
+
+  const makeFill = (): string | CanvasGradient => {
+    if (layer.fillGradient?.enabled) {
+      const pts = getBoxGradientPoints(w, h, layer.fillGradient.angle ?? 135);
+      const grad = ctx.createLinearGradient(pts.start.x, pts.start.y, pts.end.x, pts.end.y);
+      grad.addColorStop(0, layer.fillGradient.from);
+      grad.addColorStop(1, layer.fillGradient.to);
+      return grad;
+    }
+    return layer.fill;
+  };
+  const fillStyle = makeFill();
+  const hasStroke = layer.strokeWidth > 0 && layer.stroke && layer.stroke !== 'transparent';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const drawRoundedRect = (rw: number, rh: number, rr: number) => {
+    const r = Math.max(0, Math.min(rr, rw / 2, rh / 2));
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(rw - r, 0);
+    ctx.quadraticCurveTo(rw, 0, rw, r);
+    ctx.lineTo(rw, rh - r);
+    ctx.quadraticCurveTo(rw, rh, rw - r, rh);
+    ctx.lineTo(r, rh);
+    ctx.quadraticCurveTo(0, rh, 0, rh - r);
+    ctx.lineTo(0, r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.closePath();
+  };
+
+  if (layer.type === 'circle') {
+    ctx.beginPath();
+    ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (hasStroke) {
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = layer.strokeWidth;
+      ctx.stroke();
+    }
+  } else if (layer.type === 'arrow') {
+    const shaftTop = h * 0.3;
+    const shaftBottom = h * 0.7;
+    const headStart = w * 0.62;
+    ctx.beginPath();
+    ctx.moveTo(0, shaftTop);
+    ctx.lineTo(headStart, shaftTop);
+    ctx.lineTo(headStart, 0);
+    ctx.lineTo(w, h / 2);
+    ctx.lineTo(headStart, h);
+    ctx.lineTo(headStart, shaftBottom);
+    ctx.lineTo(0, shaftBottom);
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (hasStroke) {
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = layer.strokeWidth;
+      ctx.stroke();
+    }
+  } else if (layer.type === 'star') {
+    const cx = w / 2;
+    const cy = h / 2;
+    const points = 5;
+    ctx.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const ang = (i * Math.PI) / points - Math.PI / 2;
+      const rx = (i % 2 === 0 ? 1 : 0.44) * (w / 2);
+      const ry = (i % 2 === 0 ? 1 : 0.44) * (h / 2);
+      const px = cx + Math.cos(ang) * rx;
+      const py = cy + Math.sin(ang) * ry;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (hasStroke) {
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = layer.strokeWidth;
+      ctx.stroke();
+    }
+  } else if (layer.type === 'badge') {
+    const cx = w / 2;
+    const cy = h / 2;
+    const points = 16;
+    ctx.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const ang = (i * Math.PI) / points - Math.PI / 2;
+      const rx = (i % 2 === 0 ? 1 : 0.82) * (w / 2);
+      const ry = (i % 2 === 0 ? 1 : 0.82) * (h / 2);
+      const px = cx + Math.cos(ang) * rx;
+      const py = cy + Math.sin(ang) * ry;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (hasStroke) {
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = layer.strokeWidth;
+      ctx.stroke();
+    }
+  } else if (layer.type === 'icon') {
+    const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
+    const sx = w / 24;
+    const sy = h / 24;
+    const avgScale = Math.max(0.01, (sx + sy) / 2);
+    ctx.scale(sx, sy);
+    if (def && typeof Path2D !== 'undefined') {
+      def.paths.forEach((p) => {
+        const path = new Path2D(p.d);
+        if (p.mode === 'stroke') {
+          ctx.strokeStyle = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
+          ctx.lineWidth = p.strokeOnlyWidth ?? 2;
+          ctx.lineCap = (p.strokeLinecap ?? 'round') as CanvasLineCap;
+          ctx.lineJoin = (p.strokeLinejoin ?? 'round') as CanvasLineJoin;
+          ctx.stroke(path);
+        } else {
+          ctx.save();
+          ctx.globalAlpha = p.fillOpacity ?? 1;
+          ctx.fillStyle = fillStyle;
+          ctx.fill(path);
+          if (hasStroke) {
+            ctx.strokeStyle = layer.stroke;
+            ctx.lineWidth = layer.strokeWidth / avgScale;
+            ctx.stroke(path);
+          }
+          ctx.restore();
+        }
+      });
+    } else {
+      drawRoundedRect(24, 24, 4);
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
+  } else {
+    drawRoundedRect(w, layer.type === 'line' ? Math.max(2, h) : h, layer.cornerRadius);
+    ctx.fillStyle = fillStyle;
+    ctx.fill();
+    if (hasStroke && layer.type !== 'line') {
+      ctx.strokeStyle = layer.stroke;
+      ctx.lineWidth = layer.strokeWidth;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  return {
+    canvas: applyGrainDissolveToCanvas(off, grainFx, scale),
+    pad,
+    logicalW,
+    logicalH,
+  };
+}
+
 const ShapeNode: React.FC<ShapeNodeProps> = ({ layer, commonProps, onRegisterNode }) => {
   const ref = useRef<Konva.Node | null>(null);
 
@@ -1489,6 +1736,32 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({ layer, commonProps, onRegisterNod
     shadowOffsetY: layer.shadowOffsetY ?? 8,
     shadowOpacity: layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0,
   };
+
+  const grainCanvasResult = useMemo(() => renderShapeGrainCanvas(layer), [layer]);
+
+  if (grainCanvasResult) {
+    return (
+      <Group
+        ref={(n) => {
+          ref.current = n;
+        }}
+        {...commonProps}
+        {...fxProps}
+        width={layer.width}
+        height={layer.height}
+      >
+        <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0.001)" listening={true} />
+        <KonvaImage
+          image={grainCanvasResult.canvas}
+          x={-grainCanvasResult.pad}
+          y={-grainCanvasResult.pad}
+          width={grainCanvasResult.logicalW}
+          height={grainCanvasResult.logicalH}
+          listening={false}
+        />
+      </Group>
+    );
+  }
 
   if (layer.type === 'circle') {
     const r = Math.min(layer.width, layer.height) / 2;
@@ -2359,6 +2632,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onExitBlurOverlay,
       editTextRequestId,
       onClearEditTextRequest,
+      hasCopiedStyle = false,
+      onCopyStyle,
+      onPasteStyle,
+      onDuplicateLayer,
+      onBringToFront,
+      onDeleteLayer,
+      onToggleLockLayer,
     },
     ref
   ) => {
@@ -3237,6 +3517,129 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               onExit={onExitBlurOverlay}
             />
           )}
+
+          {/* Floating Mini Toolbar above selected single layer */}
+          {selectedLayerIds.length === 1 &&
+            !editingTextId &&
+            !blurOverlayLayer &&
+            !dragReadout &&
+            (() => {
+              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+              if (!sel) return null;
+              const centerX = (sel.x + sel.width / 2) * zoom;
+              const rawTop = sel.y * zoom - 46;
+              const topPos = rawTop < 8 ? Math.min(displayH - 42, (sel.y + sel.height) * zoom + 12) : rawTop;
+              const clampedLeft = Math.max(120, Math.min(displayW - 120, centerX));
+              return (
+                <div
+                  style={{
+                    left: clampedLeft,
+                    top: Math.max(8, topPos),
+                    transform: 'translateX(-50%)',
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-0.5 text-[#CBD5C8]"
+                >
+                  {sel.type === 'text' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCommitLayerUpdate(sel.id, {
+                            fontSize: Math.max(10, Math.round(sel.fontSize - 4)),
+                          })
+                        }
+                        className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                        title="Decrease font size"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="text-[10px] font-mono tabular-nums px-1 text-[#A3E635] select-none">
+                        {Math.round(sel.fontSize)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onCommitLayerUpdate(sel.id, {
+                            fontSize: Math.min(360, Math.round(sel.fontSize + 4)),
+                          })
+                        }
+                        className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                        title="Increase font size"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                    </>
+                  )}
+                  {onCopyStyle && (
+                    <button
+                      type="button"
+                      onClick={onCopyStyle}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
+                      title="Copy Style (Ctrl+Shift+C)"
+                    >
+                      <Paintbrush className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onPasteStyle && (
+                    <button
+                      type="button"
+                      disabled={!hasCopiedStyle}
+                      onClick={onPasteStyle}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                      title="Paste Style (Ctrl+Shift+V)"
+                    >
+                      <ClipboardPaste className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onBringToFront && (
+                    <button
+                      type="button"
+                      onClick={() => onBringToFront(sel.id)}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                      title="Bring to Front"
+                    >
+                      <ArrowUpToLine className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onDuplicateLayer && (
+                    <button
+                      type="button"
+                      onClick={() => onDuplicateLayer(sel.id)}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                      title="Duplicate (Ctrl+D)"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                  )}
+                  {onToggleLockLayer && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleLockLayer(sel.id)}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                      title={sel.locked ? 'Unlock' : 'Lock layer'}
+                    >
+                      {sel.locked ? (
+                        <Lock className="w-3 h-3 text-[#F59E0B]" />
+                      ) : (
+                        <Unlock className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
+                  {onDeleteLayer && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteLayer(sel.id)}
+                      className="w-6 h-6 rounded hover:bg-[#2A1619] hover:text-[#FCA5A5] flex items-center justify-center cursor-pointer"
+                      title="Delete (Del)"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Inline Textarea Editor on Double-Click / Enter */}
           {editingLayer && (() => {

@@ -119,7 +119,7 @@ export interface TextLayer extends BaseLayer {
   baselineShift?: number; // -40 to 40 px
   autoFitBox?: boolean; // tight bounding box fitted to text content
   effect3d?: TextEffect3D;
-  chromeEffect?: ChromeTextEffect;
+  grainEffect?: GrainTextEffect;
   blur?: number; // 0 to 50 (quick gaussian sync)
   blurConfig?: ImageBlurConfig;
 }
@@ -149,28 +149,54 @@ export interface TextEffect3D {
   neonBlur: number; // 0 to 60 px
 }
 
-export type ChromePresetId =
-  | 'none'
-  | 'classic'
-  | 'gold'
-  | 'holographic'
-  | 'lime'
-  | 'rose'
-  | 'obsidian'
-  | 'custom';
+export type GrainMode = 'dissolve' | 'halftone';
 
-export interface ChromeTextEffect {
+export interface GrainTextEffect {
   enabled: boolean;
-  presetId?: ChromePresetId;
-  angle: number; // 0 to 360 sheen angle
-  reflectionScale: number; // 0.4 to 2.5 metallic band density
-  bevelSize: number; // 1 to 24 px specular bevel width
-  bevelStrength: number; // 0 to 1.5 inner bevel intensity
-  contrast: number; // 0.6 to 2.4 reflection contrast curve
-  gloss: number; // 0 to 1.5 bright specular rim highlight
-  tintColor: string; // optional metallic tint hex
-  tintStrength: number; // 0 to 1 tint blend amount
-  grain: number; // 0 to 1 film grain amount
+  mode?: GrainMode; // default 'dissolve'
+  intensity: number; // 0 to 100 dissolve/halftone strength
+  size: number; // 1 to 8 px grain particle or halftone cell size
+  density: number; // 0 to 100 stipple coverage / dot fill bias
+  seed: number; // deterministic random seed
+  invert: boolean; // invert composited RGB channels
+  duotoneEnabled?: boolean;
+  shadowColor?: string;
+  highlightColor?: string;
+}
+
+export type GrainEffect = GrainTextEffect;
+
+export interface SavedTextStyle {
+  id: string;
+  name: string;
+  createdAt: number;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  fontStyle: 'normal' | 'italic';
+  textAlign: 'left' | 'center' | 'right';
+  lineHeight: number;
+  letterSpacing: number;
+  fill: string;
+  fillGradient?: GradientFill;
+  textTransform: 'none' | 'uppercase' | 'lowercase';
+  stroke: string;
+  strokeWidth: number;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  backgroundPadding: number;
+  backgroundRadius: number;
+  shadowEnabled: boolean;
+  shadowColor: string;
+  shadowBlur: number;
+  shadowOffsetX?: number;
+  shadowOffsetY: number;
+  shadowOpacity?: number;
+  blendMode?: BlendMode;
+  effect3d?: TextEffect3D;
+  grainEffect?: GrainEffect;
+  blur?: number;
+  blurConfig?: ImageBlurConfig;
 }
 
 export interface SavedElement {
@@ -231,6 +257,7 @@ export interface ImageLayer extends BaseLayer {
   saturation: number; // -2 to 2
   blur: number; // 0 to 50 (legacy / quick gaussian sync)
   blurConfig?: ImageBlurConfig;
+  grainEffect?: GrainEffect;
   grayscale: boolean;
   hue?: number; // -180 to 180
   flipX?: boolean;
@@ -249,6 +276,7 @@ export interface ShapeLayer extends BaseLayer {
   stroke: string;
   strokeWidth: number;
   cornerRadius: number;
+  grainEffect?: GrainEffect;
 }
 
 export type CanvasLayer = TextLayer | ImageLayer | ShapeLayer;
