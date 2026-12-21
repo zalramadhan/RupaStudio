@@ -149,14 +149,15 @@ export interface TextEffect3D {
   neonBlur: number; // 0 to 60 px
 }
 
-export type GrainMode = 'dissolve' | 'halftone';
+export type GrainMode = 'dissolve' | 'soft' | 'halftone';
 
 export interface GrainTextEffect {
   enabled: boolean;
   mode?: GrainMode; // default 'dissolve'
-  intensity: number; // 0 to 100 dissolve/halftone strength
-  size: number; // 1 to 8 px grain particle or halftone cell size
+  intensity: number; // 0 to 100 dissolve/soft/halftone strength
+  size: number; // 0.5 to 8 px grain particle or halftone cell size
   density: number; // 0 to 100 stipple coverage / dot fill bias
+  softness?: number; // 0 to 100 edge transition feathering for smoother grain
   seed: number; // deterministic random seed
   invert: boolean; // invert composited RGB channels
   duotoneEnabled?: boolean;

@@ -4,8 +4,9 @@ export const DEFAULT_GRAIN_EFFECT: GrainTextEffect = {
   enabled: false,
   mode: 'dissolve',
   intensity: 85,
-  size: 2,
+  size: 1.5,
   density: 58,
+  softness: 0,
   seed: 42,
   invert: false,
   duotoneEnabled: false,
@@ -18,14 +19,17 @@ export function normalizeGrainEffect(cfg?: Partial<GrainEffect>): GrainTextEffec
     const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
     return Math.max(min, Math.min(max, n));
   };
-  const mode: GrainMode = cfg?.mode === 'halftone' ? 'halftone' : 'dissolve';
+  const mode: GrainMode =
+    cfg?.mode === 'halftone' ? 'halftone' : cfg?.mode === 'soft' ? 'soft' : 'dissolve';
+  const defaultSoftness = mode === 'soft' ? 55 : 0;
 
   return {
     enabled: Boolean(cfg?.enabled),
     mode,
     intensity: clamp(cfg?.intensity, 0, 100, DEFAULT_GRAIN_EFFECT.intensity),
-    size: clamp(cfg?.size, 1, 8, DEFAULT_GRAIN_EFFECT.size),
+    size: clamp(cfg?.size, 0.5, 8, DEFAULT_GRAIN_EFFECT.size),
     density: clamp(cfg?.density, 0, 100, DEFAULT_GRAIN_EFFECT.density),
+    softness: clamp(cfg?.softness, 0, 100, defaultSoftness),
     seed: Math.max(0, Math.round(clamp(cfg?.seed, 0, 999999, DEFAULT_GRAIN_EFFECT.seed))),
     invert: Boolean(cfg?.invert),
     duotoneEnabled: Boolean(cfg?.duotoneEnabled),
@@ -71,10 +75,39 @@ function hashCell(bx: number, by: number, seed: number): number {
   return (h >>> 0) / 4294967296;
 }
 
+/** Smooth Hermite interpolation for organic sub-pixel noise transitions. */
+function smoothValueNoise(x: number, y: number, seed: number): number {
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+
+  const n00 = hashCell(x0, y0, seed);
+  const n10 = hashCell(x0 + 1, y0, seed);
+  const n01 = hashCell(x0, y0 + 1, seed);
+  const n11 = hashCell(x0 + 1, y0 + 1, seed);
+
+  const nx0 = n00 + (n10 - n00) * ux;
+  const nx1 = n01 + (n11 - n01) * ux;
+  return nx0 + (nx1 - nx0) * uy;
+}
+
+function clamp01(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 1 : v;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x < edge0 ? 0 : 1;
+  const t = clamp01((x - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Applies either a Photoshop-style Dissolve stipple pass or an angled Halftone
- * dot screen over the source canvas, with optional Duotone mapping and RGB invert
- * while preserving canvas transparency.
+ * Applies Dissolve stipple, Soft/Fine film grain, or an angled Halftone dot screen
+ * over the source canvas with optional softness feathering, Duotone mapping, and
+ * RGB invert while preserving canvas transparency.
  */
 export function applyGrainDissolveToCanvas(
   sourceCanvas: HTMLCanvasElement,
@@ -101,10 +134,14 @@ export function applyGrainDissolveToCanvas(
   const data = imgData.data;
 
   const isHalftone = fx.mode === 'halftone';
-  const cellPx = Math.max(1, Math.round(fx.size * Math.max(0.5, scaleRatio)));
-  const halftoneStep = Math.max(3, Math.round((fx.size * 2.2 + 2) * Math.max(0.55, scaleRatio)));
+  const isSoft = fx.mode === 'soft';
+  // Fractional cell size enables genuine fine/sub-pixel grain down to 0.5px
+  const cellSize = Math.max(0.5, fx.size * Math.max(0.5, scaleRatio));
+  const invCell = 1 / cellSize;
+  const halftoneStep = Math.max(2.6, (fx.size * 2.2 + 1.8) * Math.max(0.55, scaleRatio));
   const t = fx.intensity / 100;
   const d = fx.density / 100;
+  const s = (fx.softness ?? 0) / 100;
   const exponent = 1.65 - d * 1.15;
   const gain = 0.45 + d * 0.85;
   const seed = fx.seed | 0;
@@ -121,9 +158,14 @@ export function applyGrainDissolveToCanvas(
   const angle = Math.PI / 4 + ((seed % 37) * 0.015);
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
+  // Half-width of smooth alpha transition around the threshold
+  const dissolveFeather = s * 0.42;
+  const softFeather = Math.max(0.08, s * 0.58);
+  const halftoneFeather = 0.65 + s * Math.max(1.2, halftoneStep * 0.32);
 
   for (let y = 0; y < h; y++) {
-    const by = (y / cellPx) | 0;
+    const sy = y * invCell;
+    const by = Math.floor(sy);
     const rowOffset = y * w * 4;
     for (let x = 0; x < w; x++) {
       const idx = rowOffset + x * 4;
@@ -139,8 +181,7 @@ export function applyGrainDissolveToCanvas(
         const aNorm = origA / 255;
         if (isHalftone) {
           const lum = (0.299 * rVal + 0.587 * gVal + 0.114 * bVal) / 255;
-          // Combine luminance & alpha so both dark/light photos and soft text edges form crisp dots
-          const weight = Math.max(0, Math.min(1, aNorm * (0.35 + lum * 0.65) * (0.55 + d * 0.9)));
+          const weight = clamp01(aNorm * (0.35 + lum * 0.65) * (0.55 + d * 0.9));
           const rx = x * cosA - y * sinA;
           const ry = x * sinA + y * cosA;
           const localX = ((rx % halftoneStep) + halftoneStep) % halftoneStep - halftoneStep / 2;
@@ -148,13 +189,45 @@ export function applyGrainDissolveToCanvas(
           const dist = Math.sqrt(localX * localX + localY * localY);
           const maxR = halftoneStep * 0.62;
           const dotR = Math.sqrt(weight) * maxR;
-          const halftoneA = dist <= dotR ? 255 : dist <= dotR + 0.85 ? Math.round(((dotR + 0.85 - dist) / 0.85) * 255) : 0;
+          const halftoneA =
+            dist <= dotR - halftoneFeather * 0.15
+              ? 255
+              : dist >= dotR + halftoneFeather
+                ? 0
+                : Math.round(
+                    (1 - smoothstep(dotR - halftoneFeather * 0.15, dotR + halftoneFeather, dist)) *
+                      255
+                  );
           finalA = Math.round(origA * (1 - t) + halftoneA * t);
-        } else {
+        } else if (isSoft) {
+          // Fine film grain: dual-frequency smooth value noise + gentle micro-dither
           const keepProb = aNorm <= 0.004 ? 0 : Math.min(1, Math.pow(aNorm, exponent) * gain);
-          const bx = (x / cellPx) | 0;
+          const sx = x * invCell;
+          const nFine = smoothValueNoise(sx * 1.45, sy * 1.45, seed);
+          const nBase = smoothValueNoise(sx * 0.72 + 13.7, sy * 0.72 - 9.3, seed + 7919);
+          const micro = hashCell(x, y, seed + 3571);
+          const blendNoise = nFine * 0.52 + nBase * 0.28 + micro * 0.2;
+          // Higher softness widens the smoothstep falloff for silky matte transitions
+          const alphaFactor =
+            1 - smoothstep(keepProb - softFeather, keepProb + softFeather, blendNoise);
+          const targetA = Math.round(aNorm * 0.35 * 255 + alphaFactor * 255 * 0.65);
+          // Blend against original alpha while subtly modulating grain on interior pixels
+          const grainTex = 0.78 + (blendNoise - 0.5) * 0.44 * (1 - s * 0.35);
+          const modulatedA = Math.round(Math.min(255, targetA * grainTex));
+          finalA = Math.round(origA * (1 - t) + modulatedA * t);
+        } else {
+          // Classic Dissolve with optional softness feathering and decimal cell size
+          const keepProb = aNorm <= 0.004 ? 0 : Math.min(1, Math.pow(aNorm, exponent) * gain);
+          const bx = Math.floor(x * invCell);
           const rnd = hashCell(bx, by, seed);
-          const dissolvedA = rnd < keepProb ? 255 : 0;
+          let dissolvedA: number;
+          if (dissolveFeather <= 0.001) {
+            dissolvedA = rnd < keepProb ? 255 : 0;
+          } else {
+            const factor =
+              1 - smoothstep(keepProb - dissolveFeather, keepProb + dissolveFeather, rnd);
+            dissolvedA = Math.round(factor * 255);
+          }
           finalA = Math.round(origA * (1 - t) + dissolvedA * t);
         }
       }
@@ -166,7 +239,7 @@ export function applyGrainDissolveToCanvas(
 
       if (duotone) {
         const lum = (0.299 * rVal + 0.587 * gVal + 0.114 * bVal) / 255;
-        const mix = Math.max(0, Math.min(1, lum));
+        const mix = clamp01(lum);
         rVal = Math.round(shR + (hiR - shR) * mix);
         gVal = Math.round(shG + (hiG - shG) * mix);
         bVal = Math.round(shB + (hiB - shB) * mix);

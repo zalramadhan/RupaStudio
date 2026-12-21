@@ -18,10 +18,11 @@ export const GrainEffectControls: React.FC<GrainEffectControlsProps> = ({
   showFieldBlurButton = false,
   isFieldBlurActive = false,
   onOpenFieldBlur,
-  hintText = 'Dissolves alpha edges into seeded stipple grain or angled halftone dots, with optional duotone tint.',
+  hintText = 'Use Soft with 0.5–1.0px size and higher Softness for silky film grain, or switch to Dissolve and Halftone.',
 }) => {
   const grain = normalizeGrainEffect(value);
-  const mode: GrainMode = grain.mode === 'halftone' ? 'halftone' : 'dissolve';
+  const mode: GrainMode =
+    grain.mode === 'halftone' ? 'halftone' : grain.mode === 'soft' ? 'soft' : 'dissolve';
 
   const patch = (partial: Partial<GrainEffect>, commit = false) => {
     onChange({ ...grain, ...partial }, commit);
@@ -42,16 +43,26 @@ export const GrainEffectControls: React.FC<GrainEffectControlsProps> = ({
     );
   }
 
+  const handleModeSwitch = (nextMode: GrainMode) => {
+    const nextSoftness =
+      nextMode === 'soft' && (value?.softness === undefined || value.softness === 0)
+        ? 55
+        : nextMode === 'dissolve' && value?.mode === 'soft'
+          ? 0
+          : grain.softness;
+    patch({ mode: nextMode, softness: nextSoftness }, true);
+  };
+
   return (
     <div className="space-y-2.5">
-      {/* Mode Switch: Dissolve vs Halftone */}
-      <div className="grid grid-cols-2 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-        {(['dissolve', 'halftone'] as GrainMode[]).map((m) => (
+      {/* Mode Switch: Dissolve vs Soft vs Halftone */}
+      <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+        {(['dissolve', 'soft', 'halftone'] as GrainMode[]).map((m) => (
           <button
             key={m}
             type="button"
-            onClick={() => patch({ mode: m }, true)}
-            className={`h-6 rounded text-[10px] font-medium capitalize transition-colors cursor-pointer ${
+            onClick={() => handleModeSwitch(m)}
+            className={`h-6 rounded text-[10px] font-medium capitalize whitespace-nowrap transition-colors cursor-pointer ${
               mode === m
                 ? 'bg-[#84CC16] text-[#0A0D07]'
                 : 'text-[#98A695] hover:text-[#F3F6F1]'
@@ -84,14 +95,14 @@ export const GrainEffectControls: React.FC<GrainEffectControlsProps> = ({
           <div className="flex justify-between text-[10px] text-[#637061] mb-1">
             <span>{mode === 'halftone' ? 'Dot Size' : 'Grain Size'}</span>
             <span className="font-mono tabular-nums text-[#A3E635]">
-              {grain.size.toFixed(grain.size % 1 === 0 ? 0 : 1)}px
+              {grain.size.toFixed(1)}px
             </span>
           </div>
           <input
             type="range"
-            min={1}
+            min={0.5}
             max={8}
-            step={0.5}
+            step={0.1}
             value={grain.size}
             onChange={(e) => patch({ size: Number(e.target.value) })}
             className="studio-range"
@@ -99,20 +110,39 @@ export const GrainEffectControls: React.FC<GrainEffectControlsProps> = ({
         </div>
       </div>
 
-      <div>
-        <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-          <span>{mode === 'halftone' ? 'Dot Coverage' : 'Density'}</span>
-          <span className="font-mono tabular-nums">{Math.round(grain.density)}%</span>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+            <span>{mode === 'halftone' ? 'Coverage' : 'Density'}</span>
+            <span className="font-mono tabular-nums">{Math.round(grain.density)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(grain.density)}
+            onChange={(e) => patch({ density: Number(e.target.value) })}
+            className="studio-range"
+          />
         </div>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={Math.round(grain.density)}
-          onChange={(e) => patch({ density: Number(e.target.value) })}
-          className="studio-range"
-        />
+        <div>
+          <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+            <span>Softness</span>
+            <span className="font-mono tabular-nums text-[#A3E635]">
+              {Math.round(grain.softness ?? 0)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(grain.softness ?? 0)}
+            onChange={(e) => patch({ softness: Number(e.target.value) })}
+            className="studio-range"
+          />
+        </div>
       </div>
 
       {/* Seed Control */}

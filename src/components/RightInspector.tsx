@@ -1586,7 +1586,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       : 'Off';
 
     const grainSummary = grain.enabled
-      ? `${grain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(grain.intensity)}%${grain.duotoneEnabled ? ' · Duo' : ''}${grain.invert ? ' · Inv' : ''}`
+      ? `${grain.mode === 'halftone' ? 'Half' : grain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(grain.intensity)}%${grain.duotoneEnabled ? ' · Duo' : ''}${grain.invert ? ' · Inv' : ''}`
       : 'Off';
 
     const blurSummary =
@@ -2508,7 +2508,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const imgGrain = normalizeGrainEffect(layer.grainEffect);
     const imgBlur = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
     const imgGrainSummary = imgGrain.enabled
-      ? `${imgGrain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(imgGrain.intensity)}%${imgGrain.duotoneEnabled ? ' · Duo' : ''}`
+      ? `${imgGrain.mode === 'halftone' ? 'Half' : imgGrain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(imgGrain.intensity)}%${imgGrain.duotoneEnabled ? ' · Duo' : ''}`
       : 'Off';
     const imgBlurSummary =
       imgBlur.mode === 'none'
@@ -2906,7 +2906,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   const renderShapeSettings = (layer: ShapeLayer) => {
     const shGrain = normalizeGrainEffect(layer.grainEffect);
     const shGrainSummary = shGrain.enabled
-      ? `${shGrain.mode === 'halftone' ? 'Half' : 'Grain'} ${Math.round(shGrain.intensity)}%${shGrain.duotoneEnabled ? ' · Duo' : ''}`
+      ? `${shGrain.mode === 'halftone' ? 'Half' : shGrain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(shGrain.intensity)}%${shGrain.duotoneEnabled ? ' · Duo' : ''}`
       : 'Off';
 
     return (

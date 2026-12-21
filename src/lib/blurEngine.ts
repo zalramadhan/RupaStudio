@@ -193,48 +193,64 @@ function renderFieldBlur(
   bounds?: { x: number; y: number; width: number; height: number }
 ): HTMLCanvasElement {
   if (pins.length === 0) return base;
-  const w = base.width;
-  const h = base.height;
-  const bx = bounds ? bounds.x : 0;
-  const by = bounds ? bounds.y : 0;
-  const bw = bounds ? bounds.width : w;
-  const bh = bounds ? bounds.height : h;
+  const origW = base.width;
+  const origH = base.height;
+  const workMaxSide = 520;
+  const workScale = Math.min(1, workMaxSide / Math.max(1, origW, origH));
+  const w = Math.max(1, Math.round(origW * workScale));
+  const h = Math.max(1, Math.round(origH * workScale));
+
+  let workBase = base;
+  if (workScale < 0.999) {
+    workBase = makeCanvas(w, h);
+    const wCtx = workBase.getContext('2d');
+    if (!wCtx) return base;
+    wCtx.imageSmoothingEnabled = true;
+    wCtx.imageSmoothingQuality = 'high';
+    wCtx.drawImage(base, 0, 0, w, h);
+  }
+
+  const effScale = scaleRatio * workScale;
+  const bx = (bounds ? bounds.x : 0) * workScale;
+  const by = (bounds ? bounds.y : 0) * workScale;
+  const bw = (bounds ? bounds.width : origW) * workScale;
+  const bh = (bounds ? bounds.height : origH) * workScale;
   const minDim = Math.min(bw, bh);
-  const maxBlur = Math.max(...pins.map((p) => p.blur * scaleRatio), 0);
+  const maxBlur = Math.max(...pins.map((p) => p.blur * effScale), 0);
   if (maxBlur <= 0.3) return base;
 
-  // Quantize blur stack into 4 progressive Gaussian levels for smooth bokeh interpolation
+  // Quantize blur stack into progressive Gaussian levels for smooth bokeh interpolation
   const levelCount = maxBlur > 18 ? 4 : maxBlur > 8 ? 3 : 2;
   const levelRadii: number[] = [0];
   for (let i = 1; i <= levelCount; i++) {
     levelRadii.push((maxBlur * i) / levelCount);
   }
   const levelCanvases = levelRadii.map((r) =>
-    r <= 0.2 ? base : makeGaussianCanvas(base, r, preserveAlpha)
+    r <= 0.2 ? workBase : makeGaussianCanvas(workBase, r, preserveAlpha)
   );
-  const levelData = levelCanvases.map((c) => c.getContext('2d')?.getImageData(0, 0, w, h).data || null);
+  const levelData = levelCanvases.map(
+    (c) => c.getContext('2d')?.getImageData(0, 0, w, h).data || null
+  );
 
-  // Render at working pixel grid for speed, then draw cleanly
-  const out = makeCanvas(w, h);
-  const outCtx = out.getContext('2d');
-  if (!outCtx) return base;
-  const outImg = outCtx.createImageData(w, h);
+  // Render at working pixel grid for speed, then draw cleanly back at full composite resolution
+  const workOut = makeCanvas(w, h);
+  const workOutCtx = workOut.getContext('2d');
+  if (!workOutCtx) return base;
+  const outImg = workOutCtx.createImageData(w, h);
   const outPx = outImg.data;
 
-  // Precompute pin coordinates in pixels (anchored to text/layer box when padded)
+  // Precompute pin coordinates in pixels (anchored to text/layer box; outer pins <0 or >1 supported)
   const pxPins = pins.map((p) => ({
     x: bx + p.nx * bw,
     y: by + p.ny * bh,
-    blur: Math.max(0, p.blur * scaleRatio),
-    falloff: Math.max(24, (p.falloff || 0.35) * minDim),
+    blur: Math.max(0, p.blur * effScale),
+    falloff: Math.max(16, (p.falloff || 0.35) * minDim),
   }));
 
   const maxLevelIdx = levelRadii.length - 1;
   const baseData = levelData[0];
   if (!baseData) return base;
 
-  // Single pin uses radial falloff from pin blur toward 0? In Photoshop Field Blur,
-  // a single pin applies uniform blur unless a second sharp (0px) pin anchors focus.
   const isSinglePin = pxPins.length === 1;
 
   for (let y = 0; y < h; y++) {
@@ -274,8 +290,16 @@ function renderFieldBlur(
     }
   }
 
-  outCtx.putImageData(outImg, 0, 0);
-  return out;
+  workOutCtx.putImageData(outImg, 0, 0);
+  if (workScale >= 0.999) return workOut;
+
+  const fullOut = makeCanvas(origW, origH);
+  const fullCtx = fullOut.getContext('2d');
+  if (!fullCtx) return workOut;
+  fullCtx.imageSmoothingEnabled = true;
+  fullCtx.imageSmoothingQuality = 'high';
+  fullCtx.drawImage(workOut, 0, 0, origW, origH);
+  return fullOut;
 }
 
 function renderMotionBlur(

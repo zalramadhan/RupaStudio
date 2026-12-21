@@ -668,7 +668,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
 
     const logicalW = boxW + pad * 2;
     const logicalH = boxH + pad * 2;
-    const maxSide = hasBlur && blurCfg.mode === 'field' ? 520 : 1280;
+    const maxSide = 1280;
     const scale = Math.min(1, maxSide / Math.max(1, logicalW, logicalH));
     const canvasW = Math.max(24, Math.round(logicalW * scale));
     const canvasH = Math.max(24, Math.round(logicalH * scale));
@@ -2351,10 +2351,13 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
     const rad = (-(layer.rotation || 0) * Math.PI) / 180;
     const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
     const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-    const nx = Math.max(0, Math.min(1, lx / Math.max(1, dispW) + 0.5));
-    const ny = Math.max(0, Math.min(1, ly / Math.max(1, dispH) + 0.5));
+    // Allow Field Blur pins outside [0, 1] across the entire artboard margin
+    const minBound = cfg.mode === 'field' ? -4 : 0;
+    const maxBound = cfg.mode === 'field' ? 5 : 1;
+    const nx = Math.max(minBound, Math.min(maxBound, lx / Math.max(1, dispW) + 0.5));
+    const ny = Math.max(minBound, Math.min(maxBound, ly / Math.max(1, dispH) + 0.5));
     return { nx, ny };
-  }, [dispH, dispW, layer.rotation]);
+  }, [cfg.mode, dispH, dispW, layer.rotation]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -2418,45 +2421,42 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
     return null;
   }
 
-  return (
+  const isFieldMode = cfg.mode === 'field';
+  const layerBoxStyle: React.CSSProperties = {
+    left: layer.x * zoom,
+    top: layer.y * zoom,
+    width: dispW,
+    height: dispH,
+    transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
+    transformOrigin: 'top left',
+  };
+
+  const controlBadge = (
     <div
-      ref={containerRef}
-      onClick={handleSurfaceClick}
-      className={`absolute z-30 border border-dashed border-[#A3E635]/80 ${
-        cfg.mode === 'field' ? 'cursor-crosshair' : 'cursor-default'
-      }`}
-      style={{
-        left: layer.x * zoom,
-        top: layer.y * zoom,
-        width: dispW,
-        height: dispH,
-        transform: layer.rotation ? `rotate(${layer.rotation}deg)` : undefined,
-        transformOrigin: 'top left',
-      }}
+      className="pointer-events-auto absolute -top-9 left-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#131713]/95 border border-[#84CC16]/60 shadow-xl backdrop-blur-md whitespace-nowrap"
+      onClick={(e) => e.stopPropagation()}
     >
-      {/* Floating Control Badge */}
-      <div
-        className="absolute -top-9 left-0 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#131713]/95 border border-[#84CC16]/60 shadow-xl backdrop-blur-md whitespace-nowrap"
-        onClick={(e) => e.stopPropagation()}
+      <span className="text-[10px] font-medium text-[#A3E635]">
+        {isFieldMode
+          ? 'Field Blur · Click anywhere to add a pin'
+          : cfg.mode === 'radial'
+            ? 'Radial Blur · Drag center point'
+            : 'Tilt-Shift · Drag focus band'}
+      </span>
+      <button
+        type="button"
+        onClick={onExit}
+        className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-[10px] font-semibold cursor-pointer"
       >
-        <span className="text-[10px] font-medium text-[#A3E635]">
-          {cfg.mode === 'field'
-            ? layer.type === 'text'
-              ? 'Field Blur · Click text to add a pin'
-              : 'Field Blur · Click photo to add a pin'
-            : cfg.mode === 'radial'
-              ? 'Radial Blur · Drag center point'
-              : 'Tilt-Shift · Drag focus band'}
-        </span>
-        <button
-          type="button"
-          onClick={onExit}
-          className="ml-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-[10px] font-semibold cursor-pointer"
-        >
-          <Check className="w-2.5 h-2.5" />
-          Done
-        </button>
-      </div>
+        <Check className="w-2.5 h-2.5" />
+        Done
+      </button>
+    </div>
+  );
+
+  const innerOverlayContent = (
+    <>
+      {controlBadge}
 
       {/* Field Blur Pins */}
       {cfg.mode === 'field' &&
@@ -2593,6 +2593,88 @@ const BlurStudioOverlay: React.FC<BlurStudioOverlayProps> = ({
           </div>
         );
       })()}
+    </>
+  );
+
+  if (isFieldMode) {
+    return (
+      <div
+        onClick={handleSurfaceClick}
+        className="absolute inset-0 z-30 cursor-crosshair"
+        style={{ touchAction: 'none' }}
+      >
+        {/* Reference frame for layer bounds; pins can live outside it */}
+        <div
+          ref={containerRef}
+          className="pointer-events-none absolute border border-dashed border-[#A3E635]/80"
+          style={layerBoxStyle}
+        >
+          <div className="pointer-events-none relative w-full h-full">
+            {controlBadge}
+            {cfg.pins.map((pin, idx) => {
+              const isSelected = pin.id === activePinId;
+              const isFocus = pin.blur <= 0.5;
+              const ringDiameter = Math.max(36, Math.min(minDisp * 1.4, pin.falloff * minDisp * 1.35));
+              return (
+                <div
+                  key={pin.id}
+                  className="pointer-events-auto absolute"
+                  style={{
+                    left: `${pin.nx * 100}%`,
+                    top: `${pin.ny * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectPin(pin.id);
+                  }}
+                >
+                  <div
+                    className={`pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed transition-opacity ${
+                      isSelected
+                        ? isFocus
+                          ? 'border-[#A3E635]/85 opacity-100'
+                          : 'border-white/75 opacity-95'
+                        : 'border-white/40 opacity-50'
+                    }`}
+                    style={{ width: ringDiameter, height: ringDiameter }}
+                  />
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+                      onSelectPin(pin.id);
+                      dragStateRef.current = { kind: 'pin', pinId: pin.id, moved: false };
+                    }}
+                    className={`relative w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform cursor-grab active:cursor-grabbing ${
+                      isFocus
+                        ? 'bg-[#0A0D07]/85 border-[#A3E635] text-[#A3E635]'
+                        : 'bg-[#131713]/85 border-white/90 text-white'
+                    } ${isSelected ? 'scale-110 ring-2 ring-[#84CC16]/50' : ''}`}
+                    title={`Pin ${idx + 1}: ${isFocus ? 'Focus (0px)' : `Blur ${Math.round(pin.blur)}px`}`}
+                  >
+                    <span className="text-[9px] font-mono font-bold tabular-nums leading-none">
+                      {Math.round(pin.blur)}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onClick={handleSurfaceClick}
+      className="absolute z-30 border border-dashed border-[#A3E635]/80 cursor-default"
+      style={layerBoxStyle}
+    >
+      {innerOverlayContent}
     </div>
   );
 };
@@ -2695,6 +2777,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
     const [editingTextId, setEditingTextId] = useState<string | null>(null);
     const [editingDraft, setEditingDraft] = useState('');
+    const textEditSnapshotRef = useRef<{
+      layerId: string;
+      text: string;
+      width: number;
+      height: number;
+      layersSnapshot: CanvasLayer[];
+    } | null>(null);
     const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([]);
     const [snapGaps, setSnapGaps] = useState<GapIndicator[]>([]);
     const [dragReadout, setDragReadout] = useState<{
@@ -2821,6 +2910,21 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       [renderStageDataUrl]
     );
 
+    const beginTextEdit = useCallback(
+      (target: TextLayer) => {
+        textEditSnapshotRef.current = {
+          layerId: target.id,
+          text: target.text,
+          width: target.width,
+          height: target.height,
+          layersSnapshot: layers,
+        };
+        setEditingDraft(target.text);
+        setEditingTextId(target.id);
+      },
+      [layers]
+    );
+
     // Allow triggering inline text editing externally (e.g. Enter key)
     useEffect(() => {
       if (!editTextRequestId) return;
@@ -2829,11 +2933,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       );
       if (target) {
         onSelectLayers([target.id]);
-        setEditingDraft(target.text);
-        setEditingTextId(target.id);
+        beginTextEdit(target);
       }
       onClearEditTextRequest?.();
-    }, [editTextRequestId, layers, onClearEditTextRequest, onSelectLayers]);
+    }, [beginTextEdit, editTextRequestId, layers, onClearEditTextRequest, onSelectLayers]);
 
     const editingLayer = useMemo(
       () =>
@@ -2855,42 +2958,87 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       [blurOverlayLayerId, layers]
     );
 
+    const handleLiveTextChange = useCallback(
+      (nextDraft: string) => {
+        setEditingDraft(nextDraft);
+        if (!editingLayer) return;
+        const patch: Partial<TextLayer> = { text: nextDraft };
+        if (editingLayer.autoFitBox !== false) {
+          const fitted = fitTextLayerBox(editingLayer, {
+            overrideText: nextDraft || ' ',
+            preserveWrapWidth: false,
+          });
+          if (
+            Math.abs(fitted.width - editingLayer.width) > 1 ||
+            Math.abs(fitted.height - editingLayer.height) > 1
+          ) {
+            patch.width = fitted.width;
+            patch.height = fitted.height;
+          }
+        } else {
+          const fitted = fitTextLayerBox(editingLayer, {
+            overrideText: nextDraft || ' ',
+            preserveWrapWidth: true,
+          });
+          if (Math.abs(fitted.height - editingLayer.height) > 1) {
+            patch.height = fitted.height;
+          }
+        }
+        onUpdateLayerLocal(editingLayer.id, patch);
+      },
+      [editingLayer, onUpdateLayerLocal]
+    );
+
+    const cancelTextEdit = useCallback(() => {
+      const snap = textEditSnapshotRef.current;
+      if (snap && editingLayer && snap.layerId === editingLayer.id) {
+        onUpdateLayerLocal(snap.layerId, {
+          text: snap.text,
+          width: snap.width,
+          height: snap.height,
+        });
+      }
+      textEditSnapshotRef.current = null;
+      setEditingTextId(null);
+    }, [editingLayer, onUpdateLayerLocal]);
+
     const commitTextEdit = useCallback(() => {
+      const snap = textEditSnapshotRef.current;
       if (!editingLayer) {
+        textEditSnapshotRef.current = null;
         setEditingTextId(null);
         return;
       }
       const nextText = editingDraft.length > 0 ? editingDraft : 'Text';
-      const patch: Partial<TextLayer> = {};
-      if (nextText !== editingLayer.text) {
-        patch.text = nextText;
-      }
+      const patch: Partial<TextLayer> = { text: nextText };
       if (editingLayer.autoFitBox !== false) {
         const fitted = fitTextLayerBox(editingLayer, {
           overrideText: nextText,
           preserveWrapWidth: false,
         });
-        if (
-          Math.abs(fitted.width - editingLayer.width) > 1 ||
-          Math.abs(fitted.height - editingLayer.height) > 1
-        ) {
-          patch.width = fitted.width;
-          patch.height = fitted.height;
-        }
+        patch.width = fitted.width;
+        patch.height = fitted.height;
       } else {
         const fitted = fitTextLayerBox(editingLayer, {
           overrideText: nextText,
           preserveWrapWidth: true,
         });
-        if (Math.abs(fitted.height - editingLayer.height) > 1) {
-          patch.height = fitted.height;
-        }
+        patch.height = fitted.height;
       }
-      if (Object.keys(patch).length > 0) {
-        onCommitLayerUpdate(editingLayer.id, patch);
+      const changed =
+        !snap ||
+        snap.layerId !== editingLayer.id ||
+        nextText !== snap.text ||
+        Math.abs((patch.width ?? editingLayer.width) - snap.width) > 1 ||
+        Math.abs((patch.height ?? editingLayer.height) - snap.height) > 1;
+      if (changed) {
+        onCommitLayerUpdate(editingLayer.id, patch, snap?.layersSnapshot);
+      } else if (nextText !== editingLayer.text) {
+        onUpdateLayerLocal(editingLayer.id, patch);
       }
+      textEditSnapshotRef.current = null;
       setEditingTextId(null);
-    }, [editingLayer, editingDraft, onCommitLayerUpdate]);
+    }, [editingLayer, editingDraft, onCommitLayerUpdate, onUpdateLayerLocal]);
 
     const handleWheel = useCallback(
       (e: React.WheelEvent<HTMLDivElement>) => {
@@ -3437,8 +3585,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       onDblClick={() => {
                         if (layer.locked) return;
                         onSelectLayers([layer.id]);
-                        setEditingDraft(layer.text);
-                        setEditingTextId(layer.id);
+                        beginTextEdit(layer);
                       }}
                     />
                   );
@@ -3684,15 +3831,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 <textarea
                   autoFocus
                   value={editingDraft}
-                  onChange={(e) => setEditingDraft(e.target.value)}
+                  onChange={(e) => handleLiveTextChange(e.target.value)}
                   onBlur={commitTextEdit}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
                       e.preventDefault();
-                      setEditingTextId(null);
-                    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      commitTextEdit();
+                      cancelTextEdit();
                     }
                   }}
                   onFocus={(e) => {
@@ -3719,10 +3863,19 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     textTransform: editingLayer.textTransform,
                   }}
                 />
-                <div className="pointer-events-none mt-1 flex items-center justify-end gap-1.5">
-                  <span className="px-1.5 py-0.5 rounded bg-[#101310]/90 border border-[#242C24] text-[9px] font-mono text-[#98A695]">
-                    Ctrl+Enter save · Esc cancel
+                <div className="mt-1.5 flex items-center justify-end gap-1.5">
+                  <span className="pointer-events-none px-1.5 py-0.5 rounded bg-[#101310]/90 border border-[#242C24] text-[9px] font-mono text-[#98A695]">
+                    Live sync · Esc revert
                   </span>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={commitTextEdit}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-[9px] font-semibold cursor-pointer shadow"
+                  >
+                    <Check className="w-2.5 h-2.5" />
+                    Done
+                  </button>
                 </div>
               </div>
             );
