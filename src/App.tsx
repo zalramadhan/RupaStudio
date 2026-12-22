@@ -83,7 +83,11 @@ import {
   scaleLayersForResize,
   type AlignAction,
 } from './lib/layoutUtils';
-import { fitTextLayerBox } from './lib/textMetrics';
+import {
+  computeAnchoredX,
+  computeMinWidthToKeepLines,
+  fitTextLayerBox,
+} from './lib/textMetrics';
 import {
   TEXT_EFFECT_PRESET_MAP,
   loadCustomTextEffectPresets,
@@ -231,16 +235,58 @@ const TEXT_AUTOFIT_KEYS = new Set([
 function applyAutoFitPatch(layer: CanvasLayer, patch: Partial<CanvasLayer>): Partial<CanvasLayer> {
   if (layer.type !== 'text') return patch;
   const nextLayer = { ...layer, ...patch } as TextLayer;
-  if (nextLayer.autoFitBox === false) return patch;
-  // Don't override explicit manual width/height changes unless typography props changed
   const patchKeys = Object.keys(patch);
   const hasTypographyChange = patchKeys.some((k) => TEXT_AUTOFIT_KEYS.has(k));
   const explicitBoxOnly =
     !hasTypographyChange && ('width' in patch || 'height' in patch);
-  if (explicitBoxOnly || !hasTypographyChange) return patch;
+  if (explicitBoxOnly) {
+    if ('width' in patch && !('height' in patch) && nextLayer.autoFitBox === false) {
+      const fitted = fitTextLayerBox(nextLayer, { preserveWrapWidth: true });
+      return { ...patch, height: fitted.height };
+    }
+    return patch;
+  }
+  if (!hasTypographyChange) return patch;
+
+  const letterSpacingChanged = 'letterSpacing' in patch;
+
+  if (nextLayer.autoFitBox === false) {
+    // When adjusting letter spacing on a Fixed Width text layer, widen the box
+    // enough so existing lines never break onto a new line.
+    if (letterSpacingChanged && !('width' in patch)) {
+      const minKeepWidth = computeMinWidthToKeepLines(layer, nextLayer);
+      if (minKeepWidth > layer.width) {
+        const nextWidth = minKeepWidth;
+        const nextX = computeAnchoredX(
+          layer.x,
+          layer.width,
+          nextWidth,
+          nextLayer.textAlign,
+          nextLayer.rotation
+        );
+        const fitted = fitTextLayerBox(
+          { ...nextLayer, width: nextWidth },
+          { preserveWrapWidth: true }
+        );
+        return { ...patch, x: nextX, width: nextWidth, height: fitted.height };
+      }
+    }
+    if (!('width' in patch) && !('height' in patch)) {
+      const fitted = fitTextLayerBox(nextLayer, { preserveWrapWidth: true });
+      return { ...patch, height: fitted.height };
+    }
+    return patch;
+  }
 
   const fitted = fitTextLayerBox(nextLayer, { preserveWrapWidth: false });
-  return { ...patch, width: fitted.width, height: fitted.height };
+  const nextX = computeAnchoredX(
+    layer.x,
+    layer.width,
+    fitted.width,
+    nextLayer.textAlign,
+    nextLayer.rotation
+  );
+  return { ...patch, x: nextX, width: fitted.width, height: fitted.height };
 }
 
 const MOBILE_NAV_ITEMS: Array<{
@@ -1103,7 +1149,15 @@ export default function App() {
       const target = layersRef.current.find((l): l is TextLayer => l.id === id && l.type === 'text');
       if (!target) return;
       const fitted = fitTextLayerBox({ ...target, autoFitBox: true }, { preserveWrapWidth: false });
+      const nextX = computeAnchoredX(
+        target.x,
+        target.width,
+        fitted.width,
+        target.textAlign,
+        target.rotation
+      );
       handleCommitLayerUpdate(id, {
+        x: nextX,
         width: fitted.width,
         height: fitted.height,
         autoFitBox: true,
@@ -2172,9 +2226,15 @@ export default function App() {
         curveAngle: 0,
         autoFitBox: true,
       };
-      const fittedHeading = fitTextLayerBox(headingLayer, { preserveWrapWidth: true });
-      headingLayer.width = Math.min(maxWidth, Math.max(fittedHeading.width, Math.round(canvas.width * 0.3)));
-      headingLayer.height = fittedHeading.height;
+      const fittedHeading = fitTextLayerBox(headingLayer, { preserveWrapWidth: false });
+      if (fittedHeading.width > maxWidth) {
+        headingLayer.autoFitBox = false;
+        headingLayer.width = maxWidth;
+        headingLayer.height = fitTextLayerBox(headingLayer, { preserveWrapWidth: true }).height;
+      } else {
+        headingLayer.width = fittedHeading.width;
+        headingLayer.height = fittedHeading.height;
+      }
 
       const bodyLayer: TextLayer = {
         id: makeLayerId('txt'),
@@ -2209,7 +2269,7 @@ export default function App() {
         stroke: '#000000',
         strokeWidth: 0,
         curveAngle: 0,
-        autoFitBox: true,
+        autoFitBox: false,
       };
       const fittedBody = fitTextLayerBox(bodyLayer, { preserveWrapWidth: true });
       bodyLayer.height = fittedBody.height;

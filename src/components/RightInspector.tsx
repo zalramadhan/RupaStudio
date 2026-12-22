@@ -1898,20 +1898,36 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium text-[#98A695]">Text Content</span>
-            <div className="flex items-center gap-2">
-              <label className="inline-flex items-center gap-1 text-[10px] text-[#98A695] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoFit}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    onUpdateLayer(layer.id, { autoFitBox: checked });
-                    if (checked) onFitTextBox?.(layer.id);
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex rounded bg-[#090B09] border border-[#242C24] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!autoFit) onFitTextBox?.(layer.id);
+                    else onUpdateLayer(layer.id, { autoFitBox: true });
                   }}
-                  className="accent-[#84CC16] cursor-pointer"
-                />
-                Auto-Fit
-              </label>
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-medium transition-colors cursor-pointer ${
+                    autoFit
+                      ? 'bg-[#84CC16] text-[#0A0D07]'
+                      : 'text-[#637061] hover:text-[#F3F6F1]'
+                  }`}
+                  title="Auto Width: box grows horizontally with text"
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { autoFitBox: false })}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-medium transition-colors cursor-pointer ${
+                    !autoFit
+                      ? 'bg-[#84CC16] text-[#0A0D07]'
+                      : 'text-[#637061] hover:text-[#F3F6F1]'
+                  }`}
+                  title="Fixed Width: text wraps at box width"
+                >
+                  Fixed
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => onFitTextBox?.(layer.id)}
@@ -1929,6 +1945,35 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             onChange={(e) => onUpdateLayerLive(layer.id, { text: e.target.value })}
             className="w-full rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none px-2.5 py-2 text-xs text-[#F3F6F1] leading-snug resize-y"
           />
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-[10px] text-[#637061]">
+              {autoFit ? 'Auto width (Enter for new line)' : 'Fixed width (wraps text)'}
+            </span>
+            <label className="inline-flex items-center gap-1.5 text-[10px] text-[#637061]">
+              <span>W</span>
+              <input
+                type="number"
+                min={40}
+                max={4000}
+                value={Math.round(layer.width)}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  if (!Number.isFinite(val)) return;
+                  const nextW = Math.max(40, Math.min(4000, Math.round(val)));
+                  onUpdateLayerLive(layer.id, { autoFitBox: false, width: nextW });
+                }}
+                onBlur={(e) => {
+                  const val = Number(e.target.value);
+                  if (!Number.isFinite(val)) return;
+                  const nextW = Math.max(40, Math.min(4000, Math.round(val)));
+                  if (nextW !== Math.round(layer.width)) {
+                    onUpdateLayer(layer.id, { autoFitBox: false, width: nextW });
+                  }
+                }}
+                className="w-16 h-6 px-1.5 rounded bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] outline-none text-[10px] font-mono tabular-nums text-[#F3F6F1] text-right"
+              />
+            </label>
+          </div>
         </div>
 
         {/* Saved Custom Text Styles */}

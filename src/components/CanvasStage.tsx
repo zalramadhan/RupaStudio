@@ -58,6 +58,7 @@ import { loadHtmlImage } from '../lib/imageUtils';
 import { ensureFontsLoaded } from '../lib/googleFonts';
 import {
   buildFontCss,
+  computeAnchoredX,
   fitTextLayerBox,
   getTransformedText,
   hasAdvancedTextStyling,
@@ -1541,7 +1542,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           shadowOffsetX={layer.shadowOffsetX ?? 0}
           shadowOffsetY={layer.shadowOffsetY}
           shadowOpacity={layer.shadowEnabled ? (layer.shadowOpacity ?? 0.65) : 0}
-          wrap="word"
+          wrap={layer.autoFitBox === false ? 'word' : 'none'}
         />
       )}
     </Group>
@@ -2906,6 +2907,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const textEditSnapshotRef = useRef<{
       layerId: string;
       text: string;
+      x: number;
       width: number;
       height: number;
       layersSnapshot: CanvasLayer[];
@@ -3041,6 +3043,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         textEditSnapshotRef.current = {
           layerId: target.id,
           text: target.text,
+          x: target.x,
           width: target.width,
           height: target.height,
           layersSnapshot: layers,
@@ -3098,6 +3101,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             Math.abs(fitted.width - editingLayer.width) > 1 ||
             Math.abs(fitted.height - editingLayer.height) > 1
           ) {
+            patch.x = computeAnchoredX(
+              editingLayer.x,
+              editingLayer.width,
+              fitted.width,
+              editingLayer.textAlign,
+              editingLayer.rotation
+            );
             patch.width = fitted.width;
             patch.height = fitted.height;
           }
@@ -3120,6 +3130,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       if (snap && editingLayer && snap.layerId === editingLayer.id) {
         onUpdateLayerLocal(snap.layerId, {
           text: snap.text,
+          x: snap.x,
           width: snap.width,
           height: snap.height,
         });
@@ -3142,6 +3153,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           overrideText: nextText,
           preserveWrapWidth: false,
         });
+        patch.x = computeAnchoredX(
+          editingLayer.x,
+          editingLayer.width,
+          fitted.width,
+          editingLayer.textAlign,
+          editingLayer.rotation
+        );
         patch.width = fitted.width;
         patch.height = fitted.height;
       } else {
@@ -3155,6 +3173,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         !snap ||
         snap.layerId !== editingLayer.id ||
         nextText !== snap.text ||
+        Math.abs((patch.x ?? editingLayer.x) - snap.x) > 1 ||
         Math.abs((patch.width ?? editingLayer.width) - snap.width) > 1 ||
         Math.abs((patch.height ?? editingLayer.height) - snap.height) > 1;
       if (changed) {
@@ -4111,6 +4130,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     letterSpacing: isCurved ? 0 : editingLayer.letterSpacing * zoom,
                     color: isCurved ? '#F3F6F1' : editingLayer.fill,
                     textTransform: editingLayer.textTransform,
+                    whiteSpace:
+                      !isCurved && editingLayer.autoFitBox !== false ? 'pre' : 'pre-wrap',
                   }}
                 />
                 <div className="mt-1.5 flex items-center justify-end gap-1.5">

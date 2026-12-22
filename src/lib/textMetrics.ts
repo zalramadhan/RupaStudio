@@ -226,16 +226,65 @@ export function measureStyledText(
   const lineHeightPx = Math.max(layer.fontSize * 0.7, layer.fontSize * (layer.lineHeight || 1.2));
   const strokePad = layer.strokeWidth > 0 ? layer.strokeWidth : 0;
   const baselinePad = Math.abs(layer.baselineShift ?? 0);
+  const trackingTailPad = Math.max(4, Math.ceil(Math.max(0, layer.letterSpacing || 0)));
 
   return {
     lines,
     lineHeightPx,
-    width: Math.max(16, Math.ceil(maxLineW * scaleX + strokePad + 4)),
+    width: Math.max(16, Math.ceil(maxLineW * scaleX + strokePad + trackingTailPad)),
     height: Math.max(
       16,
       Math.ceil((lines.length * lineHeightPx + layer.fontSize * 0.14) * scaleY + strokePad + baselinePad)
     ),
   };
+}
+
+/**
+ * Computes an updated X coordinate so resizing width preserves the visual anchor
+ * matching text alignment (left stays pinned, center stays centered, right stays pinned).
+ */
+export function computeAnchoredX(
+  prevX: number,
+  prevWidth: number,
+  nextWidth: number,
+  textAlign: TextLayer['textAlign'],
+  rotationDeg = 0
+): number {
+  const dw = nextWidth - prevWidth;
+  if (Math.abs(dw) < 0.01) return prevX;
+  const factor = textAlign === 'center' ? 0.5 : textAlign === 'right' ? 1 : 0;
+  if (factor === 0) return prevX;
+  const rad = (rotationDeg * Math.PI) / 180;
+  return Math.round(prevX - dw * factor * Math.cos(rad));
+}
+
+/**
+ * Given a previous text layer and a version with updated typography (e.g. letterSpacing),
+ * returns the minimum box width needed to keep the previous explicit/wrapped lines
+ * from breaking onto additional lines.
+ */
+export function computeMinWidthToKeepLines(prevLayer: TextLayer, nextLayer: TextLayer): number {
+  const prevMeasured = measureStyledText(prevLayer, {
+    maxWrapWidth: prevLayer.autoFitBox === false ? prevLayer.width : undefined,
+  });
+  const ctx = getMeasureCtx();
+  if (ctx) {
+    ctx.font = buildFontCss(nextLayer);
+    if ('fontKerning' in ctx) {
+      (ctx as CanvasRenderingContext2D & { fontKerning: string }).fontKerning =
+        nextLayer.kerning === 'none' ? 'none' : 'normal';
+    }
+  }
+  const manualPairs = parseKerningPairs(nextLayer.kerningPairs);
+  const scaleX = Math.max(0.5, Math.min(2, nextLayer.textScaleX ?? 1));
+  const strokePad = nextLayer.strokeWidth > 0 ? nextLayer.strokeWidth : 0;
+  const trackingTailPad = Math.max(4, Math.ceil(Math.max(0, nextLayer.letterSpacing || 0)));
+  let maxLineW = 0;
+  for (const line of prevMeasured.lines) {
+    const m = measureLineGlyphs(ctx, line.text, nextLayer, manualPairs);
+    if (m.width > maxLineW) maxLineW = m.width;
+  }
+  return Math.max(16, Math.ceil(maxLineW * scaleX + strokePad + trackingTailPad));
 }
 
 /**
