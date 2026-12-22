@@ -1,4 +1,11 @@
-import type { CanvasConfig, CanvasLayer, ImageLayer, PhotoFilterPresetId } from '../types/editor';
+import type {
+  CanvasConfig,
+  CanvasLayer,
+  ImageBlurConfig,
+  ImageLayer,
+  PhotoFilterPresetId,
+  TextLayer,
+} from '../types/editor';
 
 export interface PhotoFilterPreset {
   id: PhotoFilterPresetId;
@@ -92,6 +99,91 @@ export const PHOTO_FILTER_PRESETS: PhotoFilterPreset[] = [
   },
 ];
 
+function scaleBlurAmount(val: number, factor: number): number {
+  return Math.round(Math.max(0, Math.min(50, val * factor)) * 10) / 10;
+}
+
+function scaleBlurConfig(cfg: ImageBlurConfig, factor: number): ImageBlurConfig {
+  return {
+    ...cfg,
+    amount: scaleBlurAmount(cfg.amount, factor),
+    pins: Array.isArray(cfg.pins)
+      ? cfg.pins.map((p) => ({
+          ...p,
+          blur: scaleBlurAmount(p.blur, factor),
+        }))
+      : [],
+    stack: Array.isArray(cfg.stack)
+      ? cfg.stack.map((item) => ({
+          ...item,
+          amount: scaleBlurAmount(item.amount, factor),
+          pins: Array.isArray(item.pins)
+            ? item.pins.map((p) => ({
+                ...p,
+                blur: scaleBlurAmount(p.blur, factor),
+              }))
+            : [],
+        }))
+      : cfg.stack,
+  };
+}
+
+export function buildScaledTextEffectsPatch(
+  layer: TextLayer,
+  scaleFactor: number
+): Partial<TextLayer> {
+  if (!Number.isFinite(scaleFactor) || scaleFactor <= 0 || Math.abs(scaleFactor - 1) < 0.005) {
+    return {};
+  }
+
+  const patch: Partial<TextLayer> = {
+    letterSpacing: Math.round(layer.letterSpacing * scaleFactor * 10) / 10,
+    backgroundPadding: Math.round(Math.max(0, Math.min(120, layer.backgroundPadding * scaleFactor))),
+    backgroundRadius: Math.round(Math.max(0, Math.min(120, layer.backgroundRadius * scaleFactor))),
+    shadowBlur: Math.round(Math.max(0, Math.min(120, layer.shadowBlur * scaleFactor)) * 10) / 10,
+    shadowOffsetY: Math.round(Math.max(-120, Math.min(120, layer.shadowOffsetY * scaleFactor)) * 10) / 10,
+    strokeWidth: Math.round(Math.max(0, Math.min(40, layer.strokeWidth * scaleFactor)) * 10) / 10,
+  };
+
+  if (layer.shadowOffsetX !== undefined) {
+    patch.shadowOffsetX =
+      Math.round(Math.max(-120, Math.min(120, layer.shadowOffsetX * scaleFactor)) * 10) / 10;
+  }
+
+  if (layer.wordSpacing !== undefined) {
+    patch.wordSpacing =
+      Math.round(Math.max(-10, Math.min(40, layer.wordSpacing * scaleFactor)) * 10) / 10;
+  }
+
+  if (layer.blur !== undefined && layer.blur > 0) {
+    patch.blur = scaleBlurAmount(layer.blur, scaleFactor);
+  }
+
+  if (layer.blurConfig) {
+    patch.blurConfig = scaleBlurConfig(layer.blurConfig, scaleFactor);
+  }
+
+  if (layer.grainEffect) {
+    patch.grainEffect = {
+      ...layer.grainEffect,
+      size: Math.round(Math.max(0.1, Math.min(16, layer.grainEffect.size * scaleFactor)) * 100) / 100,
+    };
+  }
+
+  if (layer.effect3d) {
+    patch.effect3d = {
+      ...layer.effect3d,
+      depth: Math.round(Math.max(0, Math.min(60, layer.effect3d.depth * scaleFactor)) * 10) / 10,
+      outerStrokeWidth:
+        Math.round(Math.max(0, Math.min(32, layer.effect3d.outerStrokeWidth * scaleFactor)) * 10) /
+        10,
+      neonBlur: Math.round(Math.max(0, Math.min(60, layer.effect3d.neonBlur * scaleFactor)) * 10) / 10,
+    };
+  }
+
+  return patch;
+}
+
 export function scaleLayersForResize(
   layers: CanvasLayer[],
   oldW: number,
@@ -131,19 +223,16 @@ export function scaleLayersForResize(
     const nextH = Math.max(layer.type === 'line' ? 2 : 12, Math.round(layer.height * uniformScale));
 
     if (layer.type === 'text') {
+      const nextFontSize = Math.max(10, Math.round(layer.fontSize * uniformScale));
+      const effScale = nextFontSize / Math.max(1, layer.fontSize);
       return {
         ...layer,
         x: nextX,
         y: nextY,
         width: nextW,
         height: nextH,
-        fontSize: Math.max(10, Math.round(layer.fontSize * uniformScale)),
-        letterSpacing: Math.round(layer.letterSpacing * uniformScale * 10) / 10,
-        backgroundPadding: Math.round(layer.backgroundPadding * uniformScale),
-        backgroundRadius: Math.round(layer.backgroundRadius * uniformScale),
-        shadowBlur: Math.round(layer.shadowBlur * uniformScale),
-        shadowOffsetY: Math.round(layer.shadowOffsetY * uniformScale),
-        strokeWidth: Math.round(layer.strokeWidth * uniformScale * 10) / 10,
+        fontSize: nextFontSize,
+        ...buildScaledTextEffectsPatch(layer, effScale),
       };
     }
 

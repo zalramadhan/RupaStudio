@@ -9,6 +9,8 @@ import {
   Grid3X3,
   LayoutTemplate,
   Type,
+  ALargeSmall,
+  Sparkles,
   Image as ImageIcon,
   Shapes,
   Maximize2,
@@ -63,6 +65,7 @@ import { CarouselGridModal } from './components/CarouselGridModal';
 import { CanvasContextMenu, type ContextMenuState } from './components/CanvasContextMenu';
 import { CommandPaletteModal, type CommandItem } from './components/CommandPaletteModal';
 import { CustomTextEffectModal } from './components/CustomTextEffectModal';
+import { CustomFontPairingModal } from './components/CustomFontPairingModal';
 import {
   applySavedTextStyleToPatch,
   buildStylePatchForLayer,
@@ -105,23 +108,41 @@ import {
   saveLocalBrandKit,
   saveLocalProject,
 } from './lib/draftStorage';
-import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import { auth, isAdminUser, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   deleteCloudElement,
   deleteCloudProject,
   deleteCloudTemplate,
+  deletePublicElement,
+  deletePublicFontPairing,
+  deletePublicTemplate,
+  deletePublicTextPreset,
   fetchCloudBrandKit,
   fetchCloudElements,
   fetchCloudProjectsMeta,
   fetchCloudTemplates,
+  fetchPublicElements,
+  fetchPublicFontPairings,
+  fetchPublicTemplates,
+  fetchPublicTextPresets,
   loadCloudProject,
+  migrateAdminAssetsToPublic,
   migrateLocalAssetsToCloud,
   renameCloudProject,
   saveCloudBrandKit,
   saveCloudElement,
   saveCloudProject,
   saveCloudTemplate,
+  savePublicElement,
+  savePublicFontPairing,
+  savePublicTemplate,
+  savePublicTextPreset,
 } from './lib/cloudLibrary';
+import {
+  loadCustomFontPairings,
+  saveCustomFontPairings,
+  type FontPairingItem,
+} from './lib/fontPairings';
 import type { SamplePhoto } from './lib/presets';
 
 const DEFAULT_BRAND_KIT: BrandKit = {
@@ -229,6 +250,8 @@ const MOBILE_NAV_ITEMS: Array<{
 }> = [
   { id: 'template', label: 'Templates', icon: LayoutTemplate },
   { id: 'text', label: 'Text', icon: Type },
+  { id: 'fonts', label: 'Fonts', icon: ALargeSmall },
+  { id: 'effects', label: 'Effects', icon: Sparkles },
   { id: 'photo', label: 'Photos', icon: ImageIcon },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'size', label: 'Size', icon: Maximize2 },
@@ -253,6 +276,7 @@ export default function App() {
   const [activeBlurPinId, setActiveBlurPinId] = useState<string | null>(null);
   const [activeBlurStackItemId, setActiveBlurStackItemId] = useState<string | null>(null);
   const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
+  const [toolMode, setToolMode] = useState<'select' | 'text'>('select');
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
@@ -283,6 +307,13 @@ export default function App() {
   const [customTextEffects, setCustomTextEffects] = useState<CustomTextEffectPreset[]>(() =>
     loadCustomTextEffectPresets()
   );
+  const [customFontPairings, setCustomFontPairings] = useState<FontPairingItem[]>(() =>
+    loadCustomFontPairings()
+  );
+  const [fontPairingModalOpen, setFontPairingModalOpen] = useState(false);
+  const [fontPairingSeedLayers, setFontPairingSeedLayers] = useState<[TextLayer, TextLayer] | null>(
+    null
+  );
   const [customEffectModalOpen, setCustomEffectModalOpen] = useState(false);
   const [customEffectSeedLayer, setCustomEffectSeedLayer] = useState<TextLayer | null>(null);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -291,12 +322,87 @@ export default function App() {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savedElements, setSavedElements] = useState<SavedElement[]>([]);
   const [customTemplates, setCustomTemplates] = useState<TextTemplate[]>([]);
+  const [publicTemplates, setPublicTemplates] = useState<TextTemplate[]>([]);
+  const [publicElements, setPublicElements] = useState<SavedElement[]>([]);
+  const [publicTextPresets, setPublicTextPresets] = useState<CustomTextEffectPreset[]>([]);
+  const [publicFontPairings, setPublicFontPairings] = useState<FontPairingItem[]>([]);
   const [uploadingElement, setUploadingElement] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [cloudLoading, setCloudLoading] = useState(false);
   const migratedUidsRef = useRef<Set<string>>(new Set());
+  const migratedAdminPublicRef = useRef<Set<string>>(new Set());
+  const customTextEffectsRef = useRef<CustomTextEffectPreset[]>(customTextEffects);
+  customTextEffectsRef.current = customTextEffects;
+  const customFontPairingsRef = useRef<FontPairingItem[]>(customFontPairings);
+  customFontPairingsRef.current = customFontPairings;
   const userZoomedRef = useRef(false);
+
+  const isAdmin = useMemo(() => isAdminUser(authUser), [authUser]);
+
+  const mergedCustomTemplates = useMemo(() => {
+    const seen = new Set<string>();
+    const out: TextTemplate[] = [];
+    for (const tpl of publicTemplates) {
+      if (seen.has(tpl.id)) continue;
+      seen.add(tpl.id);
+      out.push({ ...tpl, isCustom: true, isGlobal: true, source: 'global' });
+    }
+    for (const tpl of customTemplates) {
+      if (seen.has(tpl.id)) continue;
+      seen.add(tpl.id);
+      out.push(tpl);
+    }
+    return out;
+  }, [publicTemplates, customTemplates]);
+
+  const mergedSavedElements = useMemo(() => {
+    const seen = new Set<string>();
+    const out: SavedElement[] = [];
+    for (const el of publicElements) {
+      if (seen.has(el.id)) continue;
+      seen.add(el.id);
+      out.push({ ...el, isGlobal: true, source: 'global' });
+    }
+    for (const el of savedElements) {
+      if (seen.has(el.id)) continue;
+      seen.add(el.id);
+      out.push(el);
+    }
+    return out;
+  }, [publicElements, savedElements]);
+
+  const mergedCustomTextEffects = useMemo(() => {
+    const seen = new Set<string>();
+    const out: CustomTextEffectPreset[] = [];
+    for (const fx of publicTextPresets) {
+      if (seen.has(fx.id)) continue;
+      seen.add(fx.id);
+      out.push({ ...fx, isGlobal: true, source: 'global' });
+    }
+    for (const fx of customTextEffects) {
+      if (seen.has(fx.id)) continue;
+      seen.add(fx.id);
+      out.push(fx);
+    }
+    return out;
+  }, [publicTextPresets, customTextEffects]);
+
+  const mergedFontPairings = useMemo(() => {
+    const seen = new Set<string>();
+    const out: FontPairingItem[] = [];
+    for (const pair of publicFontPairings) {
+      if (seen.has(pair.id)) continue;
+      seen.add(pair.id);
+      out.push({ ...pair, isCustom: true, isGlobal: true, source: 'global' });
+    }
+    for (const pair of customFontPairings) {
+      if (seen.has(pair.id)) continue;
+      seen.add(pair.id);
+      out.push({ ...pair, isCustom: true });
+    }
+    return out;
+  }, [publicFontPairings, customFontPairings]);
 
   // Google Fonts Catalog
   const [fonts, setFonts] = useState<GoogleFontMeta[]>([]);
@@ -400,6 +506,21 @@ export default function App() {
     loadLocalBrandKit().then((kit) => {
       if (active && kit) setBrandKit(kit);
     });
+
+    // Fetch public admin-published library on startup (available to guests & logged-in users alike)
+    Promise.allSettled([
+      fetchPublicTemplates(),
+      fetchPublicElements(),
+      fetchPublicTextPresets(),
+      fetchPublicFontPairings(),
+    ]).then(([tplRes, elRes, fxRes, pairRes]) => {
+      if (!active) return;
+      if (tplRes.status === 'fulfilled') setPublicTemplates(tplRes.value);
+      if (elRes.status === 'fulfilled') setPublicElements(elRes.value);
+      if (fxRes.status === 'fulfilled') setPublicTextPresets(fxRes.value);
+      if (pairRes.status === 'fulfilled') setPublicFontPairings(pairRes.value);
+    });
+
     return () => {
       active = false;
     };
@@ -473,6 +594,53 @@ export default function App() {
         if (cloudKit) {
           setBrandKit(cloudKit);
           void saveLocalBrandKit(cloudKit);
+        }
+
+        // One-time idempotent auto-publish of verified admin's existing assets to public collections
+        if (isAdminUser(user) && !migratedAdminPublicRef.current.has(user.uid)) {
+          migratedAdminPublicRef.current.add(user.uid);
+          try {
+            const [pubTpls, pubEls, pubFx, pubPairs] = await Promise.all([
+              fetchPublicTemplates().catch(() => [] as TextTemplate[]),
+              fetchPublicElements().catch(() => [] as SavedElement[]),
+              fetchPublicTextPresets().catch(() => [] as CustomTextEffectPreset[]),
+              fetchPublicFontPairings().catch(() => [] as FontPairingItem[]),
+            ]);
+            const localFx = customTextEffectsRef.current.filter((p) => !p.isGlobal);
+            const localPairs = customFontPairingsRef.current.filter((p) => !p.isGlobal);
+            const result = await migrateAdminAssetsToPublic(
+              user.uid,
+              cloudTpls,
+              cloudEls,
+              localFx,
+              new Set(pubTpls.map((x) => x.id)),
+              new Set(pubEls.map((x) => x.id)),
+              new Set(pubFx.map((x) => x.id)),
+              localPairs,
+              new Set(pubPairs.map((x) => x.id))
+            );
+            const [nextPubTpls, nextPubEls, nextPubFx, nextPubPairs] =
+              result.templates > 0 || result.elements > 0 || result.presets > 0 || result.pairings > 0
+                ? await Promise.all([
+                    fetchPublicTemplates(),
+                    fetchPublicElements(),
+                    fetchPublicTextPresets(),
+                    fetchPublicFontPairings(),
+                  ])
+                : [pubTpls, pubEls, pubFx, pubPairs];
+            if (active) {
+              setPublicTemplates(nextPubTpls);
+              setPublicElements(nextPubEls);
+              setPublicTextPresets(nextPubFx);
+              setPublicFontPairings(nextPubPairs);
+              const total = result.templates + result.elements + result.presets + result.pairings;
+              if (total > 0) {
+                showToast(`Published ${total} existing admin item${total > 1 ? 's' : ''} for all users.`);
+              }
+            }
+          } catch {
+            // Leave existing public state intact if migration encounters a network issue
+          }
         }
 
         // Refresh local cache quietly for faster startup offline
@@ -1592,6 +1760,70 @@ export default function App() {
     [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
+  // Place Text at Clicked Canvas Coordinate (Text Tool Mode)
+  const handlePlaceTextAt = useCallback(
+    (x: number, y: number) => {
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const isDarkBg =
+        canvas.backgroundGradient.enabled ||
+        parseInt(canvas.backgroundColor.slice(1, 3) || 'ff', 16) < 120;
+      const defaultColor = isDarkBg ? '#F4F3EF' : '#111318';
+      const fontSize = Math.max(18, Math.round(52 * scale));
+
+      const layer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: 'Text',
+        x: Math.round(x),
+        y: Math.round(y),
+        width: Math.round(canvas.width * 0.5),
+        height: Math.round(fontSize * 1.4),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: 'Type here',
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize,
+        fontWeight: 600,
+        fontStyle: 'normal',
+        textAlign: 'left',
+        lineHeight: 1.25,
+        letterSpacing: 0,
+        fill: defaultColor,
+        textTransform: 'none',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: false,
+        shadowColor: '#000000',
+        shadowBlur: 16,
+        shadowOffsetX: 0,
+        shadowOffsetY: 6,
+        shadowOpacity: 0.5,
+        stroke: '#000000',
+        strokeWidth: 0,
+        curveAngle: 0,
+        autoFitBox: true,
+      };
+      const fitted = fitTextLayerBox(layer, { preserveWrapWidth: false });
+      layer.width = fitted.width;
+      layer.height = fitted.height;
+      layer.x = Math.round(Math.max(0, Math.min(canvas.width - fitted.width, x - fitted.width / 2)));
+      layer.y = Math.round(Math.max(0, Math.min(canvas.height - fitted.height, y - fitted.height / 2)));
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      setToolMode('select');
+      setEditTextRequestId(layer.id);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      void loadGoogleFont(layer.fontFamily, fontsMap.get(layer.fontFamily));
+    },
+    [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
   // Add Hero Text with 3D Outline Effect Preset
   const handleAddTextEffectPreset = useCallback(
     async (presetId: string) => {
@@ -1667,28 +1899,398 @@ export default function App() {
   }, [selectedLayerIds]);
 
   const handleSaveCustomTextEffect = useCallback(
-    (preset: CustomTextEffectPreset) => {
+    async (preset: CustomTextEffectPreset) => {
+      setCustomEffectModalOpen(false);
+      setCustomEffectSeedLayer(null);
+
+      if (isAdmin && authUser) {
+        try {
+          const published = await savePublicTextPreset(authUser.uid, preset);
+          setPublicTextPresets((prev) => [published, ...prev.filter((p) => p.id !== published.id)]);
+          setCustomTextEffects((prev) => {
+            const next = [published, ...prev.filter((p) => p.id !== published.id)];
+            saveCustomTextEffectPresets(next);
+            return next;
+          });
+          showToast(`Published “${published.name}” for all users.`);
+          return;
+        } catch {
+          showToast('Failed to publish preset globally. Saved locally.', 'error');
+        }
+      }
+
       setCustomTextEffects((prev) => {
-        const next = [preset, ...prev];
+        const next = [preset, ...prev.filter((p) => p.id !== preset.id)];
         saveCustomTextEffectPresets(next);
         return next;
       });
-      setCustomEffectModalOpen(false);
-      setCustomEffectSeedLayer(null);
-      showToast(`Saved "${preset.name}"`);
+      showToast(`Saved “${preset.name}”`);
     },
-    [showToast]
+    [authUser, isAdmin, showToast]
   );
 
   const handleDeleteCustomTextEffect = useCallback(
-    (id: string) => {
+    async (id: string) => {
+      const isGlobalItem = publicTextPresets.some((p) => p.id === id);
+      if (isGlobalItem) {
+        if (!isAdmin) {
+          showToast('Only admin can delete official presets.', 'error');
+          return;
+        }
+        try {
+          await deletePublicTextPreset(id);
+          setPublicTextPresets((prev) => prev.filter((p) => p.id !== id));
+          showToast('Official preset deleted.');
+        } catch {
+          showToast('Failed to delete official preset.', 'error');
+          return;
+        }
+      }
+
       setCustomTextEffects((prev) => {
         const next = prev.filter((p) => p.id !== id);
         saveCustomTextEffectPresets(next);
         return next;
       });
     },
-    []
+    [isAdmin, publicTextPresets, showToast]
+  );
+
+  const handleOpenCreateBlankFontPairing = useCallback(() => {
+    setFontPairingSeedLayers(null);
+    setFontPairingModalOpen(true);
+  }, []);
+
+  const handleOpenSaveFontPairingPair = useCallback((pair: [TextLayer, TextLayer]) => {
+    setFontPairingSeedLayers(pair);
+    setFontPairingModalOpen(true);
+  }, []);
+
+  const handleOpenSaveFontPairingFromSelection = useCallback(() => {
+    const selected = layersRef.current.filter((l) => selectedLayerIds.includes(l.id));
+    if (selected.length !== 2 || selected[0].type !== 'text' || selected[1].type !== 'text') {
+      showToast('Select exactly 2 text layers first.', 'error');
+      return;
+    }
+    setFontPairingSeedLayers([selected[0] as TextLayer, selected[1] as TextLayer]);
+    setFontPairingModalOpen(true);
+  }, [selectedLayerIds, showToast]);
+
+  const handleSaveFontPairing = useCallback(
+    async (pairing: FontPairingItem) => {
+      setFontPairingModalOpen(false);
+      setFontPairingSeedLayers(null);
+      if (isAdmin && authUser) {
+        try {
+          const published = await savePublicFontPairing(authUser.uid, pairing);
+          setPublicFontPairings((prev) => [published, ...prev.filter((p) => p.id !== published.id)]);
+          setCustomFontPairings((prev) => {
+            const next = [published, ...prev.filter((p) => p.id !== published.id)];
+            saveCustomFontPairings(next);
+            return next;
+          });
+          showToast(`Published “${published.name}” for all users.`);
+          return;
+        } catch {
+          showToast('Failed to publish font pairing globally. Saved locally.', 'error');
+        }
+      }
+
+      const localItem: FontPairingItem = { ...pairing, isCustom: true, isGlobal: false, source: 'local' };
+      setCustomFontPairings((prev) => {
+        const next = [localItem, ...prev.filter((p) => p.id !== localItem.id)];
+        saveCustomFontPairings(next);
+        return next;
+      });
+      showToast(`Saved “${localItem.name}”`);
+    },
+    [authUser, isAdmin, showToast]
+  );
+
+  const handleDeleteFontPairing = useCallback(
+    async (id: string) => {
+      const isGlobalItem = publicFontPairings.some((p) => p.id === id);
+      if (isGlobalItem) {
+        if (!isAdmin) {
+          showToast('Only admin can delete official font pairings.', 'error');
+          return;
+        }
+        try {
+          await deletePublicFontPairing(id);
+          setPublicFontPairings((prev) => prev.filter((p) => p.id !== id));
+          showToast('Official font pairing deleted.');
+        } catch {
+          showToast('Failed to delete official font pairing.', 'error');
+          return;
+        }
+      }
+
+      setCustomFontPairings((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveCustomFontPairings(next);
+        return next;
+      });
+    },
+    [isAdmin, publicFontPairings, showToast]
+  );
+
+  const handleApplyTextEffectPreset = useCallback(
+    (presetId: string) => {
+      const preset = TEXT_EFFECT_PRESET_MAP[presetId];
+      if (!preset) return;
+      const targets = layersRef.current.filter(
+        (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text' && !l.locked
+      );
+      if (targets.length === 0) {
+        showToast('Select an unlocked text layer first.', 'error');
+        return;
+      }
+      const updates = targets.map((t) => ({
+        id: t.id,
+        patch: {
+          fill: preset.fill,
+          fillGradient: undefined,
+          stroke: preset.stroke,
+          strokeWidth: preset.strokeWidth,
+          effect3d: { ...preset.effect3d },
+          shadowEnabled: false,
+          grainEffect: undefined,
+          blurConfig: undefined,
+          blur: 0,
+        } as Partial<TextLayer>,
+      }));
+      handleCommitBatchUpdates(updates);
+      showToast(`Applied “${preset.name}”`);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [handleCommitBatchUpdates, selectedLayerIds, showToast]
+  );
+
+  const handleApplyCustomTextEffect = useCallback(
+    (preset: CustomTextEffectPreset) => {
+      const targets = layersRef.current.filter(
+        (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text' && !l.locked
+      );
+      if (targets.length === 0) {
+        showToast('Select an unlocked text layer first.', 'error');
+        return;
+      }
+      const updates = targets.map((t) => ({
+        id: t.id,
+        patch: {
+          fill: preset.fill,
+          fillGradient: preset.fillGradient ? { ...preset.fillGradient } : undefined,
+          stroke: preset.stroke,
+          strokeWidth: preset.strokeWidth,
+          effect3d: preset.effect3d ? { ...preset.effect3d } : undefined,
+          shadowEnabled: Boolean(preset.shadowEnabled),
+          shadowColor: preset.shadowColor ?? '#000000',
+          shadowBlur: preset.shadowBlur ?? 18,
+          shadowOffsetX: preset.shadowOffsetX ?? 0,
+          shadowOffsetY: preset.shadowOffsetY ?? 8,
+          grainEffect: preset.grainEffect ? { ...preset.grainEffect } : undefined,
+          blurConfig: preset.blurConfig
+            ? {
+                ...preset.blurConfig,
+                pins: preset.blurConfig.pins.map((p) => ({ ...p })),
+                stack: preset.blurConfig.stack?.map((it) => ({
+                  ...it,
+                  pins: it.pins.map((p) => ({ ...p })),
+                })),
+              }
+            : undefined,
+          blur: 0,
+        } as Partial<TextLayer>,
+      }));
+      handleCommitBatchUpdates(updates);
+      showToast(`Applied “${preset.name}”`);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [handleCommitBatchUpdates, selectedLayerIds, showToast]
+  );
+
+  // Add paired Heading + Body layers from Font Pairings Explorer
+  const handleAddFontPairing = useCallback(
+    async (pairing: FontPairingItem) => {
+      const scale = Math.min(canvas.width, canvas.height) / 1080;
+      const isDarkBg =
+        canvas.backgroundGradient.enabled ||
+        parseInt(canvas.backgroundColor.slice(1, 3) || 'ff', 16) < 120;
+      const headingColor = isDarkBg ? '#F4F3EF' : '#111318';
+      const bodyColor = isDarkBg ? '#CBD5C8' : '#334155';
+
+      const headingMeta = fontsMap.get(pairing.headingFont);
+      await Promise.all([
+        loadGoogleFont(
+          pairing.headingFont,
+          headingMeta
+            ? { weights: headingMeta.weights, hasItalic: Boolean(headingMeta.hasItalic || pairing.headingItalic) }
+            : pairing.headingItalic
+              ? { weights: [400, 600, 700], hasItalic: true }
+              : undefined
+        ),
+        loadGoogleFont(pairing.bodyFont, fontsMap.get(pairing.bodyFont)),
+      ]);
+
+      const maxWidth = Math.round(canvas.width * 0.78);
+      const headingSize = Math.max(20, Math.round(78 * scale));
+      const bodySize = Math.max(12, Math.round(30 * scale));
+      const gap = Math.max(10, Math.round(24 * scale));
+
+      const headingLayer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: `${pairing.name} Heading`,
+        x: Math.round((canvas.width - maxWidth) / 2),
+        y: 0,
+        width: maxWidth,
+        height: Math.round(headingSize * 1.3),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: pairing.headingSample,
+        fontFamily: pairing.headingFont,
+        fontSize: headingSize,
+        fontWeight: pairing.headingWeight,
+        fontStyle: pairing.headingItalic ? 'italic' : 'normal',
+        textAlign: 'center',
+        lineHeight: pairing.headingLineHeight ?? 1.08,
+        letterSpacing: Math.round((pairing.headingLetterSpacing ?? 0) * scale),
+        fill: headingColor,
+        textTransform: pairing.headingTransform || 'none',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: false,
+        shadowColor: '#000000',
+        shadowBlur: 18,
+        shadowOffsetY: 8,
+        stroke: '#000000',
+        strokeWidth: 0,
+        curveAngle: 0,
+        autoFitBox: true,
+      };
+      const fittedHeading = fitTextLayerBox(headingLayer, { preserveWrapWidth: true });
+      headingLayer.width = Math.min(maxWidth, Math.max(fittedHeading.width, Math.round(canvas.width * 0.3)));
+      headingLayer.height = fittedHeading.height;
+
+      const bodyLayer: TextLayer = {
+        id: makeLayerId('txt'),
+        type: 'text',
+        name: `${pairing.name} Body`,
+        x: Math.round((canvas.width - Math.round(canvas.width * 0.7)) / 2),
+        y: 0,
+        width: Math.round(canvas.width * 0.7),
+        height: Math.round(bodySize * 2.8),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: pairing.bodySample,
+        fontFamily: pairing.bodyFont,
+        fontSize: bodySize,
+        fontWeight: pairing.bodyWeight,
+        fontStyle: 'normal',
+        textAlign: 'center',
+        lineHeight: pairing.bodyLineHeight ?? 1.5,
+        letterSpacing: 0,
+        fill: bodyColor,
+        textTransform: 'none',
+        backgroundColor: '#111318',
+        backgroundOpacity: 0,
+        backgroundPadding: 16,
+        backgroundRadius: 8,
+        shadowEnabled: false,
+        shadowColor: '#000000',
+        shadowBlur: 18,
+        shadowOffsetY: 8,
+        stroke: '#000000',
+        strokeWidth: 0,
+        curveAngle: 0,
+        autoFitBox: true,
+      };
+      const fittedBody = fitTextLayerBox(bodyLayer, { preserveWrapWidth: true });
+      bodyLayer.height = fittedBody.height;
+
+      const totalH = headingLayer.height + gap + bodyLayer.height;
+      const startY = Math.round((canvas.height - totalH) / 2);
+      headingLayer.x = Math.round((canvas.width - headingLayer.width) / 2);
+      headingLayer.y = Math.max(24, startY);
+      bodyLayer.x = Math.round((canvas.width - bodyLayer.width) / 2);
+      bodyLayer.y = headingLayer.y + headingLayer.height + gap;
+
+      pushUndo();
+      setActiveLayers((prev) => [...prev, headingLayer, bodyLayer]);
+      handleSelectLayers([headingLayer.id, bodyLayer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Added “${pairing.name}” font pair.`);
+    },
+    [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Apply Font Pairing to selected text layer(s)
+  const handleApplyFontPairing = useCallback(
+    async (pairing: FontPairingItem) => {
+      const selectedTexts = layersRef.current.filter(
+        (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text' && !l.locked
+      );
+      if (selectedTexts.length === 0) return;
+
+      const headingMeta = fontsMap.get(pairing.headingFont);
+      await Promise.all([
+        loadGoogleFont(
+          pairing.headingFont,
+          headingMeta
+            ? { weights: headingMeta.weights, hasItalic: Boolean(headingMeta.hasItalic || pairing.headingItalic) }
+            : pairing.headingItalic
+              ? { weights: [400, 600, 700], hasItalic: true }
+              : undefined
+        ),
+        loadGoogleFont(pairing.bodyFont, fontsMap.get(pairing.bodyFont)),
+      ]);
+
+      const sorted = [...selectedTexts].sort((a, b) => {
+        if (b.fontSize !== a.fontSize) return b.fontSize - a.fontSize;
+        return a.y - b.y;
+      });
+      const headingTargetId = sorted[0].id;
+
+      const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = selectedTexts.map((t) => {
+        if (t.id === headingTargetId) {
+          return {
+            id: t.id,
+            patch: {
+              fontFamily: pairing.headingFont,
+              fontWeight: pairing.headingWeight,
+              fontStyle: pairing.headingItalic ? 'italic' : 'normal',
+              lineHeight: pairing.headingLineHeight ?? t.lineHeight,
+              letterSpacing: pairing.headingLetterSpacing ?? t.letterSpacing,
+              textTransform: pairing.headingTransform ?? t.textTransform,
+            },
+          };
+        }
+        return {
+          id: t.id,
+          patch: {
+            fontFamily: pairing.bodyFont,
+            fontWeight: pairing.bodyWeight,
+            fontStyle: 'normal',
+            lineHeight: pairing.bodyLineHeight ?? t.lineHeight,
+          },
+        };
+      });
+
+      handleCommitBatchUpdates(updates);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(
+        selectedTexts.length === 1
+          ? `Applied ${pairing.headingFont}.`
+          : `Applied “${pairing.name}” pairing.`
+      );
+    },
+    [fontsMap, handleCommitBatchUpdates, selectedLayerIds, showToast]
   );
 
   const handleAddCustomTextEffect = useCallback(
@@ -1817,6 +2419,15 @@ export default function App() {
       const built = buildTemplateFromSlide(canvas, layersRef.current, meta);
       let saved = built;
 
+      if (isAdmin && authUser) {
+        saved = await savePublicTemplate(authUser.uid, built);
+        setPublicTemplates((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
+        await saveCustomTemplateLocal({ ...saved, source: 'global', isGlobal: true });
+        setActiveTab('template');
+        showToast(`Published “${saved.name}” for all users.`);
+        return;
+      }
+
       if (authUser) {
         saved = await saveCloudTemplate(authUser.uid, built);
         await saveCustomTemplateLocal({ ...saved, source: 'cloud' });
@@ -1833,23 +2444,32 @@ export default function App() {
           : `Template “${saved.name}” saved locally.`
       );
     },
-    [authUser, canvas, showToast]
+    [authUser, canvas, isAdmin, showToast]
   );
 
   const handleDeleteCustomTemplate = useCallback(
     async (id: string) => {
+      const isGlobalItem = publicTemplates.some((t) => t.id === id);
+      if (isGlobalItem && !isAdmin) {
+        showToast('Only admin can delete official templates.', 'error');
+        return;
+      }
       try {
-        if (authUser) {
+        if (isGlobalItem && isAdmin) {
+          await deletePublicTemplate(id);
+          setPublicTemplates((prev) => prev.filter((t) => t.id !== id));
+        }
+        if (authUser && customTemplates.some((t) => t.id === id)) {
           await deleteCloudTemplate(authUser.uid, id);
         }
         await deleteCustomTemplateLocal(id);
         setCustomTemplates((prev) => prev.filter((t) => t.id !== id));
-        showToast('Custom template deleted.');
+        showToast(isGlobalItem ? 'Official template deleted.' : 'Custom template deleted.');
       } catch {
         showToast('Failed to delete custom template.', 'error');
       }
     },
-    [authUser, showToast]
+    [authUser, customTemplates, isAdmin, publicTemplates, showToast]
   );
 
   // Add Shapes & Decorative Elements
@@ -2100,22 +2720,35 @@ export default function App() {
             naturalWidth: prepared.naturalWidth,
             naturalHeight: prepared.naturalHeight,
             createdAt: Date.now(),
-            source: authUser ? 'cloud' : 'local',
+            source: isAdmin ? 'global' : authUser ? 'cloud' : 'local',
+            isGlobal: isAdmin || undefined,
           };
 
-          const saved = authUser
-            ? await saveCloudElement(authUser.uid, draftItem)
-            : draftItem;
+          const saved =
+            isAdmin && authUser
+              ? await savePublicElement(authUser.uid, draftItem)
+              : authUser
+                ? await saveCloudElement(authUser.uid, draftItem)
+                : draftItem;
 
           await saveElementItem(saved);
           added.push(saved);
         }
-        setSavedElements((prev) => [...added.reverse(), ...prev]);
-        showToast(
-          added.length > 1
-            ? `${added.length} elements saved${authUser ? ' to cloud.' : ' locally.'}`
-            : `Element “${added[0].name}” saved${authUser ? ' to cloud.' : ' locally.'}`
-        );
+        if (isAdmin && authUser) {
+          setPublicElements((prev) => [...added.reverse(), ...prev]);
+          showToast(
+            added.length > 1
+              ? `Published ${added.length} elements for all users.`
+              : `Published “${added[0].name}” for all users.`
+          );
+        } else {
+          setSavedElements((prev) => [...added.reverse(), ...prev]);
+          showToast(
+            added.length > 1
+              ? `${added.length} elements saved${authUser ? ' to cloud.' : ' locally.'}`
+              : `Element “${added[0].name}” saved${authUser ? ' to cloud.' : ' locally.'}`
+          );
+        }
       } catch (err) {
         showToast((err as Error).message || 'Failed to save element.', 'error');
       } finally {
@@ -2123,7 +2756,7 @@ export default function App() {
         if (elementInputRef.current) elementInputRef.current.value = '';
       }
     },
-    [authUser, showToast]
+    [authUser, isAdmin, showToast]
   );
 
   const handleAddSavedElement = useCallback(
@@ -2175,18 +2808,27 @@ export default function App() {
 
   const handleDeleteSavedElement = useCallback(
     async (id: string) => {
+      const isGlobalItem = publicElements.some((el) => el.id === id);
+      if (isGlobalItem && !isAdmin) {
+        showToast('Only admin can delete official elements.', 'error');
+        return;
+      }
       try {
-        if (authUser) {
+        if (isGlobalItem && isAdmin) {
+          await deletePublicElement(id);
+          setPublicElements((prev) => prev.filter((item) => item.id !== id));
+        }
+        if (authUser && savedElements.some((item) => item.id === id)) {
           await deleteCloudElement(authUser.uid, id);
         }
         await deleteElementItem(id);
         setSavedElements((prev) => prev.filter((item) => item.id !== id));
-        showToast('Element removed from library.');
+        showToast(isGlobalItem ? 'Official element deleted.' : 'Element removed from library.');
       } catch {
         showToast('Failed to delete element.', 'error');
       }
     },
-    [authUser, showToast]
+    [authUser, isAdmin, publicElements, savedElements, showToast]
   );
 
   const handleAddSamplePhoto = useCallback(
@@ -2552,7 +3194,25 @@ export default function App() {
         handleDeleteSelected();
         return;
       }
+      if (!mod && !e.altKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setBlurOverlayLayerId(null);
+        setActiveBlurStackItemId(null);
+        setToolMode('text');
+        return;
+      }
+      if (!mod && !e.altKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        setBlurOverlayLayerId(null);
+        setActiveBlurStackItemId(null);
+        setToolMode('select');
+        return;
+      }
       if (e.key === 'Escape') {
+        if (toolMode === 'text') {
+          setToolMode('select');
+          return;
+        }
         if (blurOverlayLayerId) {
           setBlurOverlayLayerId(null);
           setActiveBlurStackItemId(null);
@@ -2600,6 +3260,7 @@ export default function App() {
     leftPanelVisible,
     rightPanelVisible,
     selectedLayerIds,
+    toolMode,
   ]);
 
   // Close top bar dropdown on outside click or Escape
@@ -2624,6 +3285,10 @@ export default function App() {
   const selectedLayers = useMemo(
     () => layers.filter((l) => selectedLayerIds.includes(l.id)),
     [layers, selectedLayerIds]
+  );
+  const selectedTextCount = useMemo(
+    () => selectedLayers.filter((l) => l.type === 'text').length,
+    [selectedLayers]
   );
 
   const handleMobileNavTap = (tab: SidebarTab | 'layers' | 'inspector') => {
@@ -3013,11 +3678,12 @@ export default function App() {
             layers={layers}
             selectedLayerIds={selectedLayerIds}
             fontsMap={fontsMap}
-            savedElements={savedElements}
-            customTemplates={customTemplates}
+            savedElements={mergedSavedElements}
+            customTemplates={mergedCustomTemplates}
             uploadingElement={uploadingElement}
             cloudLoading={cloudLoading}
             cloudConnected={Boolean(authUser)}
+            isAdmin={isAdmin}
             showSafeZones={showSafeZones}
             showGrid={showGrid}
             showThirds={showThirds}
@@ -3037,9 +3703,19 @@ export default function App() {
             onSignInGoogle={handleSignInGoogle}
             onAddTextPreset={handleAddTextPreset}
             onAddTextEffectPreset={handleAddTextEffectPreset}
-            customTextEffects={customTextEffects}
-            hasSelectedText={selectedLayers.length === 1 && selectedLayers[0].type === 'text'}
+            onApplyTextEffectPreset={handleApplyTextEffectPreset}
+            customTextEffects={mergedCustomTextEffects}
+            customFontPairings={mergedFontPairings}
+            hasSelectedText={selectedTextCount > 0}
+            selectedTextCount={selectedTextCount}
+            onAddFontPairing={handleAddFontPairing}
+            onApplyFontPairing={handleApplyFontPairing}
+            onOpenCreateFontPairing={handleOpenCreateBlankFontPairing}
+            canSaveFontPairing={selectedLayers.length === 2 && selectedTextCount === 2}
+            onSaveFontPairingFromSelection={handleOpenSaveFontPairingFromSelection}
+            onDeleteFontPairing={handleDeleteFontPairing}
             onAddCustomTextEffect={handleAddCustomTextEffect}
+            onApplyCustomTextEffect={handleApplyCustomTextEffect}
             onDeleteCustomTextEffect={handleDeleteCustomTextEffect}
             onOpenCreateCustomEffect={handleOpenCreateCustomEffect}
             onTriggerUpload={() => fileInputRef.current?.click()}
@@ -3110,6 +3786,9 @@ export default function App() {
             onExitBlurOverlay={() => handleToggleBlurOverlay(null, null)}
             editTextRequestId={editTextRequestId}
             onClearEditTextRequest={() => setEditTextRequestId(null)}
+            toolMode={toolMode}
+            onToolModeChange={setToolMode}
+            onPlaceTextAt={handlePlaceTextAt}
             hasCopiedStyle={Boolean(copiedStyle)}
             onCopyStyle={() => {
               if (selectedLayers.length === 1) {
@@ -3135,6 +3814,12 @@ export default function App() {
             onBringToFront={handleBringToFront}
             onDeleteLayer={handleDeleteLayer}
             onToggleLockLayer={handleToggleLock}
+            onSaveAsEffect={(layer) => {
+              setCustomEffectSeedLayer(layer);
+              setCustomEffectModalOpen(true);
+            }}
+            onSaveFontPairing={handleOpenSaveFontPairingPair}
+            onGroupSelected={handleGroupSelected}
           />
 
           <div className={mobileSheet ? 'hidden lg:block' : 'block'}>
@@ -3226,6 +3911,11 @@ export default function App() {
               saveSavedTextStyles(next);
               showToast('Text style saved');
             }}
+            onSaveAsEffect={(layer) => {
+              setCustomEffectSeedLayer(layer);
+              setCustomEffectModalOpen(true);
+            }}
+            onSaveFontPairing={handleOpenSaveFontPairingPair}
             onApplyTextStyle={(layerId, style) => {
               void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
                 handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
@@ -3284,11 +3974,12 @@ export default function App() {
                   layers={layers}
                   selectedLayerIds={selectedLayerIds}
                   fontsMap={fontsMap}
-                  savedElements={savedElements}
-                  customTemplates={customTemplates}
+                  savedElements={mergedSavedElements}
+                  customTemplates={mergedCustomTemplates}
                   uploadingElement={uploadingElement}
                   cloudLoading={cloudLoading}
                   cloudConnected={Boolean(authUser)}
+                  isAdmin={isAdmin}
                   showSafeZones={showSafeZones}
                   showGrid={showGrid}
                   showThirds={showThirds}
@@ -3308,9 +3999,19 @@ export default function App() {
                   onSignInGoogle={handleSignInGoogle}
                   onAddTextPreset={handleAddTextPreset}
                   onAddTextEffectPreset={handleAddTextEffectPreset}
-                  customTextEffects={customTextEffects}
-                  hasSelectedText={selectedLayers.length === 1 && selectedLayers[0].type === 'text'}
+                  onApplyTextEffectPreset={handleApplyTextEffectPreset}
+                  customTextEffects={mergedCustomTextEffects}
+                  customFontPairings={mergedFontPairings}
+                  hasSelectedText={selectedTextCount > 0}
+                  selectedTextCount={selectedTextCount}
+                  onAddFontPairing={handleAddFontPairing}
+                  onApplyFontPairing={handleApplyFontPairing}
+                  onOpenCreateFontPairing={handleOpenCreateBlankFontPairing}
+                  canSaveFontPairing={selectedLayers.length === 2 && selectedTextCount === 2}
+                  onSaveFontPairingFromSelection={handleOpenSaveFontPairingFromSelection}
+                  onDeleteFontPairing={handleDeleteFontPairing}
                   onAddCustomTextEffect={handleAddCustomTextEffect}
+                  onApplyCustomTextEffect={handleApplyCustomTextEffect}
                   onDeleteCustomTextEffect={handleDeleteCustomTextEffect}
                   onOpenCreateCustomEffect={handleOpenCreateCustomEffect}
                   onTriggerUpload={() => fileInputRef.current?.click()}
@@ -3389,6 +4090,11 @@ export default function App() {
                     saveSavedTextStyles(next);
                     showToast('Text style saved');
                   }}
+                  onSaveAsEffect={(layer) => {
+                    setCustomEffectSeedLayer(layer);
+                    setCustomEffectModalOpen(true);
+                  }}
+                  onSaveFontPairing={handleOpenSaveFontPairingPair}
                   onApplyTextStyle={(layerId, style) => {
                     void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
                       handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
@@ -3464,7 +4170,7 @@ export default function App() {
       )}
 
       {/* MOBILE BOTTOM NAVIGATION RAIL */}
-      <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center justify-around px-1 z-50">
+      <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center overflow-x-auto no-scrollbar-x px-1.5 gap-1 z-50">
         {MOBILE_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active =
@@ -3478,7 +4184,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => handleMobileNavTap(item.id)}
-              className={`flex-1 min-w-0 h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer touch-manipulation ${
+              className={`flex-1 shrink-0 min-w-[54px] h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer touch-manipulation ${
                 active
                   ? 'bg-[#84CC16]/15 text-[#A3E635]'
                   : 'text-[#98A695] hover:text-[#F3F6F1]'
@@ -3623,6 +4329,8 @@ export default function App() {
         onClose={() => setCommandOpen(false)}
         commands={
           [
+            { id: 'tool-select', label: 'Selection Tool', group: 'Tools', shortcut: 'V', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('select'); } },
+            { id: 'tool-text', label: 'Text Placement Tool', group: 'Tools', shortcut: 'T', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('text'); } },
             { id: 'add-heading', label: 'Add Heading Text', group: 'Create', onRun: () => void handleAddTextPreset('heading') },
             { id: 'add-3d', label: 'Add 3D Effect Text', group: 'Create', onRun: () => void handleAddTextEffectPreset('retro') },
             { id: 'upload-photo', label: 'Upload Photo', group: 'Create', onRun: () => fileInputRef.current?.click() },
@@ -3642,6 +4350,10 @@ export default function App() {
             { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },
             { id: 'slide-grid', label: 'Open Slide Grid Preview', group: 'Slides', onRun: () => setCarouselGridOpen(true) },
             { id: 'add-slide', label: 'Add New Slide', group: 'Slides', onRun: handleAddSlide },
+            { id: 'open-fonts', label: 'Open Font Pairings', group: 'View', onRun: () => { setActiveTab('fonts'); setLeftPanelVisible(true); setDesktopDrawerOpen(true); if (window.innerWidth < 1024) setMobileSheet('fonts'); } },
+            { id: 'create-pairing', label: 'Create Font Pairing', group: 'Create', onRun: handleOpenCreateBlankFontPairing },
+            { id: 'save-pairing-selection', label: 'Save Selection as Font Pairing', group: 'Create', disabled: selectedLayers.length !== 2 || selectedTextCount !== 2, onRun: handleOpenSaveFontPairingFromSelection },
+            { id: 'open-effects', label: 'Open Effects Panel', group: 'View', onRun: () => { setActiveTab('effects'); setLeftPanelVisible(true); setDesktopDrawerOpen(true); if (window.innerWidth < 1024) setMobileSheet('effects'); } },
             { id: 'open-layers', label: 'Open Layers Panel', group: 'View', onRun: () => { setSelectedLayerIds([]); setInspectorTab('layers'); setRightPanelVisible(true); if (window.innerWidth < 1024) setMobileSheet('inspector'); } },
             { id: 'open-projects', label: 'Open Saved Projects', group: 'File', onRun: () => setProjectsOpen(true) },
             { id: 'open-brand', label: 'Open Brand Kit', group: 'File', onRun: () => setBrandKitOpen(true) },
@@ -3654,11 +4366,26 @@ export default function App() {
       <CustomTextEffectModal
         open={customEffectModalOpen}
         seedLayer={customEffectSeedLayer}
+        isAdmin={isAdmin}
         onClose={() => {
           setCustomEffectModalOpen(false);
           setCustomEffectSeedLayer(null);
         }}
         onSave={handleSaveCustomTextEffect}
+      />
+
+      {/* CUSTOM FONT PAIRING CREATOR MODAL */}
+      <CustomFontPairingModal
+        open={fontPairingModalOpen}
+        fonts={fonts}
+        fontsMap={fontsMap}
+        seedLayers={fontPairingSeedLayers}
+        isAdmin={isAdmin}
+        onClose={() => {
+          setFontPairingModalOpen(false);
+          setFontPairingSeedLayers(null);
+        }}
+        onSave={handleSaveFontPairing}
       />
 
       {/* TOAST */}

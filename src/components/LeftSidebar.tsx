@@ -24,6 +24,10 @@ import {
   Plus,
   Sparkles,
   PanelLeftClose,
+  ALargeSmall,
+  Search,
+  Globe,
+  Wand2,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -45,9 +49,16 @@ import {
   TEXT_EFFECT_PRESETS,
   buildCssTextEffectStyle,
 } from '../lib/textEffects';
+import {
+  FONT_PAIRINGS,
+  FONT_PAIRING_CATEGORIES,
+  type FontPairingCategory,
+  type FontPairingItem,
+} from '../lib/fontPairings';
+import { loadGoogleFont } from '../lib/googleFonts';
 import { TemplatePreviewCard } from './TemplatePreviewCard';
 
-export type SidebarTab = 'template' | 'text' | 'photo' | 'elements' | 'size';
+export type SidebarTab = 'template' | 'text' | 'fonts' | 'effects' | 'photo' | 'elements' | 'size';
 
 interface LeftSidebarProps {
   activeTab: SidebarTab;
@@ -85,9 +96,20 @@ interface LeftSidebarProps {
   onSignInGoogle: () => void;
   onAddTextPreset: (preset: 'heading' | 'subheading' | 'body' | 'kicker' | 'quote') => void;
   onAddTextEffectPreset?: (presetId: string) => void;
+  onApplyTextEffectPreset?: (presetId: string) => void;
   customTextEffects?: CustomTextEffectPreset[];
+  customFontPairings?: FontPairingItem[];
   hasSelectedText?: boolean;
+  selectedTextCount?: number;
+  isAdmin?: boolean;
+  onAddFontPairing?: (pairing: FontPairingItem) => void;
+  onApplyFontPairing?: (pairing: FontPairingItem) => void;
+  onOpenCreateFontPairing?: () => void;
+  canSaveFontPairing?: boolean;
+  onSaveFontPairingFromSelection?: () => void;
+  onDeleteFontPairing?: (id: string) => void;
   onAddCustomTextEffect?: (preset: CustomTextEffectPreset) => void;
+  onApplyCustomTextEffect?: (preset: CustomTextEffectPreset) => void;
   onDeleteCustomTextEffect?: (id: string) => void;
   onOpenCreateCustomEffect?: (fromSelected: boolean) => void;
   onTriggerUpload: () => void;
@@ -107,6 +129,8 @@ const RAIL_ITEMS: Array<{
 }> = [
   { id: 'template', label: 'Templates', icon: LayoutTemplate },
   { id: 'text', label: 'Text', icon: Type },
+  { id: 'fonts', label: 'Fonts', icon: ALargeSmall },
+  { id: 'effects', label: 'Effects', icon: Sparkles },
   { id: 'photo', label: 'Photo', icon: ImageIcon },
   { id: 'elements', label: 'Elements', icon: Shapes },
   { id: 'size', label: 'Size', icon: Maximize2 },
@@ -158,9 +182,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onSignInGoogle,
   onAddTextPreset,
   onAddTextEffectPreset,
+  onApplyTextEffectPreset,
   customTextEffects = [],
+  customFontPairings = [],
   hasSelectedText = false,
+  selectedTextCount = 0,
+  isAdmin = false,
+  onAddFontPairing,
+  onApplyFontPairing,
+  onOpenCreateFontPairing,
+  canSaveFontPairing = false,
+  onSaveFontPairingFromSelection,
+  onDeleteFontPairing,
   onAddCustomTextEffect,
+  onApplyCustomTextEffect,
   onDeleteCustomTextEffect,
   onOpenCreateCustomEffect,
   onTriggerUpload,
@@ -173,6 +208,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onApplyPresetSize,
 }) => {
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('Semua');
+  const [pairingCat, setPairingCat] = useState<FontPairingCategory>('All');
+  const [pairingSearch, setPairingSearch] = useState('');
+  const [effectFilter, setEffectFilter] = useState<'all' | 'saved' | 'builtin'>('all');
+  const [effectSearch, setEffectSearch] = useState('');
   const [iconCat, setIconCat] = useState<'All' | VectorIconCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
   const [customW, setCustomW] = useState(String(canvas.width));
@@ -182,6 +221,72 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     setCustomW(String(canvas.width));
     setCustomH(String(canvas.height));
   }, [canvas.width, canvas.height]);
+
+  const filteredPairings = useMemo(() => {
+    const q = pairingSearch.trim().toLowerCase();
+    const combined = [...customFontPairings, ...FONT_PAIRINGS];
+    return combined.filter((item) => {
+      if (pairingCat !== 'All' && item.category !== pairingCat) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.headingFont.toLowerCase().includes(q) ||
+        item.bodyFont.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q)
+      );
+    });
+  }, [customFontPairings, pairingCat, pairingSearch]);
+
+  const filteredCustomEffects = useMemo(() => {
+    const q = effectSearch.trim().toLowerCase();
+    return customTextEffects.filter((preset) => {
+      if (!q) return true;
+      return (
+        preset.name.toLowerCase().includes(q) ||
+        preset.fontFamily.toLowerCase().includes(q) ||
+        (preset.previewText || '').toLowerCase().includes(q)
+      );
+    });
+  }, [customTextEffects, effectSearch]);
+
+  const filteredBuiltinEffects = useMemo(() => {
+    const q = effectSearch.trim().toLowerCase();
+    return TEXT_EFFECT_PRESETS.filter((preset) => {
+      if (!q) return true;
+      return (
+        preset.name.toLowerCase().includes(q) ||
+        preset.description.toLowerCase().includes(q) ||
+        (preset.fontFamily || '').toLowerCase().includes(q)
+      );
+    });
+  }, [effectSearch]);
+
+  // Preload live Google Fonts for visible pairing cards whenever the Fonts tab is open
+  React.useEffect(() => {
+    if (activeTab !== 'fonts') return;
+    filteredPairings.forEach((pair) => {
+      const headingMeta = fontsMap.get(pair.headingFont);
+      loadGoogleFont(
+        pair.headingFont,
+        headingMeta
+          ? { weights: headingMeta.weights, hasItalic: Boolean(headingMeta.hasItalic || pair.headingItalic) }
+          : pair.headingItalic
+            ? { weights: [400, 600, 700], hasItalic: true }
+            : undefined
+      );
+      loadGoogleFont(pair.bodyFont, fontsMap.get(pair.bodyFont));
+    });
+  }, [activeTab, filteredPairings, fontsMap]);
+
+  // Preload fonts used by saved custom text effects when Effects tab is open
+  React.useEffect(() => {
+    if (activeTab !== 'effects') return;
+    filteredCustomEffects.forEach((preset) => {
+      if (preset.fontFamily) {
+        loadGoogleFont(preset.fontFamily, fontsMap.get(preset.fontFamily));
+      }
+    });
+  }, [activeTab, filteredCustomEffects, fontsMap]);
 
   const filteredTemplates = useMemo(() => {
     const combined = [...customTemplates, ...TEXT_TEMPLATES];
@@ -273,6 +378,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           >
             {activeTab === 'template' && 'Layout Templates'}
             {activeTab === 'text' && 'Add Text'}
+            {activeTab === 'fonts' && 'Font Pairings'}
+            {activeTab === 'effects' && 'Text Effects'}
             {activeTab === 'photo' && 'Photos & Gallery'}
             {activeTab === 'elements' && 'Elements & Icons'}
             {activeTab === 'size' && 'Size & Guides'}
@@ -384,15 +491,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2.5">
-                  {filteredTemplates.map((tpl) => (
-                    <TemplatePreviewCard
-                      key={tpl.id}
-                      template={tpl}
-                      fontsMap={fontsMap}
-                      onSelect={(selected) => onApplyTemplate(selected, replaceMode)}
-                      onDelete={tpl.isCustom ? (t) => onDeleteCustomTemplate(t.id) : undefined}
-                    />
-                  ))}
+                  {filteredTemplates.map((tpl) => {
+                    const canDelete = Boolean(tpl.isCustom && (!tpl.isGlobal || isAdmin));
+                    return (
+                      <TemplatePreviewCard
+                        key={tpl.id}
+                        template={tpl}
+                        fontsMap={fontsMap}
+                        onSelect={(selected) => onApplyTemplate(selected, replaceMode)}
+                        onDelete={canDelete ? (t) => onDeleteCustomTemplate(t.id) : undefined}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -460,136 +570,549 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 <div className="text-[11px] text-[#637061] mt-0.5">Playfair Display · 52px Italic</div>
               </button>
 
-              {onAddTextEffectPreset && (
-                <div className="pt-3 mt-1 border-t border-[#242C24] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                      Text Effects
-                    </h3>
-                    <div className="flex items-center gap-1">
-                      {hasSelectedText && onOpenCreateCustomEffect && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenCreateCustomEffect(true)}
-                          className="h-6 px-2 rounded-md bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#CBD5C8] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          title="Save selected text layer as a preset"
-                        >
-                          <BookmarkPlus className="w-3 h-3 text-[#A3E635]" />
-                          Save
-                        </button>
-                      )}
-                      {onOpenCreateCustomEffect && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenCreateCustomEffect(false)}
-                          className="h-6 px-2 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          title="Create a new custom text effect preset"
-                        >
-                          <Plus className="w-3 h-3" />
-                          New
-                        </button>
-                      )}
-                    </div>
-                  </div>
+              <div className="pt-3 mt-1 border-t border-[#242C24]">
+                <button
+                  type="button"
+                  onClick={() => onTabChange('effects')}
+                  className="w-full py-2.5 px-3 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/55 flex items-center justify-between gap-2 text-xs text-[#E3E9E0] transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+                    Browse Text Effects
+                    {customTextEffects.length > 0 && (
+                      <span className="text-[10px] font-mono tabular-nums text-[#7D8C7B]">
+                        ({customTextEffects.length})
+                      </span>
+                    )}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#7D8C7B]" />
+                </button>
+              </div>
+            </div>
+          )}
 
-                  {customTextEffects.length > 0 && (
-                    <div className="space-y-1.5">
-                      <div className="text-[10px] text-[#7D8C7B]">Custom Effects</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {customTextEffects.map((preset) => {
-                          const previewStyle = buildCssTextEffectStyle(
-                            preset.fill,
-                            preset.stroke,
-                            preset.strokeWidth,
-                            preset.effect3d,
-                            0.34
-                          );
-                          return (
-                            <div
-                              key={preset.id}
-                              className="group relative rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 overflow-hidden transition-colors"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onAddCustomTextEffect?.(preset)}
-                                className="w-full p-2.5 flex flex-col items-center gap-1.5 cursor-pointer"
-                                title={`Add "${preset.name}" text effect`}
-                              >
-                                <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden px-1">
-                                  <span
-                                    className="text-[15px] tracking-tight leading-none select-none truncate transition-transform group-hover:scale-105"
-                                    style={{
-                                      fontFamily: `"${preset.fontFamily}", sans-serif`,
-                                      fontWeight: preset.fontWeight,
-                                      ...previewStyle,
-                                    }}
-                                  >
-                                    {preset.previewText || 'STYLE'}
-                                  </span>
-                                </div>
-                                <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
-                                  {preset.name}
-                                </span>
-                              </button>
-                              {onDeleteCustomTextEffect && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onDeleteCustomTextEffect(preset.id);
-                                  }}
-                                  className="absolute top-1 right-1 w-5 h-5 rounded bg-[#090B09]/90 border border-[#242C24] text-[#7D8C7B] hover:text-[#FCA5A5] hover:border-[#7F1D1D]/70 hidden group-hover:flex items-center justify-center cursor-pointer"
-                                  title="Delete preset"
-                                  aria-label={`Delete ${preset.name}`}
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
+          {/* FONT PAIRINGS */}
+          {activeTab === 'fonts' && (
+            <div className="space-y-3">
+              {(onOpenCreateFontPairing || onSaveFontPairingFromSelection) && (
+                <div className="flex items-center gap-1.5">
+                  {onOpenCreateFontPairing && (
+                    <button
+                      type="button"
+                      onClick={onOpenCreateFontPairing}
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/50 text-[#A3E635] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Pairing
+                    </button>
+                  )}
+                  {onSaveFontPairingFromSelection && (
+                    <button
+                      type="button"
+                      onClick={onSaveFontPairingFromSelection}
+                      disabled={!canSaveFontPairing}
+                      title={
+                        canSaveFontPairing
+                          ? 'Save Font Pairing from the 2 selected text layers'
+                          : 'Select exactly 2 text layers to save a pairing'
+                      }
+                      className="flex-1 h-8 px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] disabled:opacity-40 disabled:cursor-not-allowed border border-[#242C24] hover:border-[#84CC16]/50 text-[#E3E9E0] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5 text-[#A3E635]" />
+                      Save Selection
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#637061] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={pairingSearch}
+                  onChange={(e) => setPairingSearch(e.target.value)}
+                  placeholder="Search pairing or font..."
+                  className="w-full h-8 pl-8 pr-7 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] focus:outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061]"
+                />
+                {pairingSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setPairingSearch('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                    aria-label="Clear font search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar-x pb-0.5">
+                {FONT_PAIRING_CATEGORIES.map((cat) => {
+                  const active = pairingCat === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setPairingCat(cat)}
+                      className={`px-2.5 py-1 text-[11px] rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                          : 'bg-[#1A1F1A] text-[#98A695] hover:text-[#F3F6F1] border border-[#242C24]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-[#7D8C7B] leading-snug">
+                {selectedTextCount > 0
+                  ? `${selectedTextCount} text layer${selectedTextCount > 1 ? 's' : ''} selected — apply fonts or insert a new pair.`
+                  : 'Click a card to add a paired heading & body block to the canvas.'}
+              </p>
+
+              {filteredPairings.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-4 text-center space-y-2">
+                  <p className="text-xs text-[#CBD5C8] font-medium">No pairings found</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPairingSearch('');
+                      setPairingCat('All');
+                    }}
+                    className="h-7 px-3 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#A3E635] cursor-pointer"
+                  >
+                    Clear Filter
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredPairings.map((pair) => {
+                    const canDelete = Boolean(
+                      pair.isCustom && onDeleteFontPairing && (!pair.isGlobal || isAdmin)
+                    );
+                    return (
+                      <div
+                        key={pair.id}
+                        className="group relative rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/55 transition-colors overflow-hidden"
+                      >
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteFontPairing?.(pair.id);
+                            }}
+                            className="absolute top-2 right-2 z-10 w-5 h-5 rounded bg-[#090B09]/90 border border-[#242C24] text-[#7D8C7B] hover:text-[#FCA5A5] hover:border-[#7F1D1D]/70 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity"
+                            title="Delete font pairing"
+                            aria-label={`Delete ${pair.name}`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onAddFontPairing?.(pair)}
+                          className="w-full p-3 text-left space-y-1.5 cursor-pointer"
+                          title={`Add "${pair.name}" heading & body pair`}
+                        >
+                          <div className={`flex items-center justify-between gap-2 ${canDelete ? 'pr-6' : ''}`}>
+                            <span className="inline-flex items-center gap-1 min-w-0 text-[10px] font-medium text-[#A3E635] tracking-wide">
+                              {pair.isGlobal && (
+                                <Globe
+                                  className="w-2.5 h-2.5 shrink-0 text-[#A3E635]"
+                                  aria-label="Official published pairing"
+                                />
                               )}
-                            </div>
-                          );
-                        })}
+                              <span className="truncate">{pair.name}</span>
+                            </span>
+                            <span className="text-[9px] text-[#637061] shrink-0">
+                              {pair.isGlobal ? 'Official' : pair.category}
+                            </span>
+                          </div>
+                          <div
+                            className="text-[20px] text-[#F3F6F1] leading-tight truncate"
+                            style={{
+                              fontFamily: `"${pair.headingFont}", sans-serif`,
+                              fontWeight: pair.headingWeight,
+                              fontStyle: pair.headingItalic ? 'italic' : 'normal',
+                              letterSpacing: pair.headingLetterSpacing
+                                ? `${pair.headingLetterSpacing * 0.35}px`
+                                : undefined,
+                              textTransform: pair.headingTransform || 'none',
+                            }}
+                          >
+                            {pair.headingSample}
+                          </div>
+                          <div
+                            className="text-[11px] text-[#98A695] leading-snug line-clamp-2"
+                            style={{
+                              fontFamily: `"${pair.bodyFont}", sans-serif`,
+                              fontWeight: pair.bodyWeight,
+                            }}
+                          >
+                            {pair.bodySample}
+                          </div>
+                          <div className="text-[9.5px] font-mono text-[#637061] truncate pt-0.5">
+                            {pair.headingFont} + {pair.bodyFont}
+                          </div>
+                        </button>
+
+                        <div className="px-2.5 pb-2.5 pt-1.5 border-t border-[#242C24]/70 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onAddFontPairing?.(pair)}
+                            className="flex-1 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-semibold text-[#A3E635] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            Add Pair
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onApplyFontPairing?.(pair)}
+                            disabled={selectedTextCount === 0}
+                            title={
+                              selectedTextCount === 0
+                                ? 'Select a text layer first to apply'
+                                : selectedTextCount === 1
+                                  ? `Apply ${pair.headingFont} to selected text`
+                                  : `Apply ${pair.headingFont} to heading & ${pair.bodyFont} to body`
+                            }
+                            className="flex-1 h-7 rounded-md bg-[#1A1F1A] hover:bg-[#222922] disabled:opacity-40 disabled:cursor-not-allowed border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#E3E9E0] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Wand2 className="w-3 h-3 text-[#A3E635]" />
+                            Apply
+                          </button>
+                        </div>
                       </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TEXT EFFECTS (DEDICATED TAB) */}
+          {activeTab === 'effects' && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5">
+                {onOpenCreateCustomEffect && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateCustomEffect(false)}
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/50 text-[#A3E635] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    New Effect
+                  </button>
+                )}
+                {onOpenCreateCustomEffect && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCreateCustomEffect(true)}
+                    disabled={!hasSelectedText && selectedTextCount === 0}
+                    className="flex-1 h-8 px-2.5 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] disabled:opacity-40 disabled:cursor-not-allowed border border-[#242C24] hover:border-[#84CC16]/50 text-[#E3E9E0] text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    title={
+                      hasSelectedText || selectedTextCount > 0
+                        ? 'Save effects from the selected text layer'
+                        : 'Select a text layer first'
+                    }
+                  >
+                    <BookmarkPlus className="w-3.5 h-3.5 text-[#A3E635]" />
+                    Save Selected
+                  </button>
+                )}
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#637061] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={effectSearch}
+                  onChange={(e) => setEffectSearch(e.target.value)}
+                  placeholder="Search effects..."
+                  className="w-full h-8 pl-8 pr-7 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] focus:outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061]"
+                />
+                {effectSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setEffectSearch('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                    aria-label="Clear effect search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1">
+                {(['all', 'saved', 'builtin'] as const).map((tab) => {
+                  const active = effectFilter === tab;
+                  const label =
+                    tab === 'all'
+                      ? 'All'
+                      : tab === 'saved'
+                        ? `Saved${customTextEffects.length > 0 ? ` (${customTextEffects.length})` : ''}`
+                        : 'Built-in';
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setEffectFilter(tab)}
+                      className={`flex-1 py-1 text-[11px] rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                          : 'bg-[#1A1F1A] text-[#98A695] hover:text-[#F3F6F1] border border-[#242C24]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] text-[#7D8C7B] leading-snug">
+                {selectedTextCount > 0
+                  ? `${selectedTextCount} text layer${selectedTextCount > 1 ? 's' : ''} selected — apply an effect or add styled text.`
+                  : 'Add a styled text layer, or select text to apply an effect stack.'}
+              </p>
+
+              {/* Saved / Custom Effects */}
+              {(effectFilter === 'all' || effectFilter === 'saved') && (
+                <div className="space-y-2">
+                  {effectFilter === 'all' && filteredCustomEffects.length > 0 && (
+                    <div className="flex items-center justify-between text-[10px] text-[#7D8C7B]">
+                      <span>Saved Effects</span>
+                      <span className="font-mono tabular-nums">{filteredCustomEffects.length}</span>
                     </div>
                   )}
 
-                  <div className="space-y-1.5">
-                    {customTextEffects.length > 0 && (
-                      <div className="text-[10px] text-[#7D8C7B]">Built-in 3D Effects</div>
-                    )}
+                  {filteredCustomEffects.length === 0 ? (
+                    effectFilter === 'saved' && (
+                      <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-4 text-center space-y-2">
+                        <p className="text-xs text-[#CBD5C8] font-medium">
+                          {effectSearch ? 'No saved effects match' : 'No saved effects yet'}
+                        </p>
+                        <p className="text-[11px] text-[#637061] leading-relaxed">
+                          Style any text with blur, grain, outline, 3D, or shadow, then click Save Selected to reuse it.
+                        </p>
+                      </div>
+                    )
+                  ) : (
                     <div className="grid grid-cols-2 gap-2">
-                      {TEXT_EFFECT_PRESETS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => onAddTextEffectPreset(preset.id)}
-                          className="group p-2.5 rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center gap-1.5 transition-colors cursor-pointer overflow-hidden"
-                          title={preset.description}
-                        >
-                          <div className="h-11 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
-                            <span
-                              className="text-[17px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
-                              style={{
-                                fontFamily: `"Plus Jakarta Sans", sans-serif`,
-                                ...buildCssTextEffectStyle(
-                                  preset.fill,
-                                  preset.stroke,
-                                  preset.strokeWidth,
-                                  preset.effect3d,
-                                  0.34
-                                ),
-                              }}
+                      {filteredCustomEffects.map((preset) => {
+                        const canDelete = Boolean(
+                          onDeleteCustomTextEffect && (!preset.isGlobal || isAdmin)
+                        );
+                        const previewStyle = buildCssTextEffectStyle(
+                          preset.fill,
+                          preset.stroke,
+                          preset.strokeWidth,
+                          preset.effect3d,
+                          0.34
+                        );
+                        const hasBlur = Boolean(
+                          preset.blurConfig &&
+                            ((preset.blurConfig.stack &&
+                              preset.blurConfig.stack.some(
+                                (s) => s.enabled && (s.amount > 0 || s.pins.some((p) => p.blur > 0))
+                              )) ||
+                              (preset.blurConfig.mode !== 'none' &&
+                                ((preset.blurConfig.amount ?? 0) > 0 ||
+                                  preset.blurConfig.pins.some((p) => p.blur > 0))))
+                        );
+                        const hasGrain = Boolean(preset.grainEffect?.enabled && (preset.grainEffect.intensity ?? 0) > 0);
+                        const hasGrad = Boolean(preset.fillGradient?.enabled);
+                        const cssBlurPx = hasBlur
+                          ? Math.min(
+                              2.5,
+                              Math.max(
+                                0.5,
+                                (preset.blurConfig?.stack?.find((s) => s.enabled)?.amount ||
+                                  (preset.blurConfig?.mode !== 'none' ? preset.blurConfig?.amount ?? 0 : 0) ||
+                                  0) * 0.08
+                              )
+                            )
+                          : 0;
+                        return (
+                          <div
+                            key={preset.id}
+                            className="group relative rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 overflow-hidden transition-colors flex flex-col"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onAddCustomTextEffect?.(preset)}
+                              className="w-full p-2 pb-1.5 flex flex-col items-center gap-1 cursor-pointer"
+                              title={`Add "${preset.name}" text effect`}
                             >
-                              {preset.previewText}
-                            </span>
+                              <div className="relative h-12 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden px-1">
+                                {preset.isGlobal && (
+                                  <span
+                                    className="absolute top-1 left-1 inline-flex items-center text-[#A3E635] bg-[#090B09]/85 p-0.5 rounded"
+                                    title="Official published effect"
+                                  >
+                                    <Globe className="w-2.5 h-2.5" />
+                                  </span>
+                                )}
+                                <span
+                                  className="text-[15px] tracking-tight leading-none select-none truncate transition-transform group-hover:scale-105"
+                                  style={{
+                                    fontFamily: `"${preset.fontFamily}", sans-serif`,
+                                    fontWeight: preset.fontWeight,
+                                    ...previewStyle,
+                                    ...(hasGrad && preset.fillGradient
+                                      ? {
+                                          backgroundImage: `linear-gradient(${preset.fillGradient.angle}deg, ${preset.fillGradient.from}, ${preset.fillGradient.to})`,
+                                          WebkitBackgroundClip: 'text',
+                                          color: 'transparent',
+                                          WebkitTextFillColor: 'transparent',
+                                        }
+                                      : {}),
+                                    ...(cssBlurPx > 0 ? { filter: `blur(${cssBlurPx}px)` } : {}),
+                                  }}
+                                >
+                                  {preset.previewText || 'STYLE'}
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                                {preset.name}
+                              </span>
+                              {(hasBlur || hasGrain || hasGrad) && (
+                                <span className="text-[8.5px] font-mono text-[#637061] truncate w-full text-center">
+                                  {[hasBlur && 'Blur', hasGrain && 'Grain', hasGrad && 'Grad']
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </span>
+                              )}
+                            </button>
+                            <div className="px-1.5 pb-1.5 pt-1 border-t border-[#242C24]/70 flex items-center gap-1 mt-auto">
+                              <button
+                                type="button"
+                                onClick={() => onAddCustomTextEffect?.(preset)}
+                                className="flex-1 h-6 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[9.5px] font-semibold text-[#A3E635] cursor-pointer transition-colors"
+                              >
+                                Add
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onApplyCustomTextEffect?.(preset)}
+                                disabled={selectedTextCount === 0}
+                                title={
+                                  selectedTextCount === 0
+                                    ? 'Select a text layer first to apply'
+                                    : `Apply "${preset.name}" to selected text`
+                                }
+                                className="flex-1 h-6 rounded bg-[#1A1F1A] hover:bg-[#222922] disabled:opacity-40 disabled:cursor-not-allowed border border-[#242C24] hover:border-[#84CC16]/50 text-[9.5px] font-medium text-[#E3E9E0] cursor-pointer transition-colors"
+                              >
+                                Apply
+                              </button>
+                            </div>
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteCustomTextEffect?.(preset.id);
+                                }}
+                                className="absolute top-1 right-1 w-5 h-5 rounded bg-[#090B09]/90 border border-[#242C24] text-[#7D8C7B] hover:text-[#FCA5A5] hover:border-[#7F1D1D]/70 opacity-100 lg:opacity-0 lg:group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity"
+                                title="Delete preset"
+                                aria-label={`Delete ${preset.name}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
-                          <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
-                            {preset.name}
-                          </span>
-                        </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Built-in 3D Effects */}
+              {(effectFilter === 'all' || effectFilter === 'builtin') && (
+                <div className="space-y-2">
+                  {effectFilter === 'all' && filteredBuiltinEffects.length > 0 && (
+                    <div className="flex items-center justify-between text-[10px] text-[#7D8C7B] pt-1">
+                      <span>Built-in 3D Effects</span>
+                      <span className="font-mono tabular-nums">{filteredBuiltinEffects.length}</span>
+                    </div>
+                  )}
+                  {filteredBuiltinEffects.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-4 text-center space-y-2">
+                      <p className="text-xs text-[#CBD5C8] font-medium">No effects found</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEffectSearch('');
+                          setEffectFilter('all');
+                        }}
+                        className="h-7 px-3 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] text-[#A3E635] cursor-pointer"
+                      >
+                        Clear Filter
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {filteredBuiltinEffects.map((preset) => (
+                        <div
+                          key={preset.id}
+                          className="group rounded-lg bg-[#101310] hover:bg-[#1A1F1A] border border-[#242C24] hover:border-[#84CC16]/60 overflow-hidden transition-colors flex flex-col"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onAddTextEffectPreset?.(preset.id)}
+                            className="w-full p-2 pb-1.5 flex flex-col items-center gap-1 cursor-pointer"
+                            title={preset.description}
+                          >
+                            <div className="h-12 w-full flex items-center justify-center rounded-md bg-[#090B09] overflow-hidden">
+                              <span
+                                className="text-[17px] font-extrabold tracking-tight leading-none select-none transition-transform group-hover:scale-105"
+                                style={{
+                                  fontFamily: `"Plus Jakarta Sans", sans-serif`,
+                                  ...buildCssTextEffectStyle(
+                                    preset.fill,
+                                    preset.stroke,
+                                    preset.strokeWidth,
+                                    preset.effect3d,
+                                    0.34
+                                  ),
+                                }}
+                              >
+                                {preset.previewText}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-medium text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate w-full text-center">
+                              {preset.name}
+                            </span>
+                          </button>
+                          <div className="px-1.5 pb-1.5 pt-1 border-t border-[#242C24]/70 flex items-center gap-1 mt-auto">
+                            <button
+                              type="button"
+                              onClick={() => onAddTextEffectPreset?.(preset.id)}
+                              className="flex-1 h-6 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[9.5px] font-semibold text-[#A3E635] cursor-pointer transition-colors"
+                            >
+                              Add
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onApplyTextEffectPreset?.(preset.id)}
+                              disabled={selectedTextCount === 0}
+                              title={
+                                selectedTextCount === 0
+                                  ? 'Select a text layer first to apply'
+                                  : `Apply "${preset.name}" to selected text`
+                              }
+                              className="flex-1 h-6 rounded bg-[#1A1F1A] hover:bg-[#222922] disabled:opacity-40 disabled:cursor-not-allowed border border-[#242C24] hover:border-[#84CC16]/50 text-[9.5px] font-medium text-[#E3E9E0] cursor-pointer transition-colors"
+                            >
+                              Apply
+                            </button>
+                          </div>
+                        </div>
                       ))}
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
@@ -690,40 +1213,55 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
-                    {savedElements.map((el) => (
-                      <div
-                        key={el.id}
-                        className="group relative rounded-lg overflow-hidden border border-[#242C24] hover:border-[#84CC16] transition-colors bg-[#1A1F1A]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onAddSavedElement(el)}
-                          className="w-full aspect-square p-1.5 checkerboard-bg flex items-center justify-center cursor-pointer"
-                          title={`Add "${el.name}" to canvas`}
+                    {savedElements.map((el) => {
+                      const canDelete = !el.isGlobal || isAdmin;
+                      return (
+                        <div
+                          key={el.id}
+                          className="group relative rounded-lg overflow-hidden border border-[#242C24] hover:border-[#84CC16] transition-colors bg-[#1A1F1A]"
                         >
-                          <img
-                            src={el.src}
-                            alt={el.name}
-                            className="max-w-full max-h-full object-contain transition-transform duration-150 group-hover:scale-105"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteSavedElement(el.id);
-                          }}
-                          className="absolute top-1 right-1 w-5 h-5 rounded bg-black/75 text-[#CBD5C8] hover:text-[#FCA5A5] hover:bg-[#2A1619] flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity cursor-pointer"
-                          title="Delete saved element"
-                          aria-label={`Delete ${el.name}`}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <div className="px-1.5 py-1 border-t border-[#242C24] bg-[#131713]">
-                          <div className="text-[9px] text-[#98A695] truncate">{el.name}</div>
+                          <button
+                            type="button"
+                            onClick={() => onAddSavedElement(el)}
+                            className="w-full aspect-square p-1.5 checkerboard-bg flex items-center justify-center cursor-pointer"
+                            title={`Add "${el.name}" to canvas`}
+                          >
+                            <img
+                              src={el.src}
+                              alt={el.name}
+                              className="max-w-full max-h-full object-contain transition-transform duration-150 group-hover:scale-105"
+                            />
+                          </button>
+                          {el.isGlobal && (
+                            <span
+                              className="absolute top-1 left-1 w-4 h-4 rounded bg-black/75 text-[#A3E635] flex items-center justify-center pointer-events-none"
+                              title="Official published element"
+                            >
+                              <Globe className="w-2.5 h-2.5" />
+                            </span>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteSavedElement(el.id);
+                              }}
+                              className="absolute top-1 right-1 w-5 h-5 rounded bg-black/75 text-[#CBD5C8] hover:text-[#FCA5A5] hover:bg-[#2A1619] flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity cursor-pointer"
+                              title="Delete saved element"
+                              aria-label={`Delete ${el.name}`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                          <div className="px-1.5 py-1 border-t border-[#242C24] bg-[#131713]">
+                            <div className="text-[9px] text-[#98A695] truncate">
+                              {el.isGlobal ? `Official · ${el.name}` : el.name}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

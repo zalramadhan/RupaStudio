@@ -1,7 +1,14 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, signInWithPopup, signOut } from 'firebase/auth';
+import { GoogleAuthProvider, getAuth, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+
+export const ADMIN_EMAIL = 'rizaldyramadhan@gmail.com';
+
+export function isAdminUser(user: User | null | undefined): boolean {
+  if (!user || !user.email) return false;
+  return user.emailVerified === true && user.email.toLowerCase() === ADMIN_EMAIL;
+}
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);

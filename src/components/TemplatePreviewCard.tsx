@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Globe, Trash2 } from 'lucide-react';
 import type { GoogleFontMeta, TextTemplate } from '../types/editor';
 import { loadGoogleFont } from '../lib/googleFonts';
 
@@ -271,13 +271,25 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
 
         {/* Compact card footer for 2-column grid */}
         <div className="px-2.5 py-2 border-t border-[#242C24]/80 flex flex-col gap-0.5 min-w-0">
-          <div className="text-[11px] font-medium text-[#F3F6F1] truncate group-hover:text-[#A3E635] transition-colors">
-            {template.name}
+          <div className="flex items-center gap-1 min-w-0">
+            <span className="text-[11px] font-medium text-[#F3F6F1] truncate group-hover:text-[#A3E635] transition-colors flex-1">
+              {template.name}
+            </span>
           </div>
-          <div className="text-[10px] text-[#637061] truncate">
-            {template.isCustom
-              ? `Custom · ${template.fonts[0] || 'Vector'}`
-              : template.fonts[0]}
+          <div className="text-[10px] text-[#637061] truncate flex items-center gap-1">
+            {template.isGlobal && (
+              <span className="inline-flex items-center gap-0.5 text-[#A3E635] shrink-0">
+                <Globe className="w-2.5 h-2.5" />
+                <span>Official ·</span>
+              </span>
+            )}
+            <span className="truncate">
+              {template.isGlobal
+                ? template.fonts[0] || 'Vector'
+                : template.isCustom
+                  ? `Custom · ${template.fonts[0] || 'Vector'}`
+                  : template.fonts[0]}
+            </span>
           </div>
         </div>
       </button>

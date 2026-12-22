@@ -35,6 +35,7 @@ import {
   Sparkles,
   ChevronDown,
   Type,
+  ALargeSmall,
   Spline,
   PaintBucket,
   Box,
@@ -94,6 +95,7 @@ import {
   DEFAULT_GRAIN_EFFECT,
   normalizeGrainEffect,
 } from '../lib/grainEffects';
+import { normalizeFrostedGlass } from '../lib/frostedGlass';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
 import { LayerStackPanel } from './LayerStackPanel';
@@ -132,6 +134,8 @@ interface RightInspectorProps {
   onPasteStyle?: () => void;
   savedTextStyles?: SavedTextStyle[];
   onSaveTextStyle?: (layer: TextLayer) => void;
+  onSaveAsEffect?: (layer: TextLayer) => void;
+  onSaveFontPairing?: (pair: [TextLayer, TextLayer]) => void;
   onApplyTextStyle?: (layerId: string, style: SavedTextStyle) => void;
   onDeleteTextStyle?: (styleId: string) => void;
   inspectorTab?: 'canvas' | 'layers';
@@ -1433,6 +1437,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onPasteStyle,
   savedTextStyles = [],
   onSaveTextStyle,
+  onSaveAsEffect,
+  onSaveFontPairing,
   onApplyTextStyle,
   onDeleteTextStyle,
   inspectorTab = 'canvas',
@@ -1472,6 +1478,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     imgBlur: false,
     shapeFill: true,
     shapeBorder: false,
+    shapeGlass: false,
     shapeGrain: false,
     shadow: false,
     transform: false,
@@ -1768,6 +1775,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </button>
         </div>
 
+        {onSaveFontPairing &&
+          selectedLayers.length === 2 &&
+          selectedLayers[0].type === 'text' &&
+          selectedLayers[1].type === 'text' && (
+            <button
+              type="button"
+              onClick={() => onSaveFontPairing([selectedLayers[0] as TextLayer, selectedLayers[1] as TextLayer])}
+              className="w-full h-8 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/50 text-[11px] font-semibold text-[#A3E635] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              title="Save these 2 text layers as a reusable Font Pairing preset"
+            >
+              <ALargeSmall className="w-3.5 h-3.5" />
+              Save as Font Pairing
+            </button>
+          )}
+
         <AlignToolbar count={selectedLayers.length} onAlign={onAlignSelection} />
 
         <div className="pt-3 border-t border-[#242C24]">
@@ -1910,21 +1932,34 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         {/* Saved Custom Text Styles */}
-        {(onSaveTextStyle || savedTextStyles.length > 0) && (
+        {(onSaveTextStyle || onSaveAsEffect || savedTextStyles.length > 0) && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-medium text-[#7D8C7B]">Saved Styles</span>
-              {onSaveTextStyle && (
-                <button
-                  type="button"
-                  onClick={() => onSaveTextStyle(layer)}
-                  className="h-5 px-1.5 rounded bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer transition-colors"
-                  title="Bookmark current text style"
-                >
-                  <BookmarkPlus className="w-2.5 h-2.5" />
-                  Save
-                </button>
-              )}
+              <div className="flex items-center gap-1">
+                {onSaveAsEffect && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveAsEffect(layer)}
+                    className="h-5 px-1.5 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    title="Save current text effects (blur, grain, outline, 3D, shadow) as a reusable Effect preset"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    Save as Effect
+                  </button>
+                )}
+                {onSaveTextStyle && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveTextStyle(layer)}
+                    className="h-5 px-1.5 rounded bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#A3E635] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    title="Bookmark current text style"
+                  >
+                    <BookmarkPlus className="w-2.5 h-2.5" />
+                    Save
+                  </button>
+                )}
+              </div>
             </div>
             {savedTextStyles.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar-x">
@@ -3313,6 +3348,137 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             hintText="Applies seeded dissolve grain, angled halftone dots, duotone tint, or color invert directly to this shape."
           />
         </InspectorAccordion>
+
+        {(layer.type === 'rect' || layer.type === 'circle') && (() => {
+          const glass = normalizeFrostedGlass(layer.frostedGlass);
+          return (
+            <InspectorAccordion
+              title="Frosted Glass"
+              icon={<Droplets className="w-3.5 h-3.5" />}
+              open={Boolean(openSections.shapeGlass)}
+              onToggle={() => toggleSection('shapeGlass')}
+              active={glass.enabled}
+              summary={glass.enabled ? `${Math.round(glass.blur)}px` : 'Off'}
+              trailingAction={
+                <input
+                  type="checkbox"
+                  checked={glass.enabled}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    onUpdateLayer(layer.id, { frostedGlass: { ...glass, enabled: on } });
+                    if (on) setSectionOpen('shapeGlass', true);
+                  }}
+                  className="accent-[#84CC16] cursor-pointer"
+                  aria-label="Toggle Frosted Glass backdrop blur"
+                />
+              }
+            >
+              <div className="space-y-2.5">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-[#98A695] mb-1">
+                    <span>Blur</span>
+                    <span className="font-mono tabular-nums text-[#E3E9E0]">
+                      {Math.round(glass.blur)}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={40}
+                    step={1}
+                    value={glass.blur}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, {
+                        frostedGlass: { ...glass, enabled: true, blur: Number(e.target.value) },
+                      })
+                    }
+                    onPointerUp={(e) =>
+                      onUpdateLayer(layer.id, {
+                        frostedGlass: {
+                          ...glass,
+                          enabled: true,
+                          blur: Number((e.target as HTMLInputElement).value),
+                        },
+                      })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-[#98A695] mb-1">
+                    <span>Tint Opacity</span>
+                    <span className="font-mono tabular-nums text-[#E3E9E0]">
+                      {Math.round(glass.tintOpacity)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={glass.tintOpacity}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, {
+                        frostedGlass: {
+                          ...glass,
+                          enabled: true,
+                          tintOpacity: Number(e.target.value),
+                        },
+                      })
+                    }
+                    onPointerUp={(e) =>
+                      onUpdateLayer(layer.id, {
+                        frostedGlass: {
+                          ...glass,
+                          enabled: true,
+                          tintOpacity: Number((e.target as HTMLInputElement).value),
+                        },
+                      })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-[#98A695] mb-1">
+                    <span>Border Glow</span>
+                    <span className="font-mono tabular-nums text-[#E3E9E0]">
+                      {Math.round(glass.borderGlow)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={glass.borderGlow}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, {
+                        frostedGlass: {
+                          ...glass,
+                          enabled: true,
+                          borderGlow: Number(e.target.value),
+                        },
+                      })
+                    }
+                    onPointerUp={(e) =>
+                      onUpdateLayer(layer.id, {
+                        frostedGlass: {
+                          ...glass,
+                          enabled: true,
+                          borderGlow: Number((e.target as HTMLInputElement).value),
+                        },
+                      })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <p className="text-[10px] text-[#637061] leading-snug">
+                  Blurs photos and layers behind this card using its fill color as tint, and exports cleanly to PNG/JPG.
+                </p>
+              </div>
+            </InspectorAccordion>
+          );
+        })()}
       </div>
     );
   };

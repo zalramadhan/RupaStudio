@@ -27,6 +27,8 @@ const SHORTCUT_ROWS: ShortcutRow[] = [
   { group: 'Editing', label: 'Duplicate layer', keys: 'Ctrl + D' },
   { group: 'Editing', label: 'Edit selected text', keys: 'Enter' },
   { group: 'Editing', label: 'Delete selected layer', keys: 'Delete / Backspace' },
+  { group: 'Selection & Layout', label: 'Selection tool', keys: 'V' },
+  { group: 'Selection & Layout', label: 'Text placement tool', keys: 'T' },
   { group: 'Selection & Layout', label: 'Select all unlocked layers', keys: 'Ctrl + A' },
   { group: 'Selection & Layout', label: 'Group / Ungroup layers', keys: 'Ctrl + G / Ctrl + Shift + G' },
   { group: 'Selection & Layout', label: 'Nudge 1px / 10px', keys: 'Arrows / Shift + Arrows' },

@@ -21,3 +21,12 @@
 10. **Orphan chunk creation**: User A writes chunk for non-existent parent element → `PERMISSION_DENIED`.
 11. **Oversized chunk payload**: User A writes chunk with `data` > `240000` chars → `PERMISSION_DENIED`.
 12. **Blanket cross-tenant list**: User B executes list query on `/users/userA/elements` → `PERMISSION_DENIED`.
+
+## 3. Public Admin Library Invariants
+1. `/publicTemplates/{templateId}`, `/publicElements/{elementId}`, `/publicElements/{elementId}/chunks/{chunkId}`, `/publicTextPresets/{presetId}`, and `/publicFontPairings/{pairingId}` are readable (`get`/`list`) by all visitors including guests because they contain strictly non-PII design catalog assets.
+2. Only the verified admin (`request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'rizaldyramadhan@gmail.com'`) can `create`, `update`, or `delete` documents in any `public*` collection.
+3. Unverified email spoofing matching the admin email string is strictly denied via `isVerifiedUser()`.
+4. Regular authenticated users attempting to publish or delete items in `/publicTemplates`, `/publicElements`, `/publicTextPresets`, or `/publicFontPairings` receive `PERMISSION_DENIED`.
+5. `publicTextPresets` stores `fillGradient`, `effect3d`, `blurConfig`, and `grainEffect` as bounded native maps (no JSON strings), enforces `hasAll`/`hasOnly` keys, `isValidId()`, and server timestamps (`request.time`).
+6. `publicFontPairings` enforces strict `category`/`headingTransform` enums, bounded lengths/weights/spacing/line-heights, `isValidId()`, immutable ownership/creation timestamps, and server timestamps (`request.time`).
+7. Chunks in `/publicElements/{elementId}/chunks/{chunkId}` require parent existence (`existsAfter` on create, `exists` on delete) and forbid updates (`allow update: if false;`).

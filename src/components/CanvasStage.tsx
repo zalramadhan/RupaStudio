@@ -40,6 +40,10 @@ import {
   ClipboardPaste,
   Minus,
   Plus,
+  Sparkles,
+  ALargeSmall,
+  Group as GroupIcon,
+  MousePointer2,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -73,6 +77,10 @@ import {
   normalizeGrainEffect,
 } from '../lib/grainEffects';
 import {
+  isFrostedGlassActive,
+  renderFrostedGlassCanvas,
+} from '../lib/frostedGlass';
+import {
   getBlurStack,
   getMaxBlurPaddingRadius,
   isBlurConfigActive,
@@ -84,6 +92,7 @@ import {
 } from '../lib/blurEngine';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
+  buildScaledTextEffectsPatch,
   computeImageCropRect,
   computeSmartSnap,
   type GapIndicator,
@@ -146,6 +155,12 @@ interface CanvasStageProps {
   onBringToFront?: (id: string) => void;
   onDeleteLayer?: (id: string) => void;
   onToggleLockLayer?: (id: string) => void;
+  onSaveAsEffect?: (layer: TextLayer) => void;
+  onSaveFontPairing?: (pair: [TextLayer, TextLayer]) => void;
+  onGroupSelected?: () => void;
+  toolMode?: 'select' | 'text';
+  onToolModeChange?: (mode: 'select' | 'text') => void;
+  onPlaceTextAt?: (x: number, y: number) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -1541,6 +1556,10 @@ interface ShapeNodeProps {
   layer: ShapeLayer;
   commonProps: Record<string, unknown>;
   onRegisterNode: (id: string, node: Konva.Node | null) => void;
+  canvasConfig?: CanvasConfig;
+  lowerLayers?: CanvasLayer[];
+  nodeMap?: Map<string, Konva.Node>;
+  backdropTick?: number;
 }
 
 function renderShapeGrainCanvas(layer: ShapeLayer): {
@@ -1728,7 +1747,15 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
   };
 }
 
-const ShapeNode: React.FC<ShapeNodeProps> = ({ layer, commonProps, onRegisterNode }) => {
+const ShapeNode: React.FC<ShapeNodeProps> = ({
+  layer,
+  commonProps,
+  onRegisterNode,
+  canvasConfig,
+  lowerLayers,
+  nodeMap,
+  backdropTick = 0,
+}) => {
   const ref = useRef<Konva.Node | null>(null);
 
   useEffect(() => {
@@ -1759,7 +1786,41 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({ layer, commonProps, onRegisterNod
     shadowOpacity: layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0,
   };
 
-  const grainCanvasResult = useMemo(() => renderShapeGrainCanvas(layer), [layer]);
+  const frostedResult = useMemo(() => {
+    if (!canvasConfig || !lowerLayers || !nodeMap || !isFrostedGlassActive(layer)) return null;
+    // Reference backdropTick so image loads / font loads trigger fresh backdrop blur snapshots
+    void backdropTick;
+    return renderFrostedGlassCanvas(layer, canvasConfig, lowerLayers, nodeMap);
+  }, [layer, canvasConfig, lowerLayers, nodeMap, backdropTick]);
+
+  const grainCanvasResult = useMemo(
+    () => (frostedResult ? null : renderShapeGrainCanvas(layer)),
+    [layer, frostedResult]
+  );
+
+  if (frostedResult) {
+    return (
+      <Group
+        ref={(n) => {
+          ref.current = n;
+        }}
+        {...commonProps}
+        {...fxProps}
+        width={layer.width}
+        height={layer.height}
+      >
+        <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0.001)" listening={true} />
+        <KonvaImage
+          image={frostedResult.canvas}
+          x={-frostedResult.pad}
+          y={-frostedResult.pad}
+          width={frostedResult.logicalW}
+          height={frostedResult.logicalH}
+          listening={false}
+        />
+      </Group>
+    );
+  }
 
   if (grainCanvasResult) {
     return (
@@ -2779,9 +2840,16 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onBringToFront,
       onDeleteLayer,
       onToggleLockLayer,
+      onSaveAsEffect,
+      onSaveFontPairing,
+      onGroupSelected,
+      toolMode = 'select',
+      onToolModeChange,
+      onPlaceTextAt,
     },
     ref
   ) => {
+    const [backdropTick, setBackdropTick] = useState(0);
     const stageRef = useRef<Konva.Stage | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
     const transformerRef = useRef<Konva.Transformer | null>(null);
@@ -3217,6 +3285,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       };
     }, []);
 
+    const hasAnyFrostedCard = useMemo(
+      () => layers.some((l) => l.type !== 'text' && l.type !== 'image' && isFrostedGlassActive(l)),
+      [layers]
+    );
+
+    // Refresh frosted glass snapshots after images/nodes finish mounting & decoding
+    useEffect(() => {
+      if (!hasAnyFrostedCard) return;
+      const t1 = window.setTimeout(() => setBackdropTick((v) => v + 1), 160);
+      const t2 = window.setTimeout(() => setBackdropTick((v) => v + 1), 650);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    }, [hasAnyFrostedCard, layers, canvas]);
+
     const singleSelectedLayer = useMemo(() => {
       if (selectedLayerIds.length !== 1) return undefined;
       return layers.find((l) => l.id === selectedLayerIds[0]);
@@ -3283,7 +3367,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         )}
 
         <div
-          className="relative shrink-0 shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 transition-[box-shadow] duration-150"
+          className={`relative shrink-0 shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 transition-[box-shadow] duration-150 ${
+            toolMode === 'text' ? 'cursor-crosshair' : ''
+          }`}
           style={{ width: displayW, height: displayH }}
         >
           <Stage
@@ -3305,6 +3391,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               }
             }}
             onMouseDown={(e) => {
+              if (toolMode === 'text' && onPlaceTextAt) {
+                const pos = e.target.getStage()?.getPointerPosition();
+                if (pos) {
+                  e.evt.preventDefault();
+                  e.cancelBubble = true;
+                  onPlaceTextAt(pos.x / zoom, pos.y / zoom);
+                }
+                return;
+              }
               const clickedEmpty =
                 e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
@@ -3326,6 +3421,11 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             }}
             onTouchStart={(e) => {
               if (e.evt.touches && e.evt.touches.length >= 2) {
+                return;
+              }
+              if (toolMode === 'text' && onPlaceTextAt) {
+                const pos = e.target.getStage()?.getPointerPosition();
+                if (pos) onPlaceTextAt(pos.x / zoom, pos.y / zoom);
                 return;
               }
               const clickedEmpty =
@@ -3571,9 +3671,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       const nextFontSize = verticalScaled
                         ? Math.max(10, Math.round(layer.fontSize * Math.abs(scaleY)))
                         : layer.fontSize;
+                      const effectScalePatch = verticalScaled
+                        ? buildScaledTextEffectsPatch(layer, nextFontSize / Math.max(1, layer.fontSize))
+                        : {};
                       const nextAutoFit = horizontalOnly ? false : layer.autoFitBox ?? true;
                       const previewLayer: TextLayer = {
                         ...layer,
+                        ...effectScalePatch,
                         width: nextWidth,
                         fontSize: nextFontSize,
                         autoFitBox: nextAutoFit,
@@ -3582,6 +3686,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         preserveWrapWidth: horizontalOnly || nextAutoFit === false,
                       });
                       onCommitLayerUpdate(layer.id, {
+                        ...effectScalePatch,
                         x: Math.round(node.x()),
                         y: Math.round(node.y()),
                         width: horizontalOnly ? nextWidth : fitted.width,
@@ -3590,7 +3695,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         autoFitBox: nextAutoFit,
                         rotation,
                       });
-                    } else if (layer.type === 'circle') {
+                    } else if (layer.type === 'circle' && !isFrostedGlassActive(layer)) {
                       const nextW = Math.max(12, Math.round(layer.width * scaleX));
                       const nextH = Math.max(12, Math.round(layer.height * scaleY));
                       onCommitLayerUpdate(layer.id, {
@@ -3654,6 +3759,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     layer={layer}
                     commonProps={commonProps}
                     onRegisterNode={registerNode}
+                    canvasConfig={isFrostedGlassActive(layer) ? canvas : undefined}
+                    lowerLayers={
+                      isFrostedGlassActive(layer)
+                        ? layers.slice(0, layers.findIndex((item) => item.id === layer.id))
+                        : undefined
+                    }
+                    nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
+                    backdropTick={backdropTick}
                   />
                 );
               })}
@@ -3750,13 +3863,16 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     <>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextSize = Math.max(10, Math.round(sel.fontSize - 4));
+                          const ratio = nextSize / Math.max(1, sel.fontSize);
                           onCommitLayerUpdate(sel.id, {
-                            fontSize: Math.max(10, Math.round(sel.fontSize - 4)),
-                          })
-                        }
+                            ...buildScaledTextEffectsPatch(sel, ratio),
+                            fontSize: nextSize,
+                          });
+                        }}
                         className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                        title="Decrease font size"
+                        title="Decrease font size (scales effects)"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
@@ -3765,16 +3881,33 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       </span>
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const nextSize = Math.min(360, Math.round(sel.fontSize + 4));
+                          const ratio = nextSize / Math.max(1, sel.fontSize);
                           onCommitLayerUpdate(sel.id, {
-                            fontSize: Math.min(360, Math.round(sel.fontSize + 4)),
-                          })
-                        }
+                            ...buildScaledTextEffectsPatch(sel, ratio),
+                            fontSize: nextSize,
+                          });
+                        }}
                         className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                        title="Increase font size"
+                        title="Increase font size (scales effects)"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
+                      {onSaveAsEffect && (
+                        <>
+                          <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                          <button
+                            type="button"
+                            onClick={() => onSaveAsEffect(sel)}
+                            className="w-6 h-6 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
+                            title="Save as Text Effect preset"
+                            aria-label="Save as Text Effect preset"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                          </button>
+                        </>
+                      )}
                       <div className="w-px h-4 bg-[#242C24] mx-0.5" />
                     </>
                   )}
@@ -3841,6 +3974,64 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       title="Delete (Del)"
                     >
                       <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
+          {/* Floating Mini Toolbar when exact 2 text layers are selected */}
+          {selectedLayerIds.length === 2 &&
+            !editingTextId &&
+            !blurOverlayLayer &&
+            !dragReadout &&
+            (onSaveFontPairing || onGroupSelected) &&
+            (() => {
+              const pair = layers.filter(
+                (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text'
+              );
+              if (pair.length !== 2) return null;
+              const minX = Math.min(pair[0].x, pair[1].x);
+              const minY = Math.min(pair[0].y, pair[1].y);
+              const maxX = Math.max(pair[0].x + pair[0].width, pair[1].x + pair[1].width);
+              const maxY = Math.max(pair[0].y + pair[0].height, pair[1].y + pair[1].height);
+              const centerX = ((minX + maxX) / 2) * zoom;
+              const rawTop = minY * zoom - 46;
+              const topPos = rawTop < 8 ? Math.min(displayH - 42, maxY * zoom + 12) : rawTop;
+              const clampedLeft = Math.max(120, Math.min(displayW - 120, centerX));
+              return (
+                <div
+                  style={{
+                    left: clampedLeft,
+                    top: Math.max(8, topPos),
+                    transform: 'translateX(-50%)',
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-1 text-[#CBD5C8]"
+                >
+                  {onSaveFontPairing && (
+                    <button
+                      type="button"
+                      onClick={() => onSaveFontPairing([pair[0], pair[1]])}
+                      className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1.5 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                      title="Save selected 2 text layers as a Font Pairing preset"
+                    >
+                      <ALargeSmall className="w-3.5 h-3.5 text-[#A3E635]" />
+                      Save Pairing
+                    </button>
+                  )}
+                  {onSaveFontPairing && onGroupSelected && (
+                    <div className="w-px h-4 bg-[#242C24]" />
+                  )}
+                  {onGroupSelected && (
+                    <button
+                      type="button"
+                      onClick={onGroupSelected}
+                      className="h-6 px-2 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                      title="Group selected layers (Ctrl+G)"
+                    >
+                      <GroupIcon className="w-3 h-3" />
+                      Group
                     </button>
                   )}
                 </div>
@@ -3984,6 +4175,45 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           )}
         </div>
         </div>
+
+        {/* Compact Tool Mode Switcher (Select [V] / Text [T]) */}
+        {onToolModeChange && (
+          <div className="hidden sm:flex absolute bottom-2.5 left-2.5 lg:bottom-4 lg:left-4 z-20 items-center gap-0.5 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
+            <button
+              type="button"
+              onClick={() => onToolModeChange('select')}
+              className={`h-7 px-2 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                toolMode === 'select'
+                  ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                  : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+              }`}
+              title="Selection tool (V)"
+              aria-label="Selection tool"
+            >
+              <MousePointer2 className="w-3.5 h-3.5" />
+              <span className="font-mono text-[10px]">V</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onToolModeChange('text')}
+              className={`h-7 px-2 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                toolMode === 'text'
+                  ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                  : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+              }`}
+              title="Text placement tool (T) — click canvas to place text"
+              aria-label="Text tool"
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span className="font-mono text-[10px]">T</span>
+            </button>
+            {toolMode === 'text' && (
+              <span className="pl-1.5 pr-2 text-[10px] text-[#A3E635] border-l border-[#242C24] ml-0.5 whitespace-nowrap">
+                Click canvas to place text
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Floating Viewport Quick Bar (anchored cleanly inside visible canvas area) */}
         <div className="absolute bottom-2.5 right-2.5 lg:bottom-4 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">

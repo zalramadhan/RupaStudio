@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { Globe, Sparkles, X } from 'lucide-react';
 import type {
   CustomTextEffectPreset,
   GrainMode,
+  ImageBlurConfig,
   TextEffect3D,
   TextLayer,
 } from '../types/editor';
 import { buildCssTextEffectStyle, DEFAULT_TEXT_EFFECT_3D } from '../lib/textEffects';
 import { DEFAULT_GRAIN_EFFECT } from '../lib/grainEffects';
+import { getActiveBlurStack, normalizeBlurConfig } from '../lib/blurEngine';
 
 interface CustomTextEffectModalProps {
   open: boolean;
   seedLayer?: TextLayer | null;
+  isAdmin?: boolean;
   onClose: () => void;
   onSave: (preset: CustomTextEffectPreset) => void;
 }
@@ -32,6 +35,7 @@ const FONT_OPTIONS = [
 export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
   open,
   seedLayer,
+  isAdmin = false,
   onClose,
   onSave,
 }) => {
@@ -57,7 +61,10 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
   const [grainMode, setGrainMode] = useState<GrainMode>('soft');
   const [grainIntensity, setGrainIntensity] = useState(85);
   const [grainSize, setGrainSize] = useState(1.2);
+  const [grainDensity, setGrainDensity] = useState(50);
   const [grainSoftness, setGrainSoftness] = useState(45);
+  const [includeBlur, setIncludeBlur] = useState(true);
+  const [includeGradient, setIncludeGradient] = useState(true);
 
   useEffect(() => {
     if (!open) return;
@@ -85,7 +92,10 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
       setGrainMode(seedLayer.grainEffect?.mode || 'soft');
       setGrainIntensity(seedLayer.grainEffect?.intensity ?? 85);
       setGrainSize(seedLayer.grainEffect?.size ?? 1.2);
+      setGrainDensity(seedLayer.grainEffect?.density ?? 50);
       setGrainSoftness(seedLayer.grainEffect?.softness ?? 45);
+      setIncludeBlur(true);
+      setIncludeGradient(Boolean(seedLayer.fillGradient?.enabled));
     } else {
       setName('Custom Effect');
       setPreviewText('STYLE');
@@ -111,11 +121,25 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
       setGrainMode('soft');
       setGrainIntensity(85);
       setGrainSize(1.2);
+      setGrainDensity(50);
       setGrainSoftness(45);
+      setIncludeBlur(false);
+      setIncludeGradient(false);
     }
   }, [open, seedLayer]);
 
   if (!open) return null;
+
+  const seedBlurConfig: ImageBlurConfig | null = seedLayer
+    ? (() => {
+        const cfg = normalizeBlurConfig({
+          blur: seedLayer.blur,
+          blurConfig: seedLayer.blurConfig,
+        });
+        return getActiveBlurStack(cfg).length > 0 ? cfg : null;
+      })()
+    : null;
+  const seedBlurCount = seedBlurConfig ? getActiveBlurStack(seedBlurConfig).length : 0;
 
   const handleSave = () => {
     const cleanName = name.trim() || 'Custom Effect';
@@ -128,7 +152,10 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
       fontFamily,
       fontWeight,
       fill,
-      fillGradient: seedLayer?.fillGradient ? { ...seedLayer.fillGradient } : undefined,
+      fillGradient:
+        includeGradient && seedLayer?.fillGradient?.enabled
+          ? { ...seedLayer.fillGradient }
+          : undefined,
       stroke,
       strokeWidth,
       effect3d: effect3d.enabled ? { ...effect3d, presetId: 'custom' } : undefined,
@@ -137,9 +164,10 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
       shadowBlur,
       shadowOffsetX: seedLayer?.shadowOffsetX ?? 0,
       shadowOffsetY: seedLayer?.shadowOffsetY ?? 6,
-      blurConfig: seedLayer?.blurConfig
-        ? JSON.parse(JSON.stringify(seedLayer.blurConfig))
-        : undefined,
+      blurConfig:
+        includeBlur && seedBlurConfig
+          ? JSON.parse(JSON.stringify(seedBlurConfig))
+          : undefined,
       grainEffect: grainEnabled
         ? {
             ...DEFAULT_GRAIN_EFFECT,
@@ -148,6 +176,7 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
             mode: grainMode,
             intensity: grainIntensity,
             size: grainSize,
+            density: grainDensity,
             softness: grainSoftness,
           }
         : undefined,
@@ -163,6 +192,10 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
     effect3d.enabled ? effect3d : undefined,
     0.58
   );
+  const previewBlurPx =
+    includeBlur && seedBlurConfig && seedBlurConfig.mode === 'gaussian'
+      ? Math.min(8, seedBlurConfig.amount * 0.25)
+      : 0;
 
   return (
     <div
@@ -195,13 +228,14 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
 
         <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-3.5">
           {/* Live Preview */}
-          <div className="h-24 rounded-lg bg-[#090B09] border border-[#242C24] flex items-center justify-center overflow-hidden">
+          <div className="relative h-24 rounded-lg bg-[#090B09] border border-[#242C24] flex items-center justify-center overflow-hidden">
             <span
               className="text-4xl tracking-tight leading-none select-none"
               style={{
                 fontFamily: `"${fontFamily}", sans-serif`,
                 fontWeight,
                 ...previewStyle,
+                filter: previewBlurPx > 0 ? `blur(${previewBlurPx.toFixed(1)}px)` : undefined,
                 textShadow: previewStyle.textShadow
                   ? shadowEnabled
                     ? `${previewStyle.textShadow}, 0 6px ${Math.round(shadowBlur * 0.7)}px ${shadowColor}`
@@ -214,6 +248,13 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
               {previewText || 'STYLE'}
             </span>
           </div>
+
+          {isAdmin && (
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#84CC16]/10 border border-[#84CC16]/30 text-[11px] text-[#A3E635]">
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span>Admin account — will be published as Official for all users.</span>
+            </div>
+          )}
 
           {/* Identity */}
           <div className="grid grid-cols-[1.5fr_1fr] gap-2">
@@ -398,27 +439,107 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
               </label>
             </div>
             {grainEnabled && (
-              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
-                {(['dissolve', 'soft', 'halftone'] as GrainMode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setGrainMode(m)}
-                    className={`h-6 rounded text-[10px] font-medium capitalize cursor-pointer ${
-                      grainMode === m
-                        ? 'bg-[#84CC16] text-[#0A0D07]'
-                        : 'text-[#98A695] hover:text-[#F3F6F1]'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
+              <div className="space-y-2">
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                  {(['dissolve', 'soft', 'halftone'] as GrainMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setGrainMode(m)}
+                      className={`h-6 rounded text-[10px] font-medium capitalize cursor-pointer ${
+                        grainMode === m
+                          ? 'bg-[#84CC16] text-[#0A0D07]'
+                          : 'text-[#98A695] hover:text-[#F3F6F1]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-0.5">
+                      <span>Intensity</span>
+                      <span className="font-mono tabular-nums text-[#A3E635]">{grainIntensity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={grainIntensity}
+                      onChange={(e) => setGrainIntensity(Number(e.target.value))}
+                      className="studio-range"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-0.5">
+                      <span>Size</span>
+                      <span className="font-mono tabular-nums text-[#A3E635]">{grainSize.toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={8}
+                      step={0.1}
+                      value={grainSize}
+                      onChange={(e) => setGrainSize(Number(e.target.value))}
+                      className="studio-range"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-0.5">
+                      <span>Density</span>
+                      <span className="font-mono tabular-nums text-[#A3E635]">{grainDensity}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={grainDensity}
+                      onChange={(e) => setGrainDensity(Number(e.target.value))}
+                      className="studio-range"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-0.5">
+                      <span>Softness</span>
+                      <span className="font-mono tabular-nums text-[#A3E635]">{grainSoftness}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={grainSoftness}
+                      onChange={(e) => setGrainSoftness(Number(e.target.value))}
+                      className="studio-range"
+                    />
+                  </div>
+                </div>
               </div>
             )}
-            {seedLayer?.blurConfig && (
-              <p className="text-[10px] text-[#7D8C7B]">
-                Current layer&apos;s Blur Studio stack will be included in this preset.
-              </p>
+            {seedBlurConfig && (
+              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[11px] text-[#CBD5C8]">
+                  Include Blur Stack ({seedBlurCount} pass{seedBlurCount > 1 ? 'es' : ''})
+                </span>
+                <input
+                  type="checkbox"
+                  checked={includeBlur}
+                  onChange={(e) => setIncludeBlur(e.target.checked)}
+                  className="accent-[#84CC16] cursor-pointer"
+                />
+              </label>
+            )}
+            {seedLayer?.fillGradient?.enabled && (
+              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                <span className="text-[11px] text-[#CBD5C8]">Include Gradient Fill</span>
+                <input
+                  type="checkbox"
+                  checked={includeGradient}
+                  onChange={(e) => setIncludeGradient(e.target.checked)}
+                  className="accent-[#84CC16] cursor-pointer"
+                />
+              </label>
             )}
           </div>
         </div>
@@ -432,11 +553,11 @@ export const CustomTextEffectModal: React.FC<CustomTextEffectModalProps> = ({
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
             onClick={handleSave}
             className="h-8 px-4 rounded-md bg-[#84CC16] hover:bg-[#A3E635] text-[#0A0D07] text-xs font-semibold cursor-pointer"
           >
-            Save Preset
+            {isAdmin ? 'Publish Preset' : 'Save Preset'}
           </button>
         </div>
       </div>

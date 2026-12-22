@@ -34,6 +34,11 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'rizaldyramadhan@gmail.com';
+    }
+
     function isValidCategory(category) {
       return category in [
         'Editorial & Poster',
@@ -64,6 +69,231 @@ service cloud.firestore {
         && canvas.presetId is string && canvas.presetId.size() <= 64
         && canvas.backgroundColor is string && canvas.backgroundColor.size() >= 4 && canvas.backgroundColor.size() <= 32
         && isValidGradient(canvas.backgroundGradient);
+    }
+
+    function isValidTextEffect3D(fx) {
+      return fx is map
+        && fx.keys().hasAll([
+          'enabled',
+          'depth',
+          'angle',
+          'extrudeColor',
+          'outerStrokeWidth',
+          'outerStrokeColor',
+          'hollow',
+          'neonEnabled',
+          'neonColor',
+          'neonBlur'
+        ])
+        && fx.keys().hasOnly([
+          'enabled',
+          'presetId',
+          'depth',
+          'angle',
+          'extrudeColor',
+          'extrudeEndColor',
+          'outerStrokeWidth',
+          'outerStrokeColor',
+          'hollow',
+          'neonEnabled',
+          'neonColor',
+          'neonBlur'
+        ])
+        && fx.enabled is bool
+        && (!('presetId' in fx) || (fx.presetId is string && fx.presetId.size() <= 32))
+        && (fx.depth is int || fx.depth is float) && fx.depth >= 0 && fx.depth <= 60
+        && (fx.angle is int || fx.angle is float) && fx.angle >= 0 && fx.angle <= 360
+        && fx.extrudeColor is string && fx.extrudeColor.size() >= 4 && fx.extrudeColor.size() <= 32
+        && (!('extrudeEndColor' in fx) || (fx.extrudeEndColor is string && fx.extrudeEndColor.size() <= 32))
+        && (fx.outerStrokeWidth is int || fx.outerStrokeWidth is float) && fx.outerStrokeWidth >= 0 && fx.outerStrokeWidth <= 32
+        && fx.outerStrokeColor is string && fx.outerStrokeColor.size() >= 4 && fx.outerStrokeColor.size() <= 32
+        && fx.hollow is bool
+        && fx.neonEnabled is bool
+        && fx.neonColor is string && fx.neonColor.size() >= 4 && fx.neonColor.size() <= 32
+        && (fx.neonBlur is int || fx.neonBlur is float) && fx.neonBlur >= 0 && fx.neonBlur <= 60;
+    }
+
+    function isValidGrainEffect(g) {
+      return g is map
+        && g.keys().hasAll(['enabled', 'intensity', 'size', 'density', 'seed', 'invert'])
+        && g.keys().hasOnly([
+          'enabled',
+          'mode',
+          'intensity',
+          'size',
+          'density',
+          'softness',
+          'seed',
+          'invert',
+          'duotoneEnabled',
+          'shadowColor',
+          'highlightColor'
+        ])
+        && g.enabled is bool
+        && (!('mode' in g) || (g.mode is string && g.mode in ['dissolve', 'soft', 'halftone']))
+        && (g.intensity is int || g.intensity is float) && g.intensity >= 0 && g.intensity <= 100
+        && (g.size is int || g.size is float) && g.size >= 0.1 && g.size <= 16
+        && (g.density is int || g.density is float) && g.density >= 0 && g.density <= 100
+        && (!('softness' in g) || ((g.softness is int || g.softness is float) && g.softness >= 0 && g.softness <= 100))
+        && (g.seed is int || g.seed is float)
+        && g.invert is bool
+        && (!('duotoneEnabled' in g) || g.duotoneEnabled is bool)
+        && (!('shadowColor' in g) || (g.shadowColor is string && g.shadowColor.size() <= 32))
+        && (!('highlightColor' in g) || (g.highlightColor is string && g.highlightColor.size() <= 32));
+    }
+
+    function isValidBlurConfigMap(b) {
+      return b is map
+        && b.keys().hasAll([
+          'mode',
+          'amount',
+          'angle',
+          'centerX',
+          'centerY',
+          'radialStyle',
+          'focusPos',
+          'focusWidth',
+          'feather',
+          'pins'
+        ])
+        && b.keys().hasOnly([
+          'mode',
+          'amount',
+          'angle',
+          'centerX',
+          'centerY',
+          'radialStyle',
+          'focusPos',
+          'focusWidth',
+          'feather',
+          'pins',
+          'stack'
+        ])
+        && b.mode is string && b.mode in ['none', 'gaussian', 'field', 'motion', 'radial', 'tilt-shift']
+        && (b.amount is int || b.amount is float) && b.amount >= 0 && b.amount <= 50
+        && (b.angle is int || b.angle is float) && b.angle >= -360 && b.angle <= 360
+        && (b.centerX is int || b.centerX is float)
+        && (b.centerY is int || b.centerY is float)
+        && b.radialStyle is string && b.radialStyle in ['zoom', 'spin']
+        && (b.focusPos is int || b.focusPos is float)
+        && (b.focusWidth is int || b.focusWidth is float)
+        && (b.feather is int || b.feather is float)
+        && b.pins is list && b.pins.size() <= 20
+        && (b.pins.size() == 0 || b.pins[0] is map)
+        && (!('stack' in b) || (b.stack is list && b.stack.size() <= 12 && (b.stack.size() == 0 || b.stack[0] is map)));
+    }
+
+    function isValidPublicTextPreset(data, presetId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'previewText',
+          'fontFamily',
+          'fontWeight',
+          'fill',
+          'stroke',
+          'strokeWidth',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'previewText',
+          'fontFamily',
+          'fontWeight',
+          'fill',
+          'fillGradient',
+          'stroke',
+          'strokeWidth',
+          'effect3d',
+          'shadowEnabled',
+          'shadowColor',
+          'shadowBlur',
+          'shadowOffsetX',
+          'shadowOffsetY',
+          'blurConfig',
+          'grainEffect',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == presetId
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.previewText is string && data.previewText.size() >= 1 && data.previewText.size() <= 24
+        && data.fontFamily is string && data.fontFamily.size() >= 1 && data.fontFamily.size() <= 80
+        && (data.fontWeight is int || data.fontWeight is float) && data.fontWeight >= 100 && data.fontWeight <= 900
+        && data.fill is string && data.fill.size() >= 4 && data.fill.size() <= 32
+        && (!('fillGradient' in data) || isValidGradient(data.fillGradient))
+        && data.stroke is string && data.stroke.size() >= 4 && data.stroke.size() <= 32
+        && (data.strokeWidth is int || data.strokeWidth is float) && data.strokeWidth >= 0 && data.strokeWidth <= 40
+        && (!('effect3d' in data) || isValidTextEffect3D(data.effect3d))
+        && (!('shadowEnabled' in data) || data.shadowEnabled is bool)
+        && (!('shadowColor' in data) || (data.shadowColor is string && data.shadowColor.size() <= 32))
+        && (!('shadowBlur' in data) || ((data.shadowBlur is int || data.shadowBlur is float) && data.shadowBlur >= 0 && data.shadowBlur <= 120))
+        && (!('shadowOffsetX' in data) || ((data.shadowOffsetX is int || data.shadowOffsetX is float) && data.shadowOffsetX >= -120 && data.shadowOffsetX <= 120))
+        && (!('shadowOffsetY' in data) || ((data.shadowOffsetY is int || data.shadowOffsetY is float) && data.shadowOffsetY >= -120 && data.shadowOffsetY <= 120))
+        && (!('blurConfig' in data) || isValidBlurConfigMap(data.blurConfig))
+        && (!('grainEffect' in data) || isValidGrainEffect(data.grainEffect))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicFontPairing(data, pairingId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'headingFont',
+          'headingWeight',
+          'bodyFont',
+          'bodyWeight',
+          'headingSample',
+          'bodySample',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'headingFont',
+          'headingWeight',
+          'headingItalic',
+          'bodyFont',
+          'bodyWeight',
+          'headingSample',
+          'bodySample',
+          'description',
+          'headingLetterSpacing',
+          'headingLineHeight',
+          'bodyLineHeight',
+          'headingTransform',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == pairingId
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.category is string && data.category in ['Editorial', 'Modern', 'Bold', 'Minimal', 'Playful']
+        && data.headingFont is string && data.headingFont.size() >= 1 && data.headingFont.size() <= 80
+        && (data.headingWeight is int || data.headingWeight is float) && data.headingWeight >= 100 && data.headingWeight <= 900
+        && (!('headingItalic' in data) || data.headingItalic is bool)
+        && data.bodyFont is string && data.bodyFont.size() >= 1 && data.bodyFont.size() <= 80
+        && (data.bodyWeight is int || data.bodyWeight is float) && data.bodyWeight >= 100 && data.bodyWeight <= 900
+        && data.headingSample is string && data.headingSample.size() >= 1 && data.headingSample.size() <= 60
+        && data.bodySample is string && data.bodySample.size() >= 1 && data.bodySample.size() <= 160
+        && (!('description' in data) || (data.description is string && data.description.size() <= 140))
+        && (!('headingLetterSpacing' in data) || ((data.headingLetterSpacing is int || data.headingLetterSpacing is float) && data.headingLetterSpacing >= -20 && data.headingLetterSpacing <= 40))
+        && (!('headingLineHeight' in data) || ((data.headingLineHeight is int || data.headingLineHeight is float) && data.headingLineHeight >= 0.7 && data.headingLineHeight <= 2.5))
+        && (!('bodyLineHeight' in data) || ((data.bodyLineHeight is int || data.bodyLineHeight is float) && data.bodyLineHeight >= 0.8 && data.bodyLineHeight <= 2.8))
+        && (!('headingTransform' in data) || (data.headingTransform is string && data.headingTransform in ['none', 'uppercase', 'lowercase']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidCustomTemplate(data, userId, templateId) {
@@ -265,6 +495,150 @@ service cloud.firestore {
         && (!('logoHeight' in data) || ((data.logoHeight is int || data.logoHeight is float) && data.logoHeight >= 0 && data.logoHeight <= 4096))
         && data.updatedAt is timestamp;
     }
+
+    // -----------------------------------------------------------------------
+    // PUBLIC ADMIN CATALOG (Read: Anyone incl. guests | Write: Verified Admin)
+    // -----------------------------------------------------------------------
+
+    match /publicTemplates/{templateId} {
+      allow get: if isValidId(templateId);
+      allow list: if existing().ownerId > '';
+      allow create: if isAdmin()
+        && isValidId(templateId)
+        && isValidCustomTemplate(incoming(), request.auth.uid, templateId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(templateId)
+        && isValidCustomTemplate(incoming(), request.auth.uid, templateId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'description',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(templateId);
+    }
+
+    match /publicElements/{elementId} {
+      allow get: if isValidId(elementId);
+      allow list: if existing().ownerId > '';
+      allow create: if isAdmin()
+        && isValidId(elementId)
+        && isValidSavedElement(incoming(), request.auth.uid, elementId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(elementId)
+        && isValidSavedElement(incoming(), request.auth.uid, elementId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(elementId);
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(elementId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/publicElements/$(elementId));
+        allow list: if isValidId(elementId)
+          && existing().ownerId > ''
+          && exists(/databases/$(database)/documents/publicElements/$(elementId));
+        allow create: if isAdmin()
+          && isValidId(elementId)
+          && isValidId(chunkId)
+          && isValidElementChunk(incoming(), request.auth.uid)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/publicElements/$(elementId))
+          && getAfter(/databases/$(database)/documents/publicElements/$(elementId)).data.ownerId == request.auth.uid;
+        allow update: if false;
+        allow delete: if isAdmin()
+          && isValidId(elementId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/publicElements/$(elementId));
+      }
+    }
+
+    match /publicTextPresets/{presetId} {
+      allow get: if isValidId(presetId);
+      allow list: if existing().ownerId > '';
+      allow create: if isAdmin()
+        && isValidId(presetId)
+        && isValidPublicTextPreset(incoming(), presetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(presetId)
+        && isValidPublicTextPreset(incoming(), presetId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'previewText',
+          'fontFamily',
+          'fontWeight',
+          'fill',
+          'fillGradient',
+          'stroke',
+          'strokeWidth',
+          'effect3d',
+          'shadowEnabled',
+          'shadowColor',
+          'shadowBlur',
+          'shadowOffsetX',
+          'shadowOffsetY',
+          'blurConfig',
+          'grainEffect',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(presetId);
+    }
+
+    match /publicFontPairings/{pairingId} {
+      allow get: if isValidId(pairingId);
+      allow list: if existing().ownerId > '';
+      allow create: if isAdmin()
+        && isValidId(pairingId)
+        && isValidPublicFontPairing(incoming(), pairingId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(pairingId)
+        && isValidPublicFontPairing(incoming(), pairingId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'headingFont',
+          'headingWeight',
+          'headingItalic',
+          'bodyFont',
+          'bodyWeight',
+          'headingSample',
+          'bodySample',
+          'description',
+          'headingLetterSpacing',
+          'headingLineHeight',
+          'bodyLineHeight',
+          'headingTransform',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(pairingId);
+    }
+
+    // -----------------------------------------------------------------------
+    // PRIVATE USER COLLECTIONS (Owner Only)
+    // -----------------------------------------------------------------------
 
     match /users/{userId}/templates/{templateId} {
       allow get: if isOwner(userId) && isValidId(userId) && isValidId(templateId);

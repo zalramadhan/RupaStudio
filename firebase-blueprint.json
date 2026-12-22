@@ -249,6 +249,85 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "brandName", "colors", "primaryFont", "secondaryFont", "logoSrc", "updatedAt"]
+    },
+    "PublicTextPreset": {
+      "title": "PublicTextPreset",
+      "description": "Admin-published reusable text effect preset readable by all users including guests. Contains no PII and uses native maps for style configs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "previewText": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "fontFamily": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fontWeight": { "type": "number" },
+        "fill": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "fillGradient": { "type": "object", "description": "Optional gradient fill map { enabled, from, to, angle }." },
+        "stroke": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "strokeWidth": { "type": "number" },
+        "effect3d": { "type": "object", "description": "Optional 3D text extrude/neon config map." },
+        "shadowEnabled": { "type": "boolean" },
+        "shadowColor": { "type": "string", "maxLength": 32 },
+        "shadowBlur": { "type": "number" },
+        "shadowOffsetX": { "type": "number" },
+        "shadowOffsetY": { "type": "number" },
+        "blurConfig": { "type": "object", "description": "Optional stacked blur configuration map." },
+        "grainEffect": { "type": "object", "description": "Optional grain/halftone/duotone configuration map." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "previewText",
+        "fontFamily",
+        "fontWeight",
+        "fill",
+        "stroke",
+        "strokeWidth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicFontPairing": {
+      "title": "PublicFontPairing",
+      "description": "Admin-published reusable heading and body font pairing preset readable by all users including guests.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["Editorial", "Modern", "Bold", "Minimal", "Playful"] },
+        "headingFont": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "headingWeight": { "type": "number" },
+        "headingItalic": { "type": "boolean" },
+        "bodyFont": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bodyWeight": { "type": "number" },
+        "headingSample": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bodySample": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 140 },
+        "headingLetterSpacing": { "type": "number" },
+        "headingLineHeight": { "type": "number" },
+        "bodyLineHeight": { "type": "number" },
+        "headingTransform": { "type": "string", "enum": ["none", "uppercase", "lowercase"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "headingFont",
+        "headingWeight",
+        "bodyFont",
+        "bodyWeight",
+        "headingSample",
+        "bodySample",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -279,6 +358,26 @@
     "/users/{userId}/brandKit/{kitId}": {
       "schema": { "$ref": "#/entities/BrandKitDoc" },
       "description": "Private Brand Kit document (default) belonging to userId."
+    },
+    "/publicTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/CustomTemplate" },
+      "description": "Global admin-published layout templates readable by all users including guests."
+    },
+    "/publicElements/{elementId}": {
+      "schema": { "$ref": "#/entities/SavedElementDoc" },
+      "description": "Global admin-published reusable image elements readable by all users including guests."
+    },
+    "/publicElements/{elementId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ElementChunkDoc" },
+      "description": "Ordered base64 data URL chunks for a public admin-published element."
+    },
+    "/publicTextPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/PublicTextPreset" },
+      "description": "Global admin-published custom text effect presets readable by all users including guests."
+    },
+    "/publicFontPairings/{pairingId}": {
+      "schema": { "$ref": "#/entities/PublicFontPairing" },
+      "description": "Global admin-published custom font pairing presets readable by all users including guests."
     }
   }
 }

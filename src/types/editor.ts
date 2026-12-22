@@ -186,6 +186,8 @@ export interface CustomTextEffectPreset {
   shadowOffsetY?: number;
   blurConfig?: ImageBlurConfig;
   grainEffect?: GrainEffect;
+  isGlobal?: boolean;
+  source?: 'cloud' | 'local' | 'global';
 }
 
 export interface SavedTextStyle {
@@ -229,7 +231,8 @@ export interface SavedElement {
   naturalWidth: number;
   naturalHeight: number;
   createdAt: number;
-  source?: 'cloud' | 'local';
+  source?: 'cloud' | 'local' | 'global';
+  isGlobal?: boolean;
 }
 
 export type PhotoFilterPresetId =
@@ -307,6 +310,16 @@ export interface ImageLayer extends BaseLayer {
   filterPreset?: PhotoFilterPresetId;
 }
 
+export interface FrostedGlassConfig {
+  enabled: boolean;
+  /** Backdrop blur radius in px (0–40) */
+  blur: number;
+  /** Translucent tint fill opacity percentage (0–100) */
+  tintOpacity: number;
+  /** Luminous specular edge border & sheen intensity (0–100) */
+  borderGlow: number;
+}
+
 export interface ShapeLayer extends BaseLayer {
   type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
   iconId?: string;
@@ -316,6 +329,7 @@ export interface ShapeLayer extends BaseLayer {
   strokeWidth: number;
   cornerRadius: number;
   grainEffect?: GrainEffect;
+  frostedGlass?: FrostedGlassConfig;
 }
 
 export type CanvasLayer = TextLayer | ImageLayer | ShapeLayer;
@@ -407,7 +421,8 @@ export interface TextTemplate {
   fonts: string[];
   layers: TextTemplateLayerSpec[];
   isCustom?: boolean;
-  source?: 'cloud' | 'local';
+  isGlobal?: boolean;
+  source?: 'cloud' | 'local' | 'global';
   createdAt?: number;
 }
 
