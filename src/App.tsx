@@ -488,6 +488,8 @@ export default function App() {
 
   const stageHandleRef = useRef<CanvasStageHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImageTargetIdRef = useRef<string | null>(null);
   const elementInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeSlideIndex = useMemo(() => {
@@ -2921,6 +2923,38 @@ export default function App() {
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
 
+  const handleTriggerReplaceImage = useCallback((layerId: string) => {
+    replaceImageTargetIdRef.current = layerId;
+    replaceImageInputRef.current?.click();
+  }, []);
+
+  const handleReplaceImageFile = useCallback(
+    async (file: File) => {
+      const targetId = replaceImageTargetIdRef.current;
+      replaceImageTargetIdRef.current = null;
+      if (!targetId) return;
+      try {
+        setUploadingPhoto(true);
+        const prepared = await compressImageFile(file);
+        const existing = layersRef.current.find((l) => l.id === targetId && l.type === 'image');
+        if (!existing) return;
+        handleCommitLayerUpdate(targetId, {
+          src: prepared.dataUrl,
+          naturalWidth: prepared.naturalWidth,
+          naturalHeight: prepared.naturalHeight,
+          name: file.name.replace(/\.[^/.]+$/, '') || existing.name,
+        });
+        showToast('Photo replaced (edits preserved).');
+      } catch (err) {
+        showToast((err as Error).message || 'Failed to replace photo.', 'error');
+      } finally {
+        setUploadingPhoto(false);
+        if (replaceImageInputRef.current) replaceImageInputRef.current.value = '';
+      }
+    },
+    [handleCommitLayerUpdate, showToast]
+  );
+
   // Upload JPG/PNG/WebP reusable elements to cloud (when signed in) + local IndexedDB cache
   const handleUploadElementFiles = useCallback(
     async (files: FileList | File[]) => {
@@ -3743,6 +3777,16 @@ export default function App() {
           if (e.target.files) handleUploadElementFiles(e.target.files);
         }}
       />
+      <input
+        ref={replaceImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleReplaceImageFile(f);
+        }}
+      />
 
       {/* TOP STUDIO BAR (Super Clean) */}
       <header className="h-[52px] lg:h-14 shrink-0 px-3 lg:px-4 border-b border-[#242C24] bg-[#101310] flex items-center justify-between gap-2 lg:gap-4 z-30">
@@ -4284,6 +4328,7 @@ export default function App() {
             onSendToBack={handleSendToBack}
             onFitImageToCanvas={handleFitImageToCanvas}
             onSetImageAsBackground={handleSetImageAsBackground}
+            onReplaceImage={handleTriggerReplaceImage}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -4468,6 +4513,7 @@ export default function App() {
                   onSendToBack={handleSendToBack}
                   onFitImageToCanvas={handleFitImageToCanvas}
                   onSetImageAsBackground={handleSetImageAsBackground}
+            onReplaceImage={handleTriggerReplaceImage}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}

@@ -55,6 +55,9 @@ import {
   Eye,
   EyeOff,
   Wallpaper,
+  Link2,
+  Unlink2,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -70,8 +73,10 @@ import type {
   ImageBlurConfig,
   ImageFrameShape,
   ImageLayer,
+  LineEndpointCap,
   SavedTextStyle,
   ShapeLayer,
+  StrokeStyle,
   TextEffect3D,
   TextLayer,
 } from '../types/editor';
@@ -120,6 +125,7 @@ interface RightInspectorProps {
   onSendToBack: (id: string) => void;
   onFitImageToCanvas: (id: string) => void;
   onSetImageAsBackground?: (id: string) => void;
+  onReplaceImage?: (id: string) => void;
   onBatchOpacity: (opacity: number) => void;
   onSaveCustomSwatch: (hex: string) => void;
   onGroupSelected: () => void;
@@ -296,29 +302,76 @@ const GradientFillEditor: React.FC<{
   solidValue: string;
   gradient?: GradientFill;
   brandColors?: string[];
+  allowNone?: boolean;
   onSaveSwatch?: (hex: string) => void;
   onSolidChange: (hex: string) => void;
   onGradientChange: (next: GradientFill) => void;
+  onNoneChange?: () => void;
+  onRestoreSolid?: (hex: string) => void;
 }> = ({
   solidLabel,
   solidValue,
   gradient,
   brandColors,
+  allowNone = false,
   onSaveSwatch,
   onSolidChange,
   onGradientChange,
+  onNoneChange,
+  onRestoreSolid,
 }) => {
   const g = gradient || DEFAULT_GRADIENT;
+  const isNone = Boolean(allowNone && !g.enabled && solidValue === 'transparent');
+  const lastSolidRef = React.useRef<string>(
+    solidValue && solidValue !== 'transparent' ? solidValue : '#F3F6F1'
+  );
+  React.useEffect(() => {
+    if (solidValue && solidValue !== 'transparent' && solidValue.startsWith('#')) {
+      lastSolidRef.current = solidValue;
+    }
+  }, [solidValue]);
+
+  const handleSelectSolid = () => {
+    if (isNone && onRestoreSolid) {
+      onRestoreSolid(lastSolidRef.current || '#F3F6F1');
+    } else if (isNone) {
+      onGradientChange({ ...g, enabled: false });
+      onSolidChange(lastSolidRef.current || '#F3F6F1');
+    } else {
+      onGradientChange({ ...g, enabled: false });
+    }
+  };
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-[#98A695]">{solidLabel}</span>
-        <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-[#98A695] truncate">{solidLabel}</span>
+        <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#090B09] border border-[#242C24] shrink-0">
+          {allowNone && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onNoneChange) {
+                  onNoneChange();
+                } else {
+                  onGradientChange({ ...g, enabled: false });
+                  onSolidChange('transparent');
+                }
+              }}
+              className={`px-2 py-0.5 text-[10px] rounded transition-colors cursor-pointer ${
+                isNone
+                  ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                  : 'text-[#637061] hover:text-[#CBD5C8]'
+              }`}
+            >
+              None
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => onGradientChange({ ...g, enabled: false })}
+            onClick={handleSelectSolid}
             className={`px-2 py-0.5 text-[10px] rounded transition-colors cursor-pointer ${
-              !g.enabled
+              !g.enabled && !isNone
                 ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
                 : 'text-[#637061] hover:text-[#CBD5C8]'
             }`}
@@ -339,7 +392,24 @@ const GradientFillEditor: React.FC<{
         </div>
       </div>
 
-      {!g.enabled ? (
+      {isNone ? (
+        <div className="rounded-md bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-5 h-5 rounded border border-[#313B31] checkerboard-bg shrink-0" />
+            <div className="min-w-0">
+              <div className="text-[11px] font-medium text-[#E3E9E0]">No Fill</div>
+              <div className="text-[9.5px] text-[#637061] truncate">Transparent interior</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSelectSolid}
+            className="h-6 px-2 rounded bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[10px] font-medium text-[#A3E635] shrink-0 cursor-pointer"
+          >
+            Restore
+          </button>
+        </div>
+      ) : !g.enabled ? (
         <ColorField
           label="Color"
           value={solidValue}
@@ -423,10 +493,88 @@ const DropShadowEditor: React.FC<{
   const offsetY = layer.shadowOffsetY ?? 8;
   const opacity = layer.shadowOpacity ?? 0.55;
 
+  const accentGlow =
+    (layer.type === 'text' || layer.type === 'rect' || layer.type === 'circle' || layer.type === 'star' || layer.type === 'badge' || layer.type === 'arrow' || layer.type === 'icon' || layer.type === 'line') &&
+    layer.fill &&
+    layer.fill !== 'transparent' &&
+    layer.fill.startsWith('#') &&
+    layer.fill.toLowerCase() !== '#000000' &&
+    layer.fill.toLowerCase() !== '#090b09'
+      ? layer.fill
+      : '#84CC16';
+
+  const shadowPresets: Array<{
+    id: string;
+    label: string;
+    patch: Partial<CanvasLayer>;
+  }> = [
+    { id: 'off', label: 'Off', patch: { shadowEnabled: false } },
+    {
+      id: 'soft',
+      label: 'Soft',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 22,
+        shadowOffsetX: 0,
+        shadowOffsetY: 10,
+        shadowOpacity: 0.45,
+      },
+    },
+    {
+      id: 'lift',
+      label: 'Lift',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 38,
+        shadowOffsetX: 0,
+        shadowOffsetY: 20,
+        shadowOpacity: 0.58,
+      },
+    },
+    {
+      id: 'hard',
+      label: 'Hard',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 0,
+        shadowOffsetX: 6,
+        shadowOffsetY: 6,
+        shadowOpacity: 0.95,
+      },
+    },
+    {
+      id: 'glow',
+      label: 'Glow',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: accentGlow,
+        shadowBlur: 24,
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
+        shadowOpacity: 0.85,
+      },
+    },
+    {
+      id: 'neon',
+      label: 'Neon',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: accentGlow,
+        shadowBlur: 40,
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
+        shadowOpacity: 1,
+      },
+    },
+  ];
+
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-[#98A695]">Drop Shadow</span>
+        <span className="text-[11px] font-medium text-[#98A695]">Drop Shadow &amp; Glow</span>
         <input
           type="checkbox"
           checked={enabled}
@@ -442,6 +590,33 @@ const DropShadowEditor: React.FC<{
           }
           className="accent-[#84CC16] cursor-pointer"
         />
+      </div>
+
+      <div className="grid grid-cols-6 gap-1">
+        {shadowPresets.map((p) => {
+          const isActive =
+            p.id === 'off'
+              ? !enabled
+              : enabled &&
+                p.patch.shadowBlur === blur &&
+                p.patch.shadowOffsetX === offsetX &&
+                p.patch.shadowOffsetY === offsetY;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onUpdate(p.patch)}
+              className={`h-6 rounded border text-[9.5px] font-medium transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+              }`}
+              title={`Apply ${p.label} preset`}
+            >
+              {p.label}
+            </button>
+          );
+        })}
       </div>
 
       {enabled && (
@@ -1307,7 +1482,7 @@ const ColorField: React.FC<{
               className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
             />
             <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">
-              {value.slice(0, 7)}
+              {value === 'transparent' ? 'NONE' : value.slice(0, 7)}
             </span>
           </label>
         </div>
@@ -1425,6 +1600,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSendToBack,
   onFitImageToCanvas,
   onSetImageAsBackground,
+  onReplaceImage,
   onBatchOpacity,
   onSaveCustomSwatch,
   onGroupSelected,
@@ -2988,6 +3164,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 Set as Background
               </button>
             )}
+            {onReplaceImage && (
+              <button
+                type="button"
+                onClick={() => onReplaceImage(layer.id)}
+                className="col-span-3 h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/50 text-[11px] font-medium text-[#E3E9E0] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Swap image file while keeping all filters, mask shape, crop, blend mode, and position"
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-[#A3E635]" />
+                Replace Photo (keep edits)
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onUpdateLayer(layer.id, { flipX: !layer.flipX })}
@@ -3404,7 +3591,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           open={Boolean(openSections.shapeFill)}
           onToggle={() => toggleSection('shapeFill')}
           summary={
-            layer.fillGradient?.enabled ? 'Grad' : layer.fill.toUpperCase()
+            layer.fillGradient?.enabled
+              ? 'Grad'
+              : layer.fill === 'transparent'
+                ? 'None'
+                : layer.fill.toUpperCase()
           }
         >
           <GradientFillEditor
@@ -3412,21 +3603,149 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             solidValue={layer.fill}
             gradient={layer.fillGradient}
             brandColors={brandKit.colors}
+            allowNone
             onSaveSwatch={onSaveCustomSwatch}
             onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
             onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+            onNoneChange={() => {
+              const disabledGrad: GradientFill = {
+                ...(layer.fillGradient || DEFAULT_GRADIENT),
+                enabled: false,
+              };
+              const needsAutoOutline = layer.type !== 'line' && layer.strokeWidth <= 0;
+              const fallbackOutline =
+                layer.stroke && layer.stroke !== 'transparent'
+                  ? layer.stroke
+                  : layer.fill && layer.fill !== 'transparent'
+                    ? layer.fill
+                    : '#F3F6F1';
+              onUpdateLayer(layer.id, {
+                fill: 'transparent',
+                fillGradient: disabledGrad,
+                ...(needsAutoOutline
+                  ? { strokeWidth: 2, stroke: fallbackOutline }
+                  : {}),
+              });
+            }}
+            onRestoreSolid={(hex) =>
+              onUpdateLayer(layer.id, {
+                fill: hex,
+                fillGradient: {
+                  ...(layer.fillGradient || DEFAULT_GRADIENT),
+                  enabled: false,
+                },
+              })
+            }
           />
+          {layer.fill === 'transparent' && !layer.fillGradient?.enabled && layer.type !== 'line' && (
+            <p className="text-[10px] text-[#637061] leading-snug pt-0.5">
+              {layer.strokeWidth > 0
+                ? 'Outline active so this shape stays visible on canvas.'
+                : 'Add a border width below to outline this hollow shape.'}
+            </p>
+          )}
         </InspectorAccordion>
 
-        {layer.type !== 'line' && (
+        {layer.type === 'line' ? (
+          <InspectorAccordion
+            title="Line Style & Arrows"
+            icon={<Move className="w-3.5 h-3.5" />}
+            open={Boolean(openSections.shapeBorder)}
+            onToggle={() => toggleSection('shapeBorder')}
+            active={
+              (layer.strokeStyle && layer.strokeStyle !== 'solid') ||
+              (layer.lineStartCap && layer.lineStartCap !== 'none') ||
+              (layer.lineEndCap && layer.lineEndCap !== 'none')
+            }
+            summary={
+              layer.strokeStyle && layer.strokeStyle !== 'solid'
+                ? layer.strokeStyle[0].toUpperCase() + layer.strokeStyle.slice(1)
+                : layer.lineEndCap && layer.lineEndCap !== 'none'
+                  ? layer.lineEndCap[0].toUpperCase() + layer.lineEndCap.slice(1)
+                  : 'Solid'
+            }
+          >
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <span className="text-[10px] text-[#637061]">Stroke Pattern</span>
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                  {(['solid', 'dashed', 'dotted'] as StrokeStyle[]).map((st) => {
+                    const active = (layer.strokeStyle || 'solid') === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onUpdateLayer(layer.id, { strokeStyle: st })}
+                        className={`h-6 rounded text-[10px] font-medium capitalize transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                            : 'text-[#98A695] hover:text-[#F3F6F1]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10px] text-[#637061] block">Start Cap</span>
+                  <select
+                    value={layer.lineStartCap || 'none'}
+                    onChange={(e) =>
+                      onUpdateLayer(layer.id, { lineStartCap: e.target.value as LineEndpointCap })
+                    }
+                    className="w-full h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] text-[11px] text-[#F3F6F1] outline-none focus:border-[#84CC16] cursor-pointer"
+                  >
+                    <option value="none" className="bg-[#131713]">None</option>
+                    <option value="arrow" className="bg-[#131713]">Arrow</option>
+                    <option value="dot" className="bg-[#131713]">Dot</option>
+                    <option value="bar" className="bg-[#131713]">Bar</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-[#637061] block">End Cap</span>
+                  <select
+                    value={layer.lineEndCap || 'none'}
+                    onChange={(e) =>
+                      onUpdateLayer(layer.id, { lineEndCap: e.target.value as LineEndpointCap })
+                    }
+                    className="w-full h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] text-[11px] text-[#F3F6F1] outline-none focus:border-[#84CC16] cursor-pointer"
+                  >
+                    <option value="none" className="bg-[#131713]">None</option>
+                    <option value="arrow" className="bg-[#131713]">Arrow</option>
+                    <option value="dot" className="bg-[#131713]">Dot</option>
+                    <option value="bar" className="bg-[#131713]">Bar</option>
+                  </select>
+                </label>
+              </div>
+              <NumberField
+                label="Thickness"
+                value={Math.max(2, Math.round(layer.height))}
+                min={2}
+                max={48}
+                onChange={(v) => onUpdateLayer(layer.id, { height: Math.max(2, Math.min(48, v)) })}
+              />
+            </div>
+          </InspectorAccordion>
+        ) : (
           <InspectorAccordion
             title="Border & Corners"
             icon={<Square className="w-3.5 h-3.5" />}
             open={Boolean(openSections.shapeBorder)}
             onToggle={() => toggleSection('shapeBorder')}
-            active={layer.strokeWidth > 0 || (layer.type === 'rect' && layer.cornerRadius > 0)}
+            active={
+              layer.strokeWidth > 0 ||
+              (layer.type === 'rect' &&
+                (layer.cornerRadius > 0 || Boolean(layer.cornerRadii?.some((r) => r > 0))))
+            }
             summary={
-              layer.strokeWidth > 0 ? `${Math.round(layer.strokeWidth)}px` : `${Math.round(layer.cornerRadius)}r`
+              layer.strokeWidth > 0
+                ? `${Math.round(layer.strokeWidth)}px${layer.strokeStyle && layer.strokeStyle !== 'solid' ? ` · ${layer.strokeStyle}` : ''}`
+                : layer.cornerRadii
+                  ? 'Custom'
+                  : `${Math.round(layer.cornerRadius)}r`
             }
           >
             <div className="grid grid-cols-2 gap-2">
@@ -3443,25 +3762,105 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 }
               />
               {layer.type === 'rect' && (
-                <NumberField
-                  label="Radius"
-                  value={layer.cornerRadius}
-                  min={0}
-                  max={200}
-                  onChange={(v) => onUpdateLayer(layer.id, { cornerRadius: Math.max(0, v) })}
-                />
+                <div className="flex items-end gap-1">
+                  <div className="flex-1 min-w-0">
+                    <NumberField
+                      label="Radius"
+                      value={layer.cornerRadii ? layer.cornerRadii[0] : layer.cornerRadius}
+                      min={0}
+                      max={200}
+                      onChange={(v) => {
+                        const r = Math.max(0, v);
+                        onUpdateLayer(layer.id, { cornerRadius: r, cornerRadii: undefined });
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (layer.cornerRadii) {
+                        onUpdateLayer(layer.id, {
+                          cornerRadius: layer.cornerRadii[0],
+                          cornerRadii: undefined,
+                        });
+                      } else {
+                        const r = Math.max(0, Math.round(layer.cornerRadius));
+                        onUpdateLayer(layer.id, { cornerRadii: [r, r, r, r] });
+                      }
+                    }}
+                    className={`h-8 w-8 shrink-0 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                      layer.cornerRadii
+                        ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                    title={layer.cornerRadii ? 'Link all corners' : 'Customize each corner radius'}
+                    aria-label={layer.cornerRadii ? 'Link corners' : 'Unlink corners'}
+                  >
+                    {layer.cornerRadii ? (
+                      <Unlink2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               )}
             </div>
+            {layer.type === 'rect' && layer.cornerRadii && (
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                {(
+                  [
+                    ['TL', 0],
+                    ['TR', 1],
+                    ['BL', 3],
+                    ['BR', 2],
+                  ] as const
+                ).map(([lbl, idx]) => (
+                  <NumberField
+                    key={lbl}
+                    label={lbl}
+                    value={layer.cornerRadii![idx]}
+                    min={0}
+                    max={200}
+                    onChange={(v) => {
+                      const next: [number, number, number, number] = [...layer.cornerRadii!];
+                      next[idx] = Math.max(0, v);
+                      onUpdateLayer(layer.id, { cornerRadii: next });
+                    }}
+                  />
+                ))}
+              </div>
+            )}
             {layer.strokeWidth > 0 && (
-              <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                <span className="text-[11px] text-[#98A695]">Border Color</span>
-                <input
-                  type="color"
-                  value={layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke}
-                  onChange={(e) => onUpdateLayer(layer.id, { stroke: e.target.value })}
-                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                />
-              </label>
+              <div className="space-y-2 pt-0.5">
+                <div className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#090B09] border border-[#242C24]">
+                  {(['solid', 'dashed', 'dotted'] as StrokeStyle[]).map((st) => {
+                    const active = (layer.strokeStyle || 'solid') === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onUpdateLayer(layer.id, { strokeStyle: st })}
+                        className={`h-6 rounded text-[10px] font-medium capitalize transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                            : 'text-[#98A695] hover:text-[#F3F6F1]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                  <span className="text-[11px] text-[#98A695]">Border Color</span>
+                  <input
+                    type="color"
+                    value={layer.stroke === 'transparent' ? '#FFFFFF' : layer.stroke}
+                    onChange={(e) => onUpdateLayer(layer.id, { stroke: e.target.value })}
+                    className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                  />
+                </label>
+              </div>
             )}
           </InspectorAccordion>
         )}
@@ -3654,9 +4053,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   : selectedLayer.type === 'icon'
                     ? 'Icon Properties'
                     : 'Shape Properties'
-              : inspectorTab === 'layers'
-                ? 'Layers'
-                : 'Canvas Settings'}
+              : 'Layers & Canvas'}
         </h2>
         <div className="flex items-center gap-1">
           {(isMulti || selectedLayer) && onOpenLayers && (
@@ -3761,70 +4158,52 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         {isMulti ? (
           renderMultiSettings()
         ) : !selectedLayer ? (
-          <div className="space-y-3">
-            {onInspectorTabChange && (
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[#090B09] border border-[#242C24]">
-                <button
-                  type="button"
-                  onClick={() => onInspectorTabChange('canvas')}
-                  className={`h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                    inspectorTab === 'canvas'
-                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                      : 'text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  Canvas
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onInspectorTabChange('layers')}
-                  className={`h-7 rounded-md text-[11px] font-medium transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                    inspectorTab === 'layers'
-                      ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
-                      : 'text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  <Layers className="w-3 h-3" />
-                  <span>Layers</span>
-                  <span
-                    className={`font-mono text-[9px] px-1 rounded ${
-                      inspectorTab === 'layers'
-                        ? 'bg-[#0A0D07]/15 text-[#0A0D07]'
-                        : 'bg-[#1A1F1A] text-[#637061]'
-                    }`}
-                  >
-                    {allLayers.length}
-                  </span>
-                </button>
+          <div className="space-y-4">
+            {onSelectLayer &&
+              onToggleVisibility &&
+              onToggleLock &&
+              onMoveLayer &&
+              onReorderLayer &&
+              onRenameLayer &&
+              onDuplicateLayerById &&
+              onDeleteLayerById && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#CBD5C8]">
+                      <Layers className="w-3.5 h-3.5 text-[#A3E635]" />
+                      Layers
+                    </span>
+                    <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded bg-[#1A1F1A] border border-[#242C24] text-[#98A695]">
+                      {allLayers.length}
+                    </span>
+                  </div>
+                  <div className="max-h-[42vh] overflow-y-auto studio-scroll pr-1">
+                    <LayerStackPanel
+                      layers={allLayers}
+                      selectedLayerIds={selectedLayerIds}
+                      compact={mobileMode}
+                      onSelectLayer={onSelectLayer}
+                      onToggleVisibility={onToggleVisibility}
+                      onToggleLock={onToggleLock}
+                      onMoveLayer={onMoveLayer}
+                      onReorderLayer={onReorderLayer}
+                      onRenameLayer={onRenameLayer}
+                      onDuplicateLayer={onDuplicateLayerById}
+                      onDeleteLayer={onDeleteLayerById}
+                      onGroupSelected={onGroupSelected}
+                      onUngroupSelected={onUngroupSelected}
+                    />
+                  </div>
+                </div>
+              )}
+
+            <div className="pt-3.5 border-t border-[#242C24] space-y-3">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#CBD5C8]">
+                <Palette className="w-3.5 h-3.5 text-[#A3E635]" />
+                Canvas
               </div>
-            )}
-            {inspectorTab === 'layers' &&
-            onSelectLayer &&
-            onToggleVisibility &&
-            onToggleLock &&
-            onMoveLayer &&
-            onReorderLayer &&
-            onRenameLayer &&
-            onDuplicateLayerById &&
-            onDeleteLayerById ? (
-              <LayerStackPanel
-                layers={allLayers}
-                selectedLayerIds={selectedLayerIds}
-                compact={mobileMode}
-                onSelectLayer={onSelectLayer}
-                onToggleVisibility={onToggleVisibility}
-                onToggleLock={onToggleLock}
-                onMoveLayer={onMoveLayer}
-                onReorderLayer={onReorderLayer}
-                onRenameLayer={onRenameLayer}
-                onDuplicateLayer={onDuplicateLayerById}
-                onDeleteLayer={onDeleteLayerById}
-                onGroupSelected={onGroupSelected}
-                onUngroupSelected={onUngroupSelected}
-              />
-            ) : (
-              renderCanvasSettings()
-            )}
+              {renderCanvasSettings()}
+            </div>
           </div>
         ) : (
           <>

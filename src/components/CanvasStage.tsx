@@ -1634,6 +1634,56 @@ interface ShapeNodeProps {
   backdropTick?: number;
 }
 
+function getStrokeDashArray(
+  style: ShapeLayer['strokeStyle'],
+  strokeWidth: number
+): number[] {
+  const w = Math.max(1, strokeWidth || 2);
+  if (style === 'dashed') return [Math.max(8, w * 3), Math.max(5, w * 1.8)];
+  if (style === 'dotted') return [Math.max(1, w * 0.4), Math.max(6, w * 2.2)];
+  return [];
+}
+
+function drawLineEndpointCap(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: -1 | 1,
+  cap: ShapeLayer['lineStartCap'],
+  thickness: number,
+  color: string
+) {
+  if (!cap || cap === 'none') return;
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.setLineDash([]);
+  if (cap === 'arrow') {
+    const size = Math.max(8, thickness * 2.8);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - dir * size, y - size * 0.56);
+    ctx.lineTo(x - dir * size * 0.72, y);
+    ctx.lineTo(x - dir * size, y + size * 0.56);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cap === 'dot') {
+    const r = Math.max(3.5, thickness * 1.15);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (cap === 'bar') {
+    const halfH = Math.max(6, thickness * 1.7);
+    ctx.lineWidth = Math.max(2, thickness * 0.85);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y - halfH);
+    ctx.lineTo(x, y + halfH);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function renderShapeGrainCanvas(layer: ShapeLayer): {
   canvas: HTMLCanvasElement;
   pad: number;
@@ -1673,34 +1723,53 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
     return layer.fill;
   };
   const fillStyle = makeFill();
+  const isNoFill = !layer.fillGradient?.enabled && (!layer.fill || layer.fill === 'transparent');
   const hasStroke = layer.strokeWidth > 0 && layer.stroke && layer.stroke !== 'transparent';
+  const strokeDash = getStrokeDashArray(layer.strokeStyle, layer.strokeWidth);
   ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+  ctx.lineCap = layer.strokeStyle === 'dotted' ? 'round' : 'butt';
 
-  const drawRoundedRect = (rw: number, rh: number, rr: number) => {
-    const r = Math.max(0, Math.min(rr, rw / 2, rh / 2));
+  const drawRoundedRect = (
+    rw: number,
+    rh: number,
+    rr: number,
+    radii?: [number, number, number, number]
+  ) => {
+    const maxR = Math.min(rw / 2, rh / 2);
+    const tl = Math.max(0, Math.min(radii ? radii[0] : rr, maxR));
+    const tr = Math.max(0, Math.min(radii ? radii[1] : rr, maxR));
+    const br = Math.max(0, Math.min(radii ? radii[2] : rr, maxR));
+    const bl = Math.max(0, Math.min(radii ? radii[3] : rr, maxR));
     ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.lineTo(rw - r, 0);
-    ctx.quadraticCurveTo(rw, 0, rw, r);
-    ctx.lineTo(rw, rh - r);
-    ctx.quadraticCurveTo(rw, rh, rw - r, rh);
-    ctx.lineTo(r, rh);
-    ctx.quadraticCurveTo(0, rh, 0, rh - r);
-    ctx.lineTo(0, r);
-    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.moveTo(tl, 0);
+    ctx.lineTo(rw - tr, 0);
+    ctx.quadraticCurveTo(rw, 0, rw, tr);
+    ctx.lineTo(rw, rh - br);
+    ctx.quadraticCurveTo(rw, rh, rw - br, rh);
+    ctx.lineTo(bl, rh);
+    ctx.quadraticCurveTo(0, rh, 0, rh - bl);
+    ctx.lineTo(0, bl);
+    ctx.quadraticCurveTo(0, 0, tl, 0);
     ctx.closePath();
+  };
+
+  const applyStroke = (width: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(strokeDash);
+    ctx.stroke();
+    ctx.setLineDash([]);
   };
 
   if (layer.type === 'circle') {
     ctx.beginPath();
     ctx.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
+    if (!isNoFill) {
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
     if (hasStroke) {
-      ctx.strokeStyle = layer.stroke;
-      ctx.lineWidth = layer.strokeWidth;
-      ctx.stroke();
+      applyStroke(layer.strokeWidth, layer.stroke);
     }
   } else if (layer.type === 'arrow') {
     const shaftTop = h * 0.3;
@@ -1715,12 +1784,12 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
     ctx.lineTo(headStart, shaftBottom);
     ctx.lineTo(0, shaftBottom);
     ctx.closePath();
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
+    if (!isNoFill) {
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
     if (hasStroke) {
-      ctx.strokeStyle = layer.stroke;
-      ctx.lineWidth = layer.strokeWidth;
-      ctx.stroke();
+      applyStroke(layer.strokeWidth, layer.stroke);
     }
   } else if (layer.type === 'star') {
     const cx = w / 2;
@@ -1737,12 +1806,12 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
+    if (!isNoFill) {
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
     if (hasStroke) {
-      ctx.strokeStyle = layer.stroke;
-      ctx.lineWidth = layer.strokeWidth;
-      ctx.stroke();
+      applyStroke(layer.strokeWidth, layer.stroke);
     }
   } else if (layer.type === 'badge') {
     const cx = w / 2;
@@ -1759,12 +1828,12 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
       else ctx.lineTo(px, py);
     }
     ctx.closePath();
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
+    if (!isNoFill) {
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
     if (hasStroke) {
-      ctx.strokeStyle = layer.stroke;
-      ctx.lineWidth = layer.strokeWidth;
-      ctx.stroke();
+      applyStroke(layer.strokeWidth, layer.stroke);
     }
   } else if (layer.type === 'icon') {
     const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
@@ -1776,7 +1845,13 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
       def.paths.forEach((p) => {
         const path = new Path2D(p.d);
         if (p.mode === 'stroke') {
-          ctx.strokeStyle = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
+          ctx.strokeStyle = layer.fillGradient?.enabled
+            ? layer.fillGradient.from
+            : isNoFill
+              ? hasStroke
+                ? layer.stroke
+                : 'transparent'
+              : layer.fill;
           ctx.lineWidth = p.strokeOnlyWidth ?? 2;
           ctx.lineCap = (p.strokeLinecap ?? 'round') as CanvasLineCap;
           ctx.lineJoin = (p.strokeLinejoin ?? 'round') as CanvasLineJoin;
@@ -1784,8 +1859,10 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
         } else {
           ctx.save();
           ctx.globalAlpha = p.fillOpacity ?? 1;
-          ctx.fillStyle = fillStyle;
-          ctx.fill(path);
+          if (!isNoFill) {
+            ctx.fillStyle = fillStyle;
+            ctx.fill(path);
+          }
           if (hasStroke) {
             ctx.strokeStyle = layer.stroke;
             ctx.lineWidth = layer.strokeWidth / avgScale;
@@ -1794,19 +1871,59 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
           ctx.restore();
         }
       });
-    } else {
+    } else if (!isNoFill) {
       drawRoundedRect(24, 24, 4);
       ctx.fillStyle = fillStyle;
       ctx.fill();
     }
+  } else if (layer.type === 'line') {
+    const thick = Math.max(2, h);
+    const hasCustomLine =
+      (layer.strokeStyle && layer.strokeStyle !== 'solid') ||
+      (layer.lineStartCap && layer.lineStartCap !== 'none') ||
+      (layer.lineEndCap && layer.lineEndCap !== 'none');
+    if (hasCustomLine) {
+      if (!isNoFill) {
+        const lineDash = getStrokeDashArray(layer.strokeStyle, thick);
+        const capOffset = Math.max(6, thick * 2);
+        const x1 = layer.lineStartCap === 'arrow' ? Math.min(w / 2, capOffset * 0.7) : 0;
+        const x2 = layer.lineEndCap === 'arrow' ? Math.max(w / 2, w - capOffset * 0.7) : w;
+        ctx.strokeStyle = fillStyle;
+        ctx.lineWidth = thick;
+        ctx.lineCap = layer.strokeStyle === 'dotted' ? 'round' : 'butt';
+        ctx.setLineDash(lineDash);
+        ctx.beginPath();
+        ctx.moveTo(x1, h / 2);
+        ctx.lineTo(x2, h / 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const capColor = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
+        drawLineEndpointCap(ctx, 0, h / 2, -1, layer.lineStartCap, thick, capColor);
+        drawLineEndpointCap(
+          ctx,
+          w,
+          h / 2,
+          1,
+          layer.lineEndCap,
+          thick,
+          layer.fillGradient?.enabled ? layer.fillGradient.to : layer.fill
+        );
+      }
+    } else {
+      drawRoundedRect(w, thick, layer.cornerRadius);
+      if (!isNoFill) {
+        ctx.fillStyle = fillStyle;
+        ctx.fill();
+      }
+    }
   } else {
-    drawRoundedRect(w, layer.type === 'line' ? Math.max(2, h) : h, layer.cornerRadius);
-    ctx.fillStyle = fillStyle;
-    ctx.fill();
-    if (hasStroke && layer.type !== 'line') {
-      ctx.strokeStyle = layer.stroke;
-      ctx.lineWidth = layer.strokeWidth;
-      ctx.stroke();
+    drawRoundedRect(w, h, layer.cornerRadius, layer.cornerRadii);
+    if (!isNoFill) {
+      ctx.fillStyle = fillStyle;
+      ctx.fill();
+    }
+    if (hasStroke) {
+      applyStroke(layer.strokeWidth, layer.stroke);
     }
   }
   ctx.restore();
@@ -1836,6 +1953,10 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
   }, [layer.id, onRegisterNode]);
 
   const hasGradient = Boolean(layer.fillGradient?.enabled);
+  const isNoFill = !hasGradient && (!layer.fill || layer.fill === 'transparent');
+  const hollowHitStroke = isNoFill ? Math.max(14, layer.strokeWidth) : undefined;
+  const strokeDash = getStrokeDashArray(layer.strokeStyle, layer.strokeWidth);
+  const strokeLineCap = layer.strokeStyle === 'dotted' ? 'round' : 'butt';
   const gradPts = hasGradient
     ? getBoxGradientPoints(layer.width, layer.height, layer.fillGradient?.angle ?? 135)
     : null;
@@ -1846,7 +1967,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         fillLinearGradientEndPoint: gradPts.end,
         fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
       }
-    : { fill: layer.fill };
+    : { fill: isNoFill ? undefined : layer.fill };
 
   const fxProps = {
     globalCompositeOperation: layer.blendMode || 'source-over',
@@ -1941,14 +2062,97 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
               fillLinearGradientEndPoint: { x: cGradPts.end.x - r, y: cGradPts.end.y - r },
               fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
             }
-          : { fill: layer.fill })}
+          : { fill: isNoFill ? undefined : layer.fill })}
         stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
         strokeWidth={layer.strokeWidth}
+        dash={strokeDash.length ? strokeDash : undefined}
+        lineCap={strokeLineCap}
+        hitStrokeWidth={hollowHitStroke}
       />
     );
   }
 
   if (layer.type === 'line') {
+    const hasCustomLine =
+      (layer.strokeStyle && layer.strokeStyle !== 'solid') ||
+      (layer.lineStartCap && layer.lineStartCap !== 'none') ||
+      (layer.lineEndCap && layer.lineEndCap !== 'none');
+    if (hasCustomLine) {
+      const thick = Math.max(2, layer.height);
+      const lineDash = getStrokeDashArray(layer.strokeStyle, thick);
+      return (
+        <Group
+          ref={(n) => {
+            ref.current = n;
+          }}
+          {...commonProps}
+          {...fxProps}
+          width={layer.width}
+          height={Math.max(12, layer.height)}
+        >
+          <Shape
+            width={layer.width}
+            height={Math.max(12, layer.height)}
+            sceneFunc={(ctx, shape) => {
+              const rawCtx = ctx._context as CanvasRenderingContext2D;
+              if (isNoFill) {
+                rawCtx.beginPath();
+                rawCtx.rect(0, 0, layer.width, Math.max(12, layer.height));
+                return;
+              }
+              const w = layer.width;
+              const cy = layer.height / 2;
+              const capOffset = Math.max(6, thick * 2);
+              const x1 = layer.lineStartCap === 'arrow' ? Math.min(w / 2, capOffset * 0.7) : 0;
+              const x2 = layer.lineEndCap === 'arrow' ? Math.max(w / 2, w - capOffset * 0.7) : w;
+              let strokeCol: string | CanvasGradient = layer.fill;
+              if (hasGradient && layer.fillGradient) {
+                const g = rawCtx.createLinearGradient(0, cy, w, cy);
+                g.addColorStop(0, layer.fillGradient.from);
+                g.addColorStop(1, layer.fillGradient.to);
+                strokeCol = g;
+              }
+              rawCtx.save();
+              rawCtx.strokeStyle = strokeCol;
+              rawCtx.lineWidth = thick;
+              rawCtx.lineCap = layer.strokeStyle === 'dotted' ? 'round' : 'butt';
+              rawCtx.setLineDash(lineDash);
+              rawCtx.beginPath();
+              rawCtx.moveTo(x1, cy);
+              rawCtx.lineTo(x2, cy);
+              rawCtx.stroke();
+              rawCtx.setLineDash([]);
+              drawLineEndpointCap(
+                rawCtx,
+                0,
+                cy,
+                -1,
+                layer.lineStartCap,
+                thick,
+                hasGradient && layer.fillGradient ? layer.fillGradient.from : layer.fill
+              );
+              drawLineEndpointCap(
+                rawCtx,
+                w,
+                cy,
+                1,
+                layer.lineEndCap,
+                thick,
+                hasGradient && layer.fillGradient ? layer.fillGradient.to : layer.fill
+              );
+              rawCtx.restore();
+              ctx.fillStrokeShape(shape);
+            }}
+            hitFunc={(ctx, shape) => {
+              ctx.beginPath();
+              ctx.rect(0, -10, layer.width, Math.max(24, layer.height + 20));
+              ctx.closePath();
+              ctx.fillStrokeShape(shape);
+            }}
+          />
+        </Group>
+      );
+    }
     return (
       <Rect
         ref={(n) => {
@@ -1960,6 +2164,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         height={Math.max(2, layer.height)}
         {...fillProps}
         cornerRadius={layer.cornerRadius}
+        hitStrokeWidth={Math.max(12, layer.height)}
       />
     );
   }
@@ -1981,6 +2186,9 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
           {...fillProps}
           stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
           strokeWidth={layer.strokeWidth}
+          dash={strokeDash.length ? strokeDash : undefined}
+          lineCap={strokeLineCap}
+          hitStrokeWidth={hollowHitStroke}
           lineJoin="round"
           sceneFunc={(ctx, shape) => {
             const w = layer.width;
@@ -2031,9 +2239,12 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                 fillLinearGradientEndPoint: { x: outerR, y: outerR },
                 fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
               }
-            : { fill: layer.fill })}
+            : { fill: isNoFill ? undefined : layer.fill })}
           stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
           strokeWidth={layer.strokeWidth}
+          dash={strokeDash.length ? strokeDash : undefined}
+          lineCap={strokeLineCap}
+          hitStrokeWidth={hollowHitStroke}
           lineJoin="round"
         />
       </Group>
@@ -2057,6 +2268,9 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
           {...fillProps}
           stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
           strokeWidth={layer.strokeWidth}
+          dash={strokeDash.length ? strokeDash : undefined}
+          lineCap={strokeLineCap}
+          hitStrokeWidth={hollowHitStroke}
           lineJoin="round"
           sceneFunc={(ctx, shape) => {
             const cx = layer.width / 2;
@@ -2100,7 +2314,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
             fillLinearGradientEndPoint: iconGradPts.end,
             fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
           }
-        : { fill: layer.fill };
+        : { fill: isNoFill ? undefined : layer.fill };
 
     const strokeColor = layer.strokeWidth > 0 ? layer.stroke : undefined;
     const compensatedStroke = layer.strokeWidth > 0 ? layer.strokeWidth / avgScale : 0;
@@ -2123,7 +2337,13 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                   key={idx}
                   data={p.d}
                   fill="transparent"
-                  stroke={hasGradient && layer.fillGradient ? layer.fillGradient.from : layer.fill}
+                  stroke={
+                    hasGradient && layer.fillGradient
+                      ? layer.fillGradient.from
+                      : isNoFill
+                        ? strokeColor
+                        : layer.fill
+                  }
                   strokeWidth={p.strokeOnlyWidth ?? 2}
                   lineCap={p.strokeLinecap ?? 'round'}
                   lineJoin={p.strokeLinejoin ?? 'round'}
@@ -2136,8 +2356,13 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                   opacity={p.fillOpacity ?? 1}
                   stroke={strokeColor}
                   strokeWidth={compensatedStroke}
+                  dash={
+                    strokeDash.length
+                      ? strokeDash.map((d) => d / avgScale)
+                      : undefined
+                  }
                   lineJoin="round"
-                  lineCap="round"
+                  lineCap={strokeLineCap}
                 />
               )
             )
@@ -2163,7 +2388,10 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
       {...fillProps}
       stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
       strokeWidth={layer.strokeWidth}
-      cornerRadius={layer.cornerRadius}
+      dash={strokeDash.length ? strokeDash : undefined}
+      lineCap={strokeLineCap}
+      hitStrokeWidth={hollowHitStroke}
+      cornerRadius={layer.cornerRadii ?? layer.cornerRadius}
     />
   );
 };

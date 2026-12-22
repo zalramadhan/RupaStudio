@@ -335,6 +335,9 @@ export interface FrostedGlassConfig {
   borderGlow: number;
 }
 
+export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
+export type LineEndpointCap = 'none' | 'arrow' | 'dot' | 'bar';
+
 export interface ShapeLayer extends BaseLayer {
   type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
   iconId?: string;
@@ -342,7 +345,11 @@ export interface ShapeLayer extends BaseLayer {
   fillGradient?: GradientFill;
   stroke: string;
   strokeWidth: number;
+  strokeStyle?: StrokeStyle;
   cornerRadius: number;
+  cornerRadii?: [number, number, number, number];
+  lineStartCap?: LineEndpointCap;
+  lineEndCap?: LineEndpointCap;
   grainEffect?: GrainEffect;
   frostedGlass?: FrostedGlassConfig;
 }
