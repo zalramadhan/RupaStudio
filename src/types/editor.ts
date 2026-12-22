@@ -1,5 +1,7 @@
 export type LayerType = 'text' | 'image' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
 
+export type ToolMode = 'select' | 'hand' | 'text' | 'rect' | 'circle' | 'line' | 'eyedropper';
+
 export type BlendMode =
   | 'source-over'
   | 'multiply'
@@ -132,6 +134,12 @@ export type TextEffectPresetId =
   | 'neon'
   | 'hollow'
   | 'isometric'
+  | 'brutalist'
+  | 'risograph'
+  | 'chrome'
+  | 'comic'
+  | 'vapor'
+  | 'stamp'
   | 'custom';
 
 export interface TextEffect3D {
@@ -239,10 +247,17 @@ export type PhotoFilterPresetId =
   | 'none'
   | 'warm'
   | 'cool'
+  | 'golden'
+  | 'cinema'
+  | 'emerald'
+  | 'sunset'
+  | 'analog'
+  | 'sepia'
   | 'vintage'
-  | 'noir'
+  | 'matte'
   | 'vivid'
-  | 'matte';
+  | 'fadebw'
+  | 'noir';
 
 export type BlurMode = 'none' | 'gaussian' | 'field' | 'motion' | 'radial' | 'tilt-shift';
 
@@ -453,4 +468,30 @@ export interface BrandKit {
   logoHeight?: number;
   updatedAt: number;
   source?: 'cloud' | 'local';
+}
+
+export type GraphicPresetCategory =
+  | 'Badges'
+  | 'Cards'
+  | 'Labels'
+  | 'Stickers'
+  | 'Headers'
+  | 'Custom';
+
+export interface GraphicPreset {
+  id: string;
+  ownerId?: string;
+  name: string;
+  category: GraphicPresetCategory;
+  layersJson: string;
+  layerCount: number;
+  fonts: string[];
+  width: number;
+  height: number;
+  previewBg: string;
+  previewText?: string;
+  previewAccent?: string;
+  createdAt: number;
+  updatedAt?: number;
+  source?: 'local' | 'cloud';
 }

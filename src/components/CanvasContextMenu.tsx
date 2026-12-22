@@ -13,6 +13,7 @@ import {
   Trash2,
   Ungroup,
   Unlock,
+  Wallpaper,
 } from 'lucide-react';
 
 export interface ContextMenuState {
@@ -43,6 +44,7 @@ interface CanvasContextMenuProps {
   onBringToFront: () => void;
   onSendToBack: () => void;
   onToggleLock: () => void;
+  onSetAsBackground?: () => void;
   onDelete: () => void;
 }
 
@@ -68,6 +70,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onBringToFront,
   onSendToBack,
   onToggleLock,
+  onSetAsBackground,
   onDelete,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +169,13 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               <MenuItem icon={ArrowUp} label="Bring Forward" onClick={() => run(onBringForward)} />
               <MenuItem icon={ArrowDown} label="Send Backward" onClick={() => run(onSendBackward)} />
               <MenuItem icon={ArrowDownToLine} label="Send to Back" onClick={() => run(onSendToBack)} />
+              {onSetAsBackground && (
+                <MenuItem
+                  icon={Wallpaper}
+                  label="Set as Background"
+                  onClick={() => run(onSetAsBackground)}
+                />
+              )}
               <Divider />
               <MenuItem
                 icon={isLocked ? Unlock : Lock}

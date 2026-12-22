@@ -496,6 +496,55 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGraphicPreset(data, userId, presetId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'layersJson',
+          'layerCount',
+          'fonts',
+          'width',
+          'height',
+          'previewBg',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'layersJson',
+          'layerCount',
+          'fonts',
+          'width',
+          'height',
+          'previewBg',
+          'previewText',
+          'previewAccent',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.id is string && isValidId(data.id) && data.id == presetId
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.category is string && data.category in ['Badges', 'Cards', 'Labels', 'Stickers', 'Headers', 'Custom']
+        && data.layersJson is string && data.layersJson.size() >= 2 && data.layersJson.size() <= 250000
+        && data.layerCount is int && data.layerCount >= 1 && data.layerCount <= 40
+        && data.fonts is list && data.fonts.size() <= 10
+        && (data.fonts.size() == 0 || (data.fonts[0] is string && data.fonts[0].size() <= 80))
+        && (data.width is int || data.width is float) && data.width >= 1 && data.width <= 8192
+        && (data.height is int || data.height is float) && data.height >= 1 && data.height <= 8192
+        && data.previewBg is string && data.previewBg.size() >= 4 && data.previewBg.size() <= 32
+        && (!('previewText' in data) || (data.previewText is string && data.previewText.size() <= 40))
+        && (!('previewAccent' in data) || (data.previewAccent is string && data.previewAccent.size() <= 32))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // -----------------------------------------------------------------------
     // PUBLIC ADMIN CATALOG (Read: Anyone incl. guests | Write: Verified Admin)
     // -----------------------------------------------------------------------
@@ -805,6 +854,31 @@ service cloud.firestore {
         && isValidBrandKit(incoming(), userId)
         && incoming().updatedAt == request.time;
       allow delete: if isOwner(userId) && isValidId(userId) && kitId == 'default';
+    }
+
+    match /users/{userId}/graphicPresets/{presetId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(presetId)
+        && isValidGraphicPreset(incoming(), userId, presetId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(presetId)
+        && isValidGraphicPreset(incoming(), userId, presetId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(presetId);
     }
   }
 }

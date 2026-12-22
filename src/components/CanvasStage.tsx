@@ -44,6 +44,12 @@ import {
   ALargeSmall,
   Group as GroupIcon,
   MousePointer2,
+  Hand,
+  Square,
+  Circle as CircleIcon,
+  Slash,
+  Pipette,
+  Wallpaper,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -53,6 +59,7 @@ import type {
   ImageLayer,
   ShapeLayer,
   TextLayer,
+  ToolMode,
 } from '../types/editor';
 import { loadHtmlImage } from '../lib/imageUtils';
 import { ensureFontsLoaded } from '../lib/googleFonts';
@@ -158,10 +165,74 @@ interface CanvasStageProps {
   onToggleLockLayer?: (id: string) => void;
   onSaveAsEffect?: (layer: TextLayer) => void;
   onSaveFontPairing?: (pair: [TextLayer, TextLayer]) => void;
+  onSaveGraphicPreset?: () => void;
   onGroupSelected?: () => void;
-  toolMode?: 'select' | 'text';
-  onToolModeChange?: (mode: 'select' | 'text') => void;
+  toolMode?: ToolMode;
+  spacePanning?: boolean;
+  onToolModeChange?: (mode: ToolMode) => void;
   onPlaceTextAt?: (x: number, y: number) => void;
+  onPlaceShapeAt?: (
+    type: 'rect' | 'circle' | 'line',
+    spec: { x: number; y: number; width?: number; height?: number; rotation?: number; isClick?: boolean }
+  ) => void;
+  onPickColor?: (hex: string) => void;
+  onSetImageAsBackground?: (id: string) => void;
+}
+
+interface ShapeDraft {
+  type: 'rect' | 'circle' | 'line';
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+  shiftKey: boolean;
+}
+
+function resolveShapeDraftGeometry(draft: ShapeDraft): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  endX: number;
+  endY: number;
+} {
+  const dx = draft.curX - draft.startX;
+  const dy = draft.curY - draft.startY;
+  if (draft.type === 'line') {
+    let angle = Math.atan2(dy, dx);
+    const len = Math.sqrt(dx * dx + dy * dy);
+    if (draft.shiftKey) {
+      const step = Math.PI / 4;
+      angle = Math.round(angle / step) * step;
+    }
+    const endX = draft.startX + Math.cos(angle) * len;
+    const endY = draft.startY + Math.sin(angle) * len;
+    return {
+      x: draft.startX,
+      y: draft.startY,
+      width: Math.max(4, len),
+      height: 4,
+      rotation: (angle * 180) / Math.PI,
+      endX,
+      endY,
+    };
+  }
+  let w = Math.abs(dx);
+  let h = Math.abs(dy);
+  if (draft.shiftKey) {
+    const s = Math.max(w, h);
+    w = s;
+    h = s;
+  }
+  const x = dx >= 0 ? draft.startX : draft.startX - w;
+  const y = dy >= 0 ? draft.startY : draft.startY - h;
+  return { x, y, width: w, height: h, rotation: 0, endX: x + w, endY: y + h };
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
 }
 
 // ---------------------------------------------------------------------------
@@ -2843,13 +2914,21 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onToggleLockLayer,
       onSaveAsEffect,
       onSaveFontPairing,
+      onSaveGraphicPreset,
       onGroupSelected,
       toolMode = 'select',
+      spacePanning = false,
       onToolModeChange,
       onPlaceTextAt,
+      onPlaceShapeAt,
+      onPickColor,
+      onSetImageAsBackground,
     },
     ref
   ) => {
+    const isPanMode = toolMode === 'hand' || spacePanning;
+    const isShapeDrawMode = toolMode === 'rect' || toolMode === 'circle' || toolMode === 'line';
+    const isSelectMode = toolMode === 'select' && !spacePanning;
     const [backdropTick, setBackdropTick] = useState(0);
     const stageRef = useRef<Konva.Stage | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -2930,6 +3009,84 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       curX: number;
       curY: number;
     } | null>(null);
+    const [shapeDraft, setShapeDraft] = useState<ShapeDraft | null>(null);
+    const [isPanningDrag, setIsPanningDrag] = useState(false);
+    const panDragRef = useRef<{
+      active: boolean;
+      startClientX: number;
+      startClientY: number;
+      startScrollLeft: number;
+      startScrollTop: number;
+    } | null>(null);
+    const eyeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const [eyeLoupe, setEyeLoupe] = useState<{
+      clientX: number;
+      clientY: number;
+      hex: string;
+    } | null>(null);
+    const [eyeUnavailable, setEyeUnavailable] = useState(false);
+
+    // Build clean pixel-sampling snapshot when Eyedropper mode activates
+    useEffect(() => {
+      if (toolMode !== 'eyedropper') {
+        eyeCanvasRef.current = null;
+        setEyeLoupe(null);
+        setEyeUnavailable(false);
+        return;
+      }
+      const stage = stageRef.current;
+      if (!stage) return;
+      const tr = transformerRef.current;
+      const prevVis = tr?.visible() ?? false;
+      try {
+        if (tr) tr.visible(false);
+        stage.batchDraw();
+        const safeRatio = Math.max(0.1, 1 / Math.max(0.05, zoomRef.current));
+        const off = stage.toCanvas({
+          pixelRatio: safeRatio,
+        });
+        eyeCanvasRef.current = off;
+        // Verify canvas is readable (not tainted by CORS)
+        const testCtx = off.getContext('2d');
+        if (testCtx) testCtx.getImageData(0, 0, 1, 1);
+        setEyeUnavailable(false);
+      } catch {
+        eyeCanvasRef.current = null;
+        setEyeUnavailable(true);
+      } finally {
+        if (tr) {
+          tr.visible(prevVis);
+          stage.batchDraw();
+        }
+      }
+    }, [toolMode, layers, canvas]);
+
+    // Global mouse move/up for smooth Hand / Space-drag panning
+    useEffect(() => {
+      if (!isPanningDrag) return;
+      const onMove = (e: MouseEvent) => {
+        const pan = panDragRef.current;
+        const scroller = scrollContainerRef.current;
+        if (!pan?.active || !scroller) return;
+        scroller.scrollLeft = pan.startScrollLeft - (e.clientX - pan.startClientX);
+        scroller.scrollTop = pan.startScrollTop - (e.clientY - pan.startClientY);
+      };
+      const onUp = () => {
+        if (panDragRef.current) panDragRef.current.active = false;
+        setIsPanningDrag(false);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      return () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+    }, [isPanningDrag]);
+
+    // Clear active shape draft if user switches tool mid-gesture
+    useEffect(() => {
+      if (!isShapeDrawMode) setShapeDraft(null);
+    }, [isShapeDrawMode]);
 
     const registerNode = useCallback((id: string, node: Konva.Node | null) => {
       if (node) {
@@ -2943,6 +3100,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       const tr = transformerRef.current;
       if (!tr) return;
       if (
+        !isSelectMode ||
         selectedLayerIds.length === 0 ||
         (editingTextId && selectedLayerIds.includes(editingTextId))
       ) {
@@ -2960,7 +3118,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       }
       tr.nodes(nodes);
       tr.getLayer()?.batchDraw();
-    }, [selectedLayerIds, layers, editingTextId]);
+    }, [selectedLayerIds, layers, editingTextId, isSelectMode]);
 
     const gradientPoints = useMemo(() => {
       const angle = ((canvas.backgroundGradient.angle || 135) * Math.PI) / 180;
@@ -3368,9 +3526,25 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               onDropFiles(e.dataTransfer.files);
             }
           }}
-          className="relative flex-1 overflow-auto stage-grid-bg studio-scroll no-scrollbar-x flex items-center justify-center p-3 pb-14 sm:p-8 sm:pb-14 lg:p-10 lg:pb-12 select-none touch-none lg:touch-manipulation"
+          className={`relative flex-1 overflow-auto stage-grid-bg studio-scroll no-scrollbar-x flex items-center justify-center p-3 pb-14 sm:p-8 sm:pb-14 lg:p-10 lg:pb-12 select-none touch-none lg:touch-manipulation ${
+            isPanMode ? (isPanningDrag ? 'cursor-grabbing' : 'cursor-grab') : ''
+          }`}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
+            if (isPanMode && e.button === 0) {
+              const scroller = scrollContainerRef.current;
+              if (!scroller) return;
+              e.preventDefault();
+              panDragRef.current = {
+                active: true,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startScrollLeft: scroller.scrollLeft,
+                startScrollTop: scroller.scrollTop,
+              };
+              setIsPanningDrag(true);
+              return;
+            }
+            if (e.target === e.currentTarget && isSelectMode) {
               onSelectLayers([]);
               setEditingTextId(null);
             }
@@ -3387,9 +3561,18 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
         <div
           className={`relative shrink-0 shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 transition-[box-shadow] duration-150 ${
-            toolMode === 'text' ? 'cursor-crosshair' : ''
+            isPanMode
+              ? isPanningDrag
+                ? 'cursor-grabbing'
+                : 'cursor-grab'
+              : toolMode === 'text' || isShapeDrawMode || toolMode === 'eyedropper'
+                ? 'cursor-crosshair'
+                : ''
           }`}
           style={{ width: displayW, height: displayH }}
+          onMouseLeave={() => {
+            if (toolMode === 'eyedropper') setEyeLoupe(null);
+          }}
         >
           <Stage
             ref={stageRef}
@@ -3410,8 +3593,36 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               }
             }}
             onMouseDown={(e) => {
+              if (isPanMode) return;
+              const stage = e.target.getStage();
+              const pos = stage?.getPointerPosition();
+              if (toolMode === 'eyedropper') {
+                e.evt.preventDefault();
+                e.cancelBubble = true;
+                if (pos && eyeCanvasRef.current) {
+                  try {
+                    const ctx = eyeCanvasRef.current.getContext('2d');
+                    if (ctx) {
+                      const sx = Math.max(0, Math.min(eyeCanvasRef.current.width - 1, Math.round(pos.x / zoom)));
+                      const sy = Math.max(0, Math.min(eyeCanvasRef.current.height - 1, Math.round(pos.y / zoom)));
+                      const px = ctx.getImageData(sx, sy, 1, 1).data;
+                      const hex = rgbToHex(px[0], px[1], px[2]);
+                      setEyeLoupe(null);
+                      onPickColor?.(hex);
+                      return;
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }
+                if (eyeLoupe?.hex) {
+                  onPickColor?.(eyeLoupe.hex);
+                } else {
+                  onToolModeChange?.('select');
+                }
+                return;
+              }
               if (toolMode === 'text' && onPlaceTextAt) {
-                const pos = e.target.getStage()?.getPointerPosition();
                 if (pos) {
                   e.evt.preventDefault();
                   e.cancelBubble = true;
@@ -3419,11 +3630,25 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 }
                 return;
               }
+              if (isShapeDrawMode && pos) {
+                e.evt.preventDefault();
+                e.cancelBubble = true;
+                const cx = pos.x / zoom;
+                const cy = pos.y / zoom;
+                setShapeDraft({
+                  type: toolMode,
+                  startX: cx,
+                  startY: cy,
+                  curX: cx,
+                  curY: cy,
+                  shiftKey: e.evt.shiftKey,
+                });
+                return;
+              }
               const clickedEmpty =
-                e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
+                e.target === stage || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
                 setEditingTextId(null);
-                const pos = e.target.getStage()?.getPointerPosition();
                 if (pos) {
                   setMarquee({
                     active: true,
@@ -3439,12 +3664,17 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               }
             }}
             onTouchStart={(e) => {
+              if (isPanMode) return;
               if (e.evt.touches && e.evt.touches.length >= 2) {
                 return;
               }
+              const pos = e.target.getStage()?.getPointerPosition();
               if (toolMode === 'text' && onPlaceTextAt) {
-                const pos = e.target.getStage()?.getPointerPosition();
                 if (pos) onPlaceTextAt(pos.x / zoom, pos.y / zoom);
+                return;
+              }
+              if (isShapeDrawMode && onPlaceShapeAt && pos) {
+                onPlaceShapeAt(toolMode, { x: pos.x / zoom, y: pos.y / zoom, isClick: true });
                 return;
               }
               const clickedEmpty =
@@ -3455,14 +3685,68 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               }
             }}
             onMouseMove={(e) => {
-              if (!marquee?.active) return;
               const pos = e.target.getStage()?.getPointerPosition();
               if (!pos) return;
+              if (toolMode === 'eyedropper') {
+                const off = eyeCanvasRef.current;
+                if (off) {
+                  try {
+                    const ctx = off.getContext('2d');
+                    if (ctx) {
+                      const sx = Math.max(0, Math.min(off.width - 1, Math.round(pos.x / zoom)));
+                      const sy = Math.max(0, Math.min(off.height - 1, Math.round(pos.y / zoom)));
+                      const px = ctx.getImageData(sx, sy, 1, 1).data;
+                      const hex = rgbToHex(px[0], px[1], px[2]);
+                      setEyeLoupe({ clientX: e.evt.clientX, clientY: e.evt.clientY, hex });
+                    }
+                  } catch {
+                    setEyeLoupe(null);
+                  }
+                }
+                return;
+              }
+              if (shapeDraft) {
+                setShapeDraft((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        curX: pos.x / zoom,
+                        curY: pos.y / zoom,
+                        shiftKey: e.evt.shiftKey,
+                      }
+                    : null
+                );
+                return;
+              }
+              if (!marquee?.active) return;
               setMarquee((prev) =>
                 prev ? { ...prev, curX: pos.x / zoom, curY: pos.y / zoom } : null
               );
             }}
             onMouseUp={() => {
+              if (shapeDraft && onPlaceShapeAt) {
+                const geom = resolveShapeDraftGeometry(shapeDraft);
+                const dist = Math.hypot(
+                  shapeDraft.curX - shapeDraft.startX,
+                  shapeDraft.curY - shapeDraft.startY
+                );
+                const draftType = shapeDraft.type;
+                const sx = shapeDraft.startX;
+                const sy = shapeDraft.startY;
+                setShapeDraft(null);
+                if (dist < 8) {
+                  onPlaceShapeAt(draftType, { x: sx, y: sy, isClick: true });
+                } else {
+                  onPlaceShapeAt(draftType, {
+                    x: Math.round(geom.x),
+                    y: Math.round(geom.y),
+                    width: Math.max(12, Math.round(geom.width)),
+                    height: draftType === 'line' ? 4 : Math.max(12, Math.round(geom.height)),
+                    rotation: draftType === 'line' ? Math.round(geom.rotation * 10) / 10 : 0,
+                  });
+                }
+                return;
+              }
               if (!marquee?.active) return;
               const x1 = Math.min(marquee.startX, marquee.curX);
               const y1 = Math.min(marquee.startY, marquee.curY);
@@ -3524,8 +3808,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   y: layer.y,
                   rotation: layer.rotation,
                   opacity: layer.opacity,
-                  draggable: !layer.locked && editingTextId !== layer.id,
+                  listening: isSelectMode,
+                  draggable: isSelectMode && !layer.locked && editingTextId !== layer.id,
                   onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
+                    if (!isSelectMode) return;
                     e.cancelBubble = true;
                     if (e.evt.shiftKey) {
                       onToggleSelectLayer(layer.id);
@@ -3804,6 +4090,54 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 />
               )}
 
+              {/* Live Shape Draw Preview (R / O / L) */}
+              {shapeDraft && (() => {
+                const g = resolveShapeDraftGeometry(shapeDraft);
+                if (shapeDraft.type === 'rect') {
+                  return (
+                    <Rect
+                      x={g.x}
+                      y={g.y}
+                      width={Math.max(2, g.width)}
+                      height={Math.max(2, g.height)}
+                      fill="rgba(132, 204, 22, 0.18)"
+                      stroke="#A3E635"
+                      strokeWidth={1.5 / zoom}
+                      dash={[6 / zoom, 4 / zoom]}
+                      listening={false}
+                    />
+                  );
+                }
+                if (shapeDraft.type === 'circle') {
+                  const r = Math.max(1, g.width / 2);
+                  const sy = g.width > 0 ? Math.max(0.05, g.height / g.width) : 1;
+                  return (
+                    <Circle
+                      x={g.x + g.width / 2}
+                      y={g.y + g.height / 2}
+                      radius={r}
+                      scaleY={sy}
+                      fill="rgba(132, 204, 22, 0.18)"
+                      stroke="#A3E635"
+                      strokeWidth={1.5 / zoom}
+                      dash={[6 / zoom, 4 / zoom]}
+                      listening={false}
+                    />
+                  );
+                }
+                return (
+                  <Rect
+                    x={g.x}
+                    y={g.y - 2 / zoom}
+                    width={Math.max(4, g.width)}
+                    height={4 / zoom}
+                    rotation={g.rotation}
+                    fill="#A3E635"
+                    listening={false}
+                  />
+                );
+              })()}
+
               <Transformer
                 ref={transformerRef}
                 enabledAnchors={enabledAnchors}
@@ -3930,6 +4264,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       <div className="w-px h-4 bg-[#242C24] mx-0.5" />
                     </>
                   )}
+                  {sel.type === 'image' && onSetImageAsBackground && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onSetImageAsBackground(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                        title="Fill canvas as locked bottom background"
+                      >
+                        <Wallpaper className="w-3 h-3" />
+                        BG
+                      </button>
+                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                    </>
+                  )}
                   {onCopyStyle && (
                     <button
                       type="button"
@@ -4039,7 +4387,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       Save Pairing
                     </button>
                   )}
-                  {onSaveFontPairing && onGroupSelected && (
+                  {onSaveFontPairing && (onSaveGraphicPreset || onGroupSelected) && (
+                    <div className="w-px h-4 bg-[#242C24]" />
+                  )}
+                  {onSaveGraphicPreset && (
+                    <button
+                      type="button"
+                      onClick={onSaveGraphicPreset}
+                      className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                      title="Save selected layers as a reusable Graphic Preset"
+                    >
+                      Save Graphic
+                    </button>
+                  )}
+                  {onSaveGraphicPreset && onGroupSelected && (
                     <div className="w-px h-4 bg-[#242C24]" />
                   )}
                   {onGroupSelected && (
@@ -4197,40 +4558,72 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         </div>
         </div>
 
-        {/* Compact Tool Mode Switcher (Select [V] / Text [T]) */}
+        {/* Live Pixel Eyedropper Floating Loupe */}
+        {toolMode === 'eyedropper' && eyeLoupe && (
+          <div
+            className="pointer-events-none fixed z-[140] flex items-center gap-2 px-2 py-1.5 rounded-lg bg-[#101310]/95 border border-[#84CC16]/60 shadow-[0_12px_32px_rgba(0,0,0,0.75)]"
+            style={{
+              left: Math.min(window.innerWidth - 132, eyeLoupe.clientX + 18),
+              top: Math.max(12, eyeLoupe.clientY - 40),
+            }}
+          >
+            <span
+              className="w-5 h-5 rounded border border-white/30 shrink-0"
+              style={{ backgroundColor: eyeLoupe.hex }}
+            />
+            <div className="leading-none">
+              <div className="text-[11px] font-mono tabular-nums font-semibold text-[#F3F6F1]">
+                {eyeLoupe.hex}
+              </div>
+              <div className="text-[9px] text-[#98A695] mt-0.5">Click to pick</div>
+            </div>
+          </div>
+        )}
+
+        {/* Compact Single-Bar Tool Mode Switcher */}
         {onToolModeChange && (
           <div className="hidden sm:flex absolute bottom-2.5 left-2.5 lg:bottom-4 lg:left-4 z-20 items-center gap-0.5 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
-            <button
-              type="button"
-              onClick={() => onToolModeChange('select')}
-              className={`h-7 px-2 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                toolMode === 'select'
-                  ? 'bg-[#84CC16]/20 text-[#A3E635]'
-                  : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
-              }`}
-              title="Selection tool (V)"
-              aria-label="Selection tool"
-            >
-              <MousePointer2 className="w-3.5 h-3.5" />
-              <span className="font-mono text-[10px]">V</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToolModeChange('text')}
-              className={`h-7 px-2 rounded-lg inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                toolMode === 'text'
-                  ? 'bg-[#84CC16]/20 text-[#A3E635]'
-                  : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
-              }`}
-              title="Text placement tool (T) — click canvas to place text"
-              aria-label="Text tool"
-            >
-              <Type className="w-3.5 h-3.5" />
-              <span className="font-mono text-[10px]">T</span>
-            </button>
-            {toolMode === 'text' && (
-              <span className="pl-1.5 pr-2 text-[10px] text-[#A3E635] border-l border-[#242C24] ml-0.5 whitespace-nowrap">
-                Click canvas to place text
+            {(
+              [
+                { mode: 'select', key: 'V', label: 'Selection tool (V)', Icon: MousePointer2 },
+                { mode: 'hand', key: 'H', label: 'Hand / Pan tool (H or hold Space)', Icon: Hand },
+                { mode: 'text', key: 'T', label: 'Text tool (T) — click canvas to place text', Icon: Type },
+                { mode: 'rect', key: 'R', label: 'Rectangle tool (R) — click or drag (Shift for square)', Icon: Square },
+                { mode: 'circle', key: 'O', label: 'Circle tool (O) — click or drag (Shift for circle)', Icon: CircleIcon },
+                { mode: 'line', key: 'L', label: 'Line tool (L) — click or drag (Shift snaps 45°)', Icon: Slash },
+                { mode: 'eyedropper', key: 'I', label: 'Eyedropper (I) — sample pixel color from canvas', Icon: Pipette },
+              ] as const
+            ).map(({ mode, key, label, Icon }) => {
+              const active = mode === 'hand' ? isPanMode : !spacePanning && toolMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => onToolModeChange(mode)}
+                  className={`h-7 px-1.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                      : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+                  }`}
+                  title={label}
+                  aria-label={label}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span className="font-mono text-[9.5px] opacity-85">{key}</span>
+                </button>
+              );
+            })}
+            {(toolMode !== 'select' || spacePanning) && (
+              <span className="pl-2 pr-1.5 text-[10px] text-[#A3E635] border-l border-[#242C24] ml-0.5 whitespace-nowrap">
+                {spacePanning || toolMode === 'hand'
+                  ? 'Drag to pan'
+                  : toolMode === 'text'
+                    ? 'Click to place text'
+                    : toolMode === 'eyedropper'
+                      ? eyeUnavailable
+                        ? 'Cross-origin image blocked'
+                        : 'Sample pixel color'
+                      : 'Click or drag · Shift snaps'}
               </span>
             )}
           </div>

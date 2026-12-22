@@ -28,16 +28,21 @@ import {
   Search,
   Globe,
   Wand2,
+  Layers,
 } from 'lucide-react';
 import type {
   CanvasConfig,
   CanvasLayer,
   CustomTextEffectPreset,
   GoogleFontMeta,
+  GraphicPreset,
+  GraphicPresetCategory,
   SavedElement,
   TemplateCategory,
   TextTemplate,
 } from '../types/editor';
+import { GRAPHIC_PRESET_CATEGORIES } from '../lib/graphicPresets';
+import { TEXTURE_PRESETS, type TexturePreset } from '../lib/texturePresets';
 import { SAMPLE_PHOTOS, SOCIAL_PRESETS, type SamplePhoto } from '../lib/presets';
 import { TEXT_TEMPLATES } from '../lib/templates';
 import {
@@ -120,6 +125,12 @@ interface LeftSidebarProps {
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
   onAddVectorIcon?: (iconId: string) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
+  graphicPresets?: GraphicPreset[];
+  onApplyGraphicPreset?: (preset: GraphicPreset) => void;
+  onDeleteGraphicPreset?: (id: string) => void;
+  onOpenSaveGraphicPreset?: () => void;
+  canSaveGraphicPreset?: boolean;
+  onApplyTexturePreset?: (preset: TexturePreset) => void;
 }
 
 const RAIL_ITEMS: Array<{
@@ -206,6 +217,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onAddShape,
   onAddVectorIcon,
   onApplyPresetSize,
+  graphicPresets = [],
+  onApplyGraphicPreset,
+  onDeleteGraphicPreset,
+  onOpenSaveGraphicPreset,
+  canSaveGraphicPreset = false,
+  onApplyTexturePreset,
 }) => {
   const [templateCat, setTemplateCat] = useState<TemplateCategory>('Semua');
   const [pairingCat, setPairingCat] = useState<FontPairingCategory>('All');
@@ -213,6 +230,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [effectFilter, setEffectFilter] = useState<'all' | 'saved' | 'builtin'>('all');
   const [effectSearch, setEffectSearch] = useState('');
   const [iconCat, setIconCat] = useState<'All' | VectorIconCategory>('All');
+  const [elementsSubTab, setElementsSubTab] = useState<'assets' | 'graphics' | 'textures'>('assets');
+  const [graphicCat, setGraphicCat] = useState<'All' | GraphicPresetCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
   const [customW, setCustomW] = useState(String(canvas.width));
   const [customH, setCustomH] = useState(String(canvas.height));
@@ -1162,9 +1181,235 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             </div>
           )}
 
-          {/* ELEMENTS & SAVED JPG/PNG ELEMENTS */}
+          {/* ELEMENTS, GRAPHIC PRESETS & TEXTURE PRESETS */}
           {activeTab === 'elements' && (
             <div className="space-y-4">
+              {/* Sub-tab switcher */}
+              <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-[#090B09] border border-[#242C24]">
+                {(
+                  [
+                    ['assets', 'Assets'],
+                    ['graphics', 'Graphics'],
+                    ['textures', 'Textures'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setElementsSubTab(id)}
+                    className={`h-7 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                      elementsSubTab === id
+                        ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                        : 'text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {elementsSubTab === 'graphics' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium text-[#F3F6F1]">Graphic Presets</h3>
+                    <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                      {graphicPresets.length} saved
+                    </span>
+                  </div>
+
+                  {onOpenSaveGraphicPreset && (
+                    <button
+                      type="button"
+                      onClick={onOpenSaveGraphicPreset}
+                      disabled={!canSaveGraphicPreset}
+                      className="w-full py-2.5 px-3 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] disabled:opacity-45 disabled:hover:bg-[#84CC16] text-[#0A0D07] text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <BookmarkPlus className="w-4 h-4" />
+                      Save Selected as Graphic
+                    </button>
+                  )}
+
+                  {!canSaveGraphicPreset && (
+                    <p className="text-[10.5px] text-[#637061] leading-snug">
+                      Select one or more elements and text layers on the canvas to bundle them as a reusable preset.
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 px-1 text-[10px]">
+                    {cloudConnected ? (
+                      <span className="inline-flex items-center gap-1 text-[#A3E635]">
+                        <Cloud className="w-3 h-3" />
+                        {cloudLoading ? 'Syncing...' : 'Synced to Google Cloud'}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1 text-[#637061]">
+                          <HardDrive className="w-3 h-3" />
+                          Stored locally
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onSignInGoogle}
+                          className="font-semibold text-[#A3E635] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          Sign in to sync
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar-x pb-0.5">
+                    {(['All', ...GRAPHIC_PRESET_CATEGORIES] as const).map((cat) => {
+                      const active = graphicCat === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setGraphicCat(cat)}
+                          className={`px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                              : 'bg-[#101310] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(() => {
+                    const filtered = graphicPresets.filter(
+                      (p) => graphicCat === 'All' || p.category === graphicCat
+                    );
+                    if (filtered.length === 0) {
+                      return (
+                        <div className="rounded-lg border border-dashed border-[#242C24] bg-[#090B09]/60 p-4 text-[11px] text-[#637061] leading-relaxed text-center">
+                          {graphicPresets.length === 0
+                            ? 'No graphic presets yet. Combine shapes, badges, or icons with text and click Save Selected as Graphic.'
+                            : 'No graphic presets in this category.'}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="grid grid-cols-2 gap-2">
+                        {filtered.map((preset) => (
+                          <div
+                            key={preset.id}
+                            className="group relative rounded-lg overflow-hidden border border-[#242C24] hover:border-[#84CC16] transition-colors bg-[#1A1F1A]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onApplyGraphicPreset?.(preset)}
+                              className="w-full text-left cursor-pointer"
+                              title={`Insert "${preset.name}" onto canvas`}
+                            >
+                              <div
+                                className="h-20 px-2 flex flex-col items-center justify-center relative overflow-hidden"
+                                style={{ background: preset.previewBg || '#131713' }}
+                              >
+                                <div
+                                  className="w-8 h-1 rounded-full mb-1.5"
+                                  style={{ background: preset.previewAccent || '#84CC16' }}
+                                />
+                                <span className="text-[11px] font-semibold text-white text-center leading-tight line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                                  {preset.previewText || `${preset.layerCount} Layers`}
+                                </span>
+                                <span className="absolute bottom-1 left-1.5 px-1.5 py-0.5 rounded bg-black/65 text-[9px] font-mono tabular-nums text-[#E3E9E0] inline-flex items-center gap-0.5">
+                                  <Layers className="w-2.5 h-2.5 text-[#A3E635]" />
+                                  {preset.layerCount}
+                                </span>
+                                {preset.source === 'cloud' && (
+                                  <span
+                                    className="absolute top-1 left-1 w-4 h-4 rounded bg-black/70 text-[#A3E635] flex items-center justify-center"
+                                    title="Synced to cloud"
+                                  >
+                                    <Cloud className="w-2.5 h-2.5" />
+                                  </span>
+                                )}
+                              </div>
+                              <div className="px-2 py-1.5 border-t border-[#242C24] bg-[#131713]">
+                                <div className="text-[11px] font-medium text-[#E3E9E0] truncate">
+                                  {preset.name}
+                                </div>
+                                <div className="text-[9px] font-mono tabular-nums text-[#637061] flex items-center justify-between mt-0.5">
+                                  <span>{preset.category}</span>
+                                  <span>
+                                    {preset.width}×{preset.height}
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+                            {onDeleteGraphicPreset && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteGraphicPreset(preset.id);
+                                }}
+                                className="absolute top-1 right-1 w-5 h-5 rounded bg-black/75 text-[#CBD5C8] hover:text-[#FCA5A5] hover:bg-[#2A1619] flex items-center justify-center opacity-100 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity cursor-pointer"
+                                title="Delete graphic preset"
+                                aria-label={`Delete ${preset.name}`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {elementsSubTab === 'textures' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium text-[#F3F6F1]">Texture Presets</h3>
+                    <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                      {TEXTURE_PRESETS.length} overlays
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#637061] leading-relaxed">
+                    Click a texture to insert a full-canvas overlay layer above your design with pre-tuned blend mode and opacity.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {TEXTURE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => onApplyTexturePreset?.(preset)}
+                        className="group text-left rounded-lg overflow-hidden border border-[#242C24] hover:border-[#84CC16] transition-colors bg-[#1A1F1A] cursor-pointer"
+                        title={`Add ${preset.name} overlay (${preset.blendMode}, ${Math.round(preset.opacity * 100)}%)`}
+                      >
+                        <div
+                          className="h-20 relative overflow-hidden"
+                          style={{ background: preset.previewBg }}
+                        >
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+                          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-white/10 text-[8.5px] font-mono uppercase tracking-wide text-[#A3E635]">
+                            {preset.blendMode === 'source-over' ? 'NORMAL' : preset.blendMode}
+                          </span>
+                          <span className="absolute bottom-1.5 left-1.5 text-[9px] font-mono tabular-nums text-white/85 bg-black/60 px-1 py-0.5 rounded">
+                            {Math.round(preset.opacity * 100)}%
+                          </span>
+                        </div>
+                        <div className="px-2 py-1.5 border-t border-[#242C24] bg-[#131713]">
+                          <div className="text-[11px] font-medium text-[#E3E9E0] truncate group-hover:text-[#A3E635] transition-colors">
+                            {preset.name}
+                          </div>
+                          <div className="text-[9.5px] text-[#637061] truncate mt-0.5">
+                            {preset.description}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {elementsSubTab === 'assets' && (
+                <>
               {/* Saved Reusable JPG/PNG Elements */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -1412,6 +1657,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     ))}
                   </div>
                 </div>
+              )}
+                </>
               )}
             </div>
           )}

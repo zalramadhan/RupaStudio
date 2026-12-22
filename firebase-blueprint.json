@@ -328,6 +328,41 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "GraphicPresetDoc": {
+      "title": "GraphicPresetDoc",
+      "description": "Private reusable multi-layer graphic preset (shapes, icons, text, and compact assets) synced per authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["Badges", "Cards", "Labels", "Stickers", "Headers", "Custom"] },
+        "layersJson": { "type": "string", "minLength": 2, "maxLength": 250000 },
+        "layerCount": { "type": "number" },
+        "fonts": { "type": "array", "description": "Google Font families referenced by the graphic preset (max 10)." },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "previewBg": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "previewText": { "type": "string", "maxLength": 40 },
+        "previewAccent": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "layersJson",
+        "layerCount",
+        "fonts",
+        "width",
+        "height",
+        "previewBg",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -378,6 +413,10 @@
     "/publicFontPairings/{pairingId}": {
       "schema": { "$ref": "#/entities/PublicFontPairing" },
       "description": "Global admin-published custom font pairing presets readable by all users including guests."
+    },
+    "/users/{userId}/graphicPresets/{presetId}": {
+      "schema": { "$ref": "#/entities/GraphicPresetDoc" },
+      "description": "Private reusable element and text graphic presets belonging to userId."
     }
   }
 }

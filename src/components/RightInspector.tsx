@@ -54,6 +54,7 @@ import {
   ArrowDown,
   Eye,
   EyeOff,
+  Wallpaper,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -118,6 +119,7 @@ interface RightInspectorProps {
   onBringToFront: (id: string) => void;
   onSendToBack: (id: string) => void;
   onFitImageToCanvas: (id: string) => void;
+  onSetImageAsBackground?: (id: string) => void;
   onBatchOpacity: (opacity: number) => void;
   onSaveCustomSwatch: (hex: string) => void;
   onGroupSelected: () => void;
@@ -136,6 +138,7 @@ interface RightInspectorProps {
   onSaveTextStyle?: (layer: TextLayer) => void;
   onSaveAsEffect?: (layer: TextLayer) => void;
   onSaveFontPairing?: (pair: [TextLayer, TextLayer]) => void;
+  onSaveGraphicPreset?: () => void;
   onApplyTextStyle?: (layerId: string, style: SavedTextStyle) => void;
   onDeleteTextStyle?: (styleId: string) => void;
   inspectorTab?: 'canvas' | 'layers';
@@ -1421,6 +1424,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onBringToFront,
   onSendToBack,
   onFitImageToCanvas,
+  onSetImageAsBackground,
   onBatchOpacity,
   onSaveCustomSwatch,
   onGroupSelected,
@@ -1439,6 +1443,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSaveTextStyle,
   onSaveAsEffect,
   onSaveFontPairing,
+  onSaveGraphicPreset,
   onApplyTextStyle,
   onDeleteTextStyle,
   inspectorTab = 'canvas',
@@ -1789,6 +1794,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               Save as Font Pairing
             </button>
           )}
+
+        {onSaveGraphicPreset && (
+          <button
+            type="button"
+            onClick={onSaveGraphicPreset}
+            className="w-full h-8 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#84CC16]/45 text-[11px] font-semibold text-[#A3E635] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            title="Save selected elements and text as a reusable Graphic Preset"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            Save as Graphic Preset
+          </button>
+        )}
 
         <AlignToolbar count={selectedLayers.length} onAlign={onAlignSelection} />
 
@@ -2390,8 +2407,30 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     onClick={() =>
                       onUpdateLayer(layer.id, {
                         fill: preset.fill,
+                        fillGradient: preset.fillGradient
+                          ? { ...preset.fillGradient }
+                          : { enabled: false, from: preset.fill, to: preset.fill, angle: 90 },
                         stroke: preset.stroke,
                         strokeWidth: preset.strokeWidth,
+                        ...(preset.letterSpacing !== undefined
+                          ? { letterSpacing: preset.letterSpacing }
+                          : {}),
+                        ...(preset.curveAngle !== undefined
+                          ? { curveAngle: preset.curveAngle }
+                          : {}),
+                        ...(preset.grainEffect
+                          ? { grainEffect: { ...preset.grainEffect } }
+                          : {}),
+                        ...(preset.shadow
+                          ? {
+                              shadowEnabled: preset.shadow.enabled,
+                              shadowColor: preset.shadow.color,
+                              shadowBlur: preset.shadow.blur,
+                              shadowOffsetX: preset.shadow.offsetX,
+                              shadowOffsetY: preset.shadow.offsetY,
+                              shadowOpacity: preset.shadow.opacity,
+                            }
+                          : {}),
                         effect3d: { ...preset.effect3d },
                       })
                     }
@@ -2896,6 +2935,31 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     return (
       <div className="space-y-1.5">
+        <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                layer.blendMode && layer.blendMode !== 'source-over'
+                  ? 'bg-[#84CC16]'
+                  : 'bg-[#313B31]'
+              }`}
+            />
+            <span className="text-[11px] font-medium text-[#CBD5C8] truncate">Blend Mode</span>
+          </div>
+          <select
+            value={layer.blendMode || 'source-over'}
+            onChange={(e) => onUpdateLayer(layer.id, { blendMode: e.target.value as BlendMode })}
+            aria-label="Image blend mode"
+            className="h-7 px-2 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#313B31] focus:border-[#84CC16] text-[11px] text-[#F3F6F1] outline-none cursor-pointer"
+          >
+            {BLEND_MODES.map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#131713]">
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <InspectorAccordion
           title="Frame & Crop"
           icon={<Frame className="w-3.5 h-3.5" />}
@@ -2907,11 +2971,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             <button
               type="button"
               onClick={() => onFitImageToCanvas(layer.id)}
-              className="col-span-3 h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-xs font-medium text-[#F3F6F1] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className={`${onSetImageAsBackground ? 'col-span-1' : 'col-span-3'} h-8 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] text-[11px] font-medium text-[#F3F6F1] flex items-center justify-center gap-1 transition-colors cursor-pointer`}
+              title="Stretch/cover photo across the canvas"
             >
               <Maximize className="w-3.5 h-3.5" />
-              Fit to Canvas
+              Fit
             </button>
+            {onSetImageAsBackground && (
+              <button
+                type="button"
+                onClick={() => onSetImageAsBackground(layer.id)}
+                className="col-span-2 h-8 rounded-lg bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/40 text-[11px] font-medium text-[#A3E635] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Cover full canvas, move to bottom layer, and lock as background"
+              >
+                <Wallpaper className="w-3.5 h-3.5" />
+                Set as Background
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onUpdateLayer(layer.id, { flipX: !layer.flipX })}
@@ -3036,7 +3112,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           open={Boolean(openSections.imgTone)}
           onToggle={() => toggleSection('imgTone')}
           active={activePreset !== 'none'}
-          summary={activePreset === 'none' ? 'None' : activePreset[0].toUpperCase() + activePreset.slice(1)}
+          summary={
+            PHOTO_FILTER_PRESETS.find((p) => p.id === activePreset)?.label || 'None'
+          }
         >
           <div className="grid grid-cols-4 gap-1.5">
             {PHOTO_FILTER_PRESETS.map((preset) => (
@@ -3295,6 +3373,31 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     return (
       <div className="space-y-1.5">
+        <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                layer.blendMode && layer.blendMode !== 'source-over'
+                  ? 'bg-[#84CC16]'
+                  : 'bg-[#313B31]'
+              }`}
+            />
+            <span className="text-[11px] font-medium text-[#CBD5C8] truncate">Blend Mode</span>
+          </div>
+          <select
+            value={layer.blendMode || 'source-over'}
+            onChange={(e) => onUpdateLayer(layer.id, { blendMode: e.target.value as BlendMode })}
+            aria-label="Shape blend mode"
+            className="h-7 px-2 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#313B31] focus:border-[#84CC16] text-[11px] text-[#F3F6F1] outline-none cursor-pointer"
+          >
+            {BLEND_MODES.map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#131713]">
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <InspectorAccordion
           title="Fill & Color"
           icon={<PaintBucket className="w-3.5 h-3.5" />}

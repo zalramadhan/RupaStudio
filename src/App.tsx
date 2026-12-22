@@ -42,6 +42,8 @@ import type {
   CanvasLayer,
   CustomTextEffectPreset,
   GoogleFontMeta,
+  GraphicPreset,
+  GraphicPresetCategory,
   ImageBlurConfig,
   ImageLayer,
   SavedElement,
@@ -52,6 +54,7 @@ import type {
   Slide,
   TextLayer,
   TextTemplate,
+  ToolMode,
 } from './types/editor';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
@@ -66,6 +69,17 @@ import { CanvasContextMenu, type ContextMenuState } from './components/CanvasCon
 import { CommandPaletteModal, type CommandItem } from './components/CommandPaletteModal';
 import { CustomTextEffectModal } from './components/CustomTextEffectModal';
 import { CustomFontPairingModal } from './components/CustomFontPairingModal';
+import { SaveGraphicPresetModal } from './components/SaveGraphicPresetModal';
+import {
+  captureGraphicPreset,
+  instantiateGraphicPreset,
+  loadLocalGraphicPresets,
+  saveLocalGraphicPresets,
+} from './lib/graphicPresets';
+import {
+  generateTextureDataUrl,
+  type TexturePreset,
+} from './lib/texturePresets';
 import {
   applySavedTextStyleToPatch,
   buildStylePatchForLayer,
@@ -115,6 +129,7 @@ import {
 import { auth, isAdminUser, signInWithGoogle, signOutUser } from './lib/firebase';
 import {
   deleteCloudElement,
+  deleteCloudGraphicPreset,
   deleteCloudProject,
   deleteCloudTemplate,
   deletePublicElement,
@@ -123,6 +138,7 @@ import {
   deletePublicTextPreset,
   fetchCloudBrandKit,
   fetchCloudElements,
+  fetchCloudGraphicPresets,
   fetchCloudProjectsMeta,
   fetchCloudTemplates,
   fetchPublicElements,
@@ -135,6 +151,7 @@ import {
   renameCloudProject,
   saveCloudBrandKit,
   saveCloudElement,
+  saveCloudGraphicPreset,
   saveCloudProject,
   saveCloudTemplate,
   savePublicElement,
@@ -322,7 +339,8 @@ export default function App() {
   const [activeBlurPinId, setActiveBlurPinId] = useState<string | null>(null);
   const [activeBlurStackItemId, setActiveBlurStackItemId] = useState<string | null>(null);
   const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
-  const [toolMode, setToolMode] = useState<'select' | 'text'>('select');
+  const [toolMode, setToolMode] = useState<ToolMode>('select');
+  const [spacePanning, setSpacePanning] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
@@ -367,6 +385,10 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savedElements, setSavedElements] = useState<SavedElement[]>([]);
+  const [graphicPresets, setGraphicPresets] = useState<GraphicPreset[]>(() =>
+    loadLocalGraphicPresets()
+  );
+  const [saveGraphicModalOpen, setSaveGraphicModalOpen] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<TextTemplate[]>([]);
   const [publicTemplates, setPublicTemplates] = useState<TextTemplate[]>([]);
   const [publicElements, setPublicElements] = useState<SavedElement[]>([]);
@@ -591,6 +613,7 @@ export default function App() {
         if (!active) return;
         setSavedElements(localEls);
         setCustomTemplates(localTpls);
+        setGraphicPresets(loadLocalGraphicPresets());
         setProjects(localPrjs);
         if (localKit) setBrandKit(localKit);
         return;
@@ -599,11 +622,12 @@ export default function App() {
       setCloudLoading(true);
       setProjectsLoading(true);
       try {
-        let [cloudTpls, cloudEls, cloudPrjs, cloudKit] = await Promise.all([
+        let [cloudTpls, cloudEls, cloudPrjs, cloudKit, cloudGraphics] = await Promise.all([
           fetchCloudTemplates(user.uid),
           fetchCloudElements(user.uid),
           fetchCloudProjectsMeta(user.uid),
           fetchCloudBrandKit(user.uid),
+          fetchCloudGraphicPresets(user.uid),
         ]);
 
         if (!migratedUidsRef.current.has(user.uid)) {
@@ -637,6 +661,21 @@ export default function App() {
         setCustomTemplates(cloudTpls);
         setSavedElements(cloudEls);
         setProjects(cloudPrjs);
+        {
+          const localGraphics = loadLocalGraphicPresets();
+          const mergedMap = new Map<string, GraphicPreset>();
+          for (const gp of localGraphics) {
+            mergedMap.set(gp.id, gp);
+          }
+          for (const gp of cloudGraphics) {
+            mergedMap.set(gp.id, { ...gp, source: 'cloud' });
+          }
+          const mergedGraphics = Array.from(mergedMap.values()).sort(
+            (a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt)
+          );
+          setGraphicPresets(mergedGraphics);
+          saveLocalGraphicPresets(mergedGraphics);
+        }
         if (cloudKit) {
           setBrandKit(cloudKit);
           void saveLocalBrandKit(cloudKit);
@@ -1908,22 +1947,25 @@ export default function App() {
         fontStyle: 'normal',
         textAlign: 'center',
         lineHeight: 1.15,
-        letterSpacing: preset.id === 'retro' || preset.id === 'hollow' ? 2 : 0,
+        letterSpacing:
+          preset.letterSpacing ?? (preset.id === 'retro' || preset.id === 'hollow' ? 2 : 0),
         fill: preset.fill,
+        fillGradient: preset.fillGradient ? { ...preset.fillGradient } : undefined,
         textTransform: 'uppercase',
         backgroundColor: '#111318',
         backgroundOpacity: 0,
         backgroundPadding: 16,
         backgroundRadius: 8,
-        shadowEnabled: false,
-        shadowColor: '#000000',
-        shadowBlur: 18,
-        shadowOffsetX: 0,
-        shadowOffsetY: 8,
-        shadowOpacity: 0.5,
+        shadowEnabled: preset.shadow?.enabled ?? false,
+        shadowColor: preset.shadow?.color ?? '#000000',
+        shadowBlur: preset.shadow?.blur ?? 18,
+        shadowOffsetX: preset.shadow?.offsetX ?? 0,
+        shadowOffsetY: preset.shadow?.offsetY ?? 8,
+        shadowOpacity: preset.shadow?.opacity ?? 0.5,
         stroke: preset.stroke,
         strokeWidth: preset.strokeWidth,
-        curveAngle: 0,
+        curveAngle: preset.curveAngle ?? 0,
+        grainEffect: preset.grainEffect ? { ...preset.grainEffect } : undefined,
         autoFitBox: true,
         effect3d: { ...preset.effect3d },
       };
@@ -2532,6 +2574,124 @@ export default function App() {
     [authUser, customTemplates, isAdmin, publicTemplates, showToast]
   );
 
+  // Place Shape at Clicked / Dragged Canvas Coordinates (R / O / L tools)
+  const handlePlaceShapeAt = useCallback(
+    (
+      type: 'rect' | 'circle' | 'line',
+      spec: { x: number; y: number; width?: number; height?: number; rotation?: number; isClick?: boolean }
+    ) => {
+      pushUndo();
+      let layer: ShapeLayer;
+      if (type === 'line') {
+        const defaultW = Math.round(canvas.width * 0.35);
+        const w = spec.isClick ? defaultW : Math.max(20, Math.round(spec.width ?? defaultW));
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'line',
+          name: 'Line',
+          x: Math.round(spec.isClick ? spec.x - w / 2 : spec.x),
+          y: Math.round(spec.y),
+          width: w,
+          height: 4,
+          rotation: spec.isClick ? 0 : (spec.rotation ?? 0),
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#84CC16',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 2,
+        };
+      } else if (type === 'circle') {
+        const defaultSize = Math.round(Math.min(canvas.width, canvas.height) * 0.24);
+        const w = spec.isClick ? defaultSize : Math.max(16, Math.round(spec.width ?? defaultSize));
+        const h = spec.isClick ? defaultSize : Math.max(16, Math.round(spec.height ?? defaultSize));
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'circle',
+          name: 'Circle',
+          x: Math.round(spec.isClick ? spec.x - w / 2 : spec.x),
+          y: Math.round(spec.isClick ? spec.y - h / 2 : spec.y),
+          width: w,
+          height: h,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#84CC16',
+          stroke: 'transparent',
+          strokeWidth: 0,
+          cornerRadius: 0,
+        };
+      } else {
+        const defaultW = Math.round(Math.min(canvas.width, canvas.height) * 0.32);
+        const defaultH = Math.round(defaultW * 0.65);
+        const w = spec.isClick ? defaultW : Math.max(16, Math.round(spec.width ?? defaultW));
+        const h = spec.isClick ? defaultH : Math.max(16, Math.round(spec.height ?? defaultH));
+        layer = {
+          id: makeLayerId('shp'),
+          type: 'rect',
+          name: 'Rectangle',
+          x: Math.round(spec.isClick ? spec.x - w / 2 : spec.x),
+          y: Math.round(spec.isClick ? spec.y - h / 2 : spec.y),
+          width: w,
+          height: h,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          fill: '#1E251E',
+          stroke: '#84CC16',
+          strokeWidth: 2,
+          cornerRadius: 16,
+        };
+      }
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      setToolMode('select');
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Sample pixel color via canvas Eyedropper (I)
+  const handleEyedropperPick = useCallback(
+    (hex: string) => {
+      const normalized = hex.toUpperCase();
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(normalized).catch(() => {});
+      }
+      const editable = layersRef.current.filter(
+        (l) => selectedLayerIds.includes(l.id) && !l.locked && l.type !== 'image'
+      );
+      if (editable.length > 0) {
+        const updates = editable.map((l) => {
+          if (l.type === 'text') {
+            return {
+              id: l.id,
+              patch: {
+                fill: normalized,
+                ...(l.fillGradient?.enabled
+                  ? { fillGradient: { ...l.fillGradient, enabled: false } }
+                  : {}),
+              } as Partial<CanvasLayer>,
+            };
+          }
+          return {
+            id: l.id,
+            patch: { fill: normalized } as Partial<CanvasLayer>,
+          };
+        });
+        handleCommitBatchUpdates(updates);
+        showToast(`Applied ${normalized} (copied)`);
+      } else {
+        showToast(`Color ${normalized} copied`);
+      }
+      setToolMode('select');
+    },
+    [handleCommitBatchUpdates, selectedLayerIds, showToast]
+  );
+
   // Add Shapes & Decorative Elements
   const handleAddShape = useCallback(
     (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => {
@@ -2891,6 +3051,133 @@ export default function App() {
     [authUser, isAdmin, publicElements, savedElements, showToast]
   );
 
+  const canvasPreviewBg = useMemo(() => {
+    if (canvas.backgroundGradient.enabled) {
+      return `linear-gradient(${canvas.backgroundGradient.angle}deg, ${canvas.backgroundGradient.from}, ${canvas.backgroundGradient.to})`;
+    }
+    return canvas.backgroundColor || '#131713';
+  }, [canvas.backgroundColor, canvas.backgroundGradient]);
+
+  const handleSaveGraphicPreset = useCallback(
+    async (name: string, category: GraphicPresetCategory): Promise<string | null> => {
+      const currentSelected = layersRef.current.filter((l) => selectedLayerIds.includes(l.id));
+      const captured = captureGraphicPreset(currentSelected, name, category, canvasPreviewBg);
+      if (captured.error || !captured.preset) {
+        return captured.error || 'Could not capture selected layers.';
+      }
+      let nextPreset: GraphicPreset = captured.preset;
+      if (authUser) {
+        try {
+          await saveCloudGraphicPreset(authUser.uid, nextPreset);
+          nextPreset = { ...nextPreset, source: 'cloud' };
+        } catch {
+          showToast('Saved locally (cloud sync failed).', 'error');
+        }
+      }
+      setGraphicPresets((prev) => {
+        const next = [nextPreset, ...prev.filter((p) => p.id !== nextPreset.id)].slice(0, 60);
+        saveLocalGraphicPresets(next);
+        return next;
+      });
+      showToast(
+        nextPreset.source === 'cloud'
+          ? `Graphic “${nextPreset.name}” saved & synced.`
+          : `Graphic “${nextPreset.name}” saved locally.`
+      );
+      return null;
+    },
+    [authUser, canvasPreviewBg, selectedLayerIds, showToast]
+  );
+
+  const handleApplyGraphicPreset = useCallback(
+    async (preset: GraphicPreset) => {
+      if (preset.fonts && preset.fonts.length > 0) {
+        await Promise.all(
+          preset.fonts.map((family) => loadGoogleFont(family, fontsMap.get(family)))
+        );
+      }
+      const inserted = instantiateGraphicPreset(preset, canvas);
+      if (inserted.length === 0) {
+        showToast('Graphic preset is empty or invalid.', 'error');
+        return;
+      }
+      pushUndo();
+      setActiveLayers((prev) => [...prev, ...inserted]);
+      handleSelectLayers(inserted.map((l) => l.id));
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Graphic “${preset.name}” inserted.`);
+    },
+    [canvas, fontsMap, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleDeleteGraphicPreset = useCallback(
+    async (id: string) => {
+      const target = graphicPresets.find((p) => p.id === id);
+      if (authUser && target?.source === 'cloud') {
+        try {
+          await deleteCloudGraphicPreset(authUser.uid, id);
+        } catch {
+          showToast('Failed to remove graphic preset from cloud.', 'error');
+          return;
+        }
+      }
+      setGraphicPresets((prev) => {
+        const next = prev.filter((p) => p.id !== id);
+        saveLocalGraphicPresets(next);
+        return next;
+      });
+      showToast('Graphic preset deleted.');
+    },
+    [authUser, graphicPresets, showToast]
+  );
+
+  const handleApplyTexturePreset = useCallback(
+    (preset: TexturePreset) => {
+      const generated = generateTextureDataUrl(preset.id, canvas.width, canvas.height);
+      if (!generated.src) {
+        showToast('Could not generate texture overlay.', 'error');
+        return;
+      }
+      const texLayer: ImageLayer = {
+        id: makeLayerId('img'),
+        type: 'image',
+        name: `${preset.name} Texture`,
+        src: generated.src,
+        naturalWidth: generated.width,
+        naturalHeight: generated.height,
+        x: 0,
+        y: 0,
+        width: canvas.width,
+        height: canvas.height,
+        rotation: 0,
+        opacity: preset.opacity,
+        blendMode: preset.blendMode,
+        visible: true,
+        locked: false,
+        cornerRadius: 0,
+        frameShape: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        hue: 0,
+        blur: 0,
+        grayscale: false,
+        flipX: false,
+        flipY: false,
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'none',
+      };
+      pushUndo();
+      setActiveLayers((prev) => [...prev, texLayer]);
+      handleSelectLayers([texLayer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Added ${preset.name} (${preset.blendMode}, ${Math.round(preset.opacity * 100)}%).`);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
   const handleAddSamplePhoto = useCallback(
     (photo: SamplePhoto) => {
       const imgLayer: ImageLayer = {
@@ -2947,6 +3234,39 @@ export default function App() {
       });
     },
     [canvas.width, canvas.height, handleCommitLayerUpdate]
+  );
+
+  // Convert an image layer into a full-canvas locked bottom background layer
+  const handleSetImageAsBackground = useCallback(
+    (id: string) => {
+      const target = layersRef.current.find(
+        (l): l is ImageLayer => l.id === id && l.type === 'image'
+      );
+      if (!target) return;
+      pushUndo();
+      const updatedBg: ImageLayer = {
+        ...target,
+        name: 'Background',
+        x: 0,
+        y: 0,
+        width: canvas.width,
+        height: canvas.height,
+        rotation: 0,
+        cornerRadius: 0,
+        frameShape: 'none',
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        visible: true,
+        locked: true,
+      };
+      setActiveLayers((prev) => [updatedBg, ...prev.filter((l) => l.id !== id)]);
+      setSelectedLayerIds([]);
+      setBlurOverlayLayerId(null);
+      setActiveBlurStackItemId(null);
+      showToast('Set photo as background (locked)');
+    },
+    [canvas.height, canvas.width, pushUndo, setActiveLayers, showToast]
   );
 
   // Trigger download helper
@@ -3254,22 +3574,33 @@ export default function App() {
         handleDeleteSelected();
         return;
       }
-      if (!mod && !e.altKey && e.key.toLowerCase() === 't') {
+      if (e.code === 'Space' && !mod && !e.altKey) {
         e.preventDefault();
-        setBlurOverlayLayerId(null);
-        setActiveBlurStackItemId(null);
-        setToolMode('text');
+        if (!e.repeat) setSpacePanning(true);
         return;
       }
-      if (!mod && !e.altKey && e.key.toLowerCase() === 'v') {
-        e.preventDefault();
-        setBlurOverlayLayerId(null);
-        setActiveBlurStackItemId(null);
-        setToolMode('select');
-        return;
+      if (!mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        const toolShortcutMap: Record<string, ToolMode> = {
+          v: 'select',
+          h: 'hand',
+          t: 'text',
+          r: 'rect',
+          o: 'circle',
+          l: 'line',
+          i: 'eyedropper',
+        };
+        const nextTool = toolShortcutMap[key];
+        if (nextTool) {
+          e.preventDefault();
+          setBlurOverlayLayerId(null);
+          setActiveBlurStackItemId(null);
+          setToolMode(nextTool);
+          return;
+        }
       }
       if (e.key === 'Escape') {
-        if (toolMode === 'text') {
+        if (toolMode !== 'select') {
           setToolMode('select');
           return;
         }
@@ -3298,8 +3629,19 @@ export default function App() {
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpacePanning(false);
+    };
+    const onBlur = () => setSpacePanning(false);
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [
     blurOverlayLayerId,
     clipboardLayers.length,
@@ -3786,6 +4128,12 @@ export default function App() {
             onAddShape={handleAddShape}
             onAddVectorIcon={handleAddVectorIcon}
             onApplyPresetSize={handleApplyPresetSize}
+            graphicPresets={graphicPresets}
+            onApplyGraphicPreset={(preset) => void handleApplyGraphicPreset(preset)}
+            onDeleteGraphicPreset={(id) => void handleDeleteGraphicPreset(id)}
+            onOpenSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
+            canSaveGraphicPreset={selectedLayers.length > 0}
+            onApplyTexturePreset={handleApplyTexturePreset}
           />
         )}
 
@@ -3847,8 +4195,12 @@ export default function App() {
             editTextRequestId={editTextRequestId}
             onClearEditTextRequest={() => setEditTextRequestId(null)}
             toolMode={toolMode}
+            spacePanning={spacePanning}
             onToolModeChange={setToolMode}
             onPlaceTextAt={handlePlaceTextAt}
+            onPlaceShapeAt={handlePlaceShapeAt}
+            onPickColor={handleEyedropperPick}
+            onSetImageAsBackground={handleSetImageAsBackground}
             hasCopiedStyle={Boolean(copiedStyle)}
             onCopyStyle={() => {
               if (selectedLayers.length === 1) {
@@ -3879,6 +4231,7 @@ export default function App() {
               setCustomEffectModalOpen(true);
             }}
             onSaveFontPairing={handleOpenSaveFontPairingPair}
+            onSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
             onGroupSelected={handleGroupSelected}
           />
 
@@ -3930,6 +4283,7 @@ export default function App() {
             onBringToFront={handleBringToFront}
             onSendToBack={handleSendToBack}
             onFitImageToCanvas={handleFitImageToCanvas}
+            onSetImageAsBackground={handleSetImageAsBackground}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -3976,6 +4330,7 @@ export default function App() {
               setCustomEffectModalOpen(true);
             }}
             onSaveFontPairing={handleOpenSaveFontPairingPair}
+            onSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
             onApplyTextStyle={(layerId, style) => {
               void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
                 handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
@@ -4082,6 +4437,12 @@ export default function App() {
                   onAddShape={handleAddShape}
                   onAddVectorIcon={handleAddVectorIcon}
                   onApplyPresetSize={handleApplyPresetSize}
+                  graphicPresets={graphicPresets}
+                  onApplyGraphicPreset={(preset) => void handleApplyGraphicPreset(preset)}
+                  onDeleteGraphicPreset={(id) => void handleDeleteGraphicPreset(id)}
+                  onOpenSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
+                  canSaveGraphicPreset={selectedLayers.length > 0}
+                  onApplyTexturePreset={handleApplyTexturePreset}
                 />
               )}
 
@@ -4106,6 +4467,7 @@ export default function App() {
                   onBringToFront={handleBringToFront}
                   onSendToBack={handleSendToBack}
                   onFitImageToCanvas={handleFitImageToCanvas}
+                  onSetImageAsBackground={handleSetImageAsBackground}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}
@@ -4155,6 +4517,7 @@ export default function App() {
                     setCustomEffectModalOpen(true);
                   }}
                   onSaveFontPairing={handleOpenSaveFontPairingPair}
+                  onSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
                   onApplyTextStyle={(layerId, style) => {
                     void loadGoogleFont(style.fontFamily, fontsMap.get(style.fontFamily)).then(() => {
                       handleCommitLayerUpdate(layerId, applySavedTextStyleToPatch(style));
@@ -4281,6 +4644,16 @@ export default function App() {
         onSave={handleSaveCustomTemplate}
       />
 
+      {/* SAVE GRAPHIC PRESET MODAL */}
+      <SaveGraphicPresetModal
+        open={saveGraphicModalOpen}
+        onClose={() => setSaveGraphicModalOpen(false)}
+        selectedLayers={selectedLayers}
+        previewBg={canvasPreviewBg}
+        cloudConnected={Boolean(authUser)}
+        onSave={handleSaveGraphicPreset}
+      />
+
       {/* PROJECTS GALLERY MODAL */}
       <ProjectsModal
         open={projectsOpen}
@@ -4379,6 +4752,11 @@ export default function App() {
         onToggleLock={() => {
           if (selectedLayerIds.length === 1) handleToggleLock(selectedLayerIds[0]);
         }}
+        onSetAsBackground={
+          selectedLayers.length === 1 && selectedLayers[0]?.type === 'image'
+            ? () => handleSetImageAsBackground(selectedLayers[0].id)
+            : undefined
+        }
         onDelete={handleDeleteSelected}
       />
 
@@ -4390,7 +4768,12 @@ export default function App() {
         commands={
           [
             { id: 'tool-select', label: 'Selection Tool', group: 'Tools', shortcut: 'V', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('select'); } },
+            { id: 'tool-hand', label: 'Hand / Pan Tool', group: 'Tools', shortcut: 'H', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('hand'); } },
             { id: 'tool-text', label: 'Text Placement Tool', group: 'Tools', shortcut: 'T', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('text'); } },
+            { id: 'tool-rect', label: 'Rectangle Draw Tool', group: 'Tools', shortcut: 'R', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('rect'); } },
+            { id: 'tool-circle', label: 'Circle Draw Tool', group: 'Tools', shortcut: 'O', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('circle'); } },
+            { id: 'tool-line', label: 'Line Draw Tool', group: 'Tools', shortcut: 'L', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('line'); } },
+            { id: 'tool-eyedropper', label: 'Eyedropper Color Picker', group: 'Tools', shortcut: 'I', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('eyedropper'); } },
             { id: 'add-heading', label: 'Add Heading Text', group: 'Create', onRun: () => void handleAddTextPreset('heading') },
             { id: 'add-3d', label: 'Add 3D Effect Text', group: 'Create', onRun: () => void handleAddTextEffectPreset('retro') },
             { id: 'upload-photo', label: 'Upload Photo', group: 'Create', onRun: () => fileInputRef.current?.click() },
@@ -4403,6 +4786,7 @@ export default function App() {
             { id: 'ungroup', label: 'Ungroup Layers', group: 'Edit', shortcut: 'Ctrl+Shift+G', disabled: !selectedLayers.some((l) => Boolean(l.groupId)), onRun: handleUngroupSelected },
             { id: 'align-center', label: 'Center Horizontally & Vertically', group: 'Layout', disabled: selectedLayers.length === 0, onRun: () => { const hMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-h'); const vMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-v'); const merged = new Map<string, Partial<CanvasLayer>>(); hMap.forEach((p, id) => merged.set(id, { ...p })); vMap.forEach((p, id) => merged.set(id, { ...(merged.get(id) ?? {}), ...p })); if (merged.size > 0) { const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = []; merged.forEach((patch, id) => updates.push({ id, patch })); handleCommitBatchUpdates(updates); } } },
             { id: 'fit-text', label: 'Fit Text Box to Content', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text', onRun: () => { if (selectedLayers[0]) handleFitTextBox(selectedLayers[0].id); } },
+            { id: 'set-photo-bg', label: 'Set Photo as Background', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'image', onRun: () => { if (selectedLayers[0]) handleSetImageAsBackground(selectedLayers[0].id); } },
             { id: 'undo', label: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', disabled: undoStack.length === 0, onRun: handleUndo },
             { id: 'redo', label: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', disabled: redoStack.length === 0, onRun: handleRedo },
             { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },
@@ -4413,6 +4797,7 @@ export default function App() {
             { id: 'open-fonts', label: 'Open Font Pairings', group: 'View', onRun: () => { setActiveTab('fonts'); setLeftPanelVisible(true); setDesktopDrawerOpen(true); if (window.innerWidth < 1024) setMobileSheet('fonts'); } },
             { id: 'create-pairing', label: 'Create Font Pairing', group: 'Create', onRun: handleOpenCreateBlankFontPairing },
             { id: 'save-pairing-selection', label: 'Save Selection as Font Pairing', group: 'Create', disabled: selectedLayers.length !== 2 || selectedTextCount !== 2, onRun: handleOpenSaveFontPairingFromSelection },
+            { id: 'save-graphic-preset', label: 'Save Selection as Graphic Preset', group: 'Create', disabled: selectedLayers.length === 0, onRun: () => setSaveGraphicModalOpen(true) },
             { id: 'open-effects', label: 'Open Effects Panel', group: 'View', onRun: () => { setActiveTab('effects'); setLeftPanelVisible(true); setDesktopDrawerOpen(true); if (window.innerWidth < 1024) setMobileSheet('effects'); } },
             { id: 'open-layers', label: 'Open Layers Panel', group: 'View', onRun: () => { setSelectedLayerIds([]); setInspectorTab('layers'); setRightPanelVisible(true); if (window.innerWidth < 1024) setMobileSheet('inspector'); } },
             { id: 'open-projects', label: 'Open Saved Projects', group: 'File', onRun: () => setProjectsOpen(true) },

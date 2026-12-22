@@ -20,6 +20,8 @@ import type {
   CanvasLayer,
   CustomTextEffectPreset,
   GrainEffect,
+  GraphicPreset,
+  GraphicPresetCategory,
   ImageBlurConfig,
   ImageLayer,
   SavedElement,
@@ -1455,5 +1457,109 @@ export async function migrateAdminAssetsToPublic(
   }
 
   return { templates, elements, presets, pairings };
+}
+
+// ---------------------------------------------------------------------------
+// Private User Graphic Presets (Element + Text Bundles)
+// ---------------------------------------------------------------------------
+
+export async function fetchCloudGraphicPresets(uid: string): Promise<GraphicPreset[]> {
+  const path = `users/${uid}/graphicPresets`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('ownerId', '==', uid),
+      limit(LIST_LIMIT)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((docSnap) => {
+        const d = docSnap.data();
+        const item: GraphicPreset = {
+          id: String(d.id || docSnap.id),
+          ownerId: String(d.ownerId || uid),
+          name: String(d.name || 'Graphic Preset'),
+          category: (d.category as GraphicPresetCategory) || 'Custom',
+          layersJson: String(d.layersJson || '[]'),
+          layerCount: Math.max(1, Number(d.layerCount ?? 1)),
+          fonts: Array.isArray(d.fonts) ? d.fonts.map(String).slice(0, 10) : [],
+          width: Math.max(1, Number(d.width ?? 200)),
+          height: Math.max(1, Number(d.height ?? 100)),
+          previewBg: String(d.previewBg || '#131713'),
+          createdAt: toMillis(d.createdAt),
+          updatedAt: toMillis(d.updatedAt),
+          source: 'cloud',
+        };
+        if (typeof d.previewText === 'string' && d.previewText.length > 0) {
+          item.previewText = d.previewText;
+        }
+        if (typeof d.previewAccent === 'string' && d.previewAccent.length > 0) {
+          item.previewAccent = d.previewAccent;
+        }
+        return item;
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function saveCloudGraphicPreset(
+  uid: string,
+  preset: GraphicPreset
+): Promise<GraphicPreset> {
+  const id = sanitizeId(preset.id, 'grp');
+  const path = `users/${uid}/graphicPresets/${id}`;
+  const validCategories: GraphicPresetCategory[] = [
+    'Badges',
+    'Cards',
+    'Labels',
+    'Stickers',
+    'Headers',
+    'Custom',
+  ];
+  const category = validCategories.includes(preset.category) ? preset.category : 'Custom';
+  const payload: Record<string, unknown> = {
+    id,
+    ownerId: uid,
+    name: preset.name.trim().slice(0, 60) || 'Graphic Preset',
+    category,
+    layersJson: preset.layersJson.slice(0, 250000),
+    layerCount: Math.max(1, Math.min(40, Math.round(preset.layerCount))),
+    fonts: preset.fonts.map((f) => f.slice(0, 80)).slice(0, 10),
+    width: Math.max(1, Math.min(8192, Math.round(preset.width))),
+    height: Math.max(1, Math.min(8192, Math.round(preset.height))),
+    previewBg: (preset.previewBg || '#131713').slice(0, 32),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (preset.previewText) payload.previewText = preset.previewText.slice(0, 40);
+  if (preset.previewAccent) payload.previewAccent = preset.previewAccent.slice(0, 32);
+
+  try {
+    await setDoc(doc(db, path), payload);
+    return {
+      ...preset,
+      id,
+      ownerId: uid,
+      category,
+      source: 'cloud',
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCloudGraphicPreset(
+  uid: string,
+  presetId: string
+): Promise<void> {
+  const id = sanitizeId(presetId, 'grp');
+  const path = `users/${uid}/graphicPresets/${id}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
 }
 
