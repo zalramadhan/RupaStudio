@@ -58,6 +58,9 @@ import {
   Link2,
   Unlink2,
   RefreshCw,
+  PenTool,
+  BoxSelect,
+  Wand2,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -79,6 +82,7 @@ import type {
   StrokeStyle,
   TextEffect3D,
   TextLayer,
+  TextWarpStyle,
 } from '../types/editor';
 import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
 import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
@@ -102,6 +106,28 @@ import {
   normalizeGrainEffect,
 } from '../lib/grainEffects';
 import { normalizeFrostedGlass } from '../lib/frostedGlass';
+import {
+  FILTER_GALLERY_MAP,
+  isFilterGalleryActive,
+} from '../lib/filterGallery';
+import {
+  DEFAULT_TEXT_TRANSFORM,
+  isPerspectiveActive,
+  isTextTransformActive,
+  normalizeTextTransform,
+  TEXT_WARP_PRESETS,
+} from '../lib/textTransform';
+import {
+  canConvertShapeToPath,
+  denormalizePathNodes,
+  normalizeCanvasPathNodes,
+  simplifyVectorPath,
+  smoothVectorPath,
+} from '../lib/vectorPath';
+import {
+  canRunPathfinder,
+  type PathfinderOperation,
+} from '../lib/pathfinder';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
 import { LayerStackPanel } from './LayerStackPanel';
@@ -126,6 +152,13 @@ interface RightInspectorProps {
   onFitImageToCanvas: (id: string) => void;
   onSetImageAsBackground?: (id: string) => void;
   onReplaceImage?: (id: string) => void;
+  editingPathLayerId?: string | null;
+  onEditPathChange?: (layerId: string | null) => void;
+  onConvertShapeToPath?: (layerId: string) => void;
+  onPathfinderOp?: (op: PathfinderOperation) => void;
+  editingWarpLayerId?: string | null;
+  onEditWarpChange?: (layerId: string | null) => void;
+  onOpenFilterGallery?: (layerId: string) => void;
   onBatchOpacity: (opacity: number) => void;
   onSaveCustomSwatch: (hex: string) => void;
   onGroupSelected: () => void;
@@ -494,7 +527,7 @@ const DropShadowEditor: React.FC<{
   const opacity = layer.shadowOpacity ?? 0.55;
 
   const accentGlow =
-    (layer.type === 'text' || layer.type === 'rect' || layer.type === 'circle' || layer.type === 'star' || layer.type === 'badge' || layer.type === 'arrow' || layer.type === 'icon' || layer.type === 'line') &&
+    (layer.type === 'text' || layer.type === 'rect' || layer.type === 'circle' || layer.type === 'star' || layer.type === 'badge' || layer.type === 'arrow' || layer.type === 'icon' || layer.type === 'line' || layer.type === 'path') &&
     layer.fill &&
     layer.fill !== 'transparent' &&
     layer.fill.startsWith('#') &&
@@ -1601,6 +1634,13 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onFitImageToCanvas,
   onSetImageAsBackground,
   onReplaceImage,
+  editingPathLayerId = null,
+  onEditPathChange,
+  onConvertShapeToPath,
+  onPathfinderOp,
+  editingWarpLayerId = null,
+  onEditWarpChange,
+  onOpenFilterGallery,
   onBatchOpacity,
   onSaveCustomSwatch,
   onGroupSelected,
@@ -1956,6 +1996,65 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </button>
         </div>
 
+        {canRunPathfinder(selectedLayers) && onPathfinderOp && (
+          <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#F3F6F1]">Pathfinder</span>
+              <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                {selectedLayers.length} shapes
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'unite', label: 'Unite', title: 'Merge selected shapes into one path' },
+                  { id: 'subtract', label: 'Minus', title: 'Subtract upper shapes from bottom shape' },
+                  { id: 'intersect', label: 'Inter.', title: 'Keep only overlapping area' },
+                  { id: 'exclude', label: 'Excl.', title: 'Exclude overlapping area (XOR)' },
+                ] as const
+              ).map((op) => (
+                <button
+                  key={op.id}
+                  type="button"
+                  onClick={() => onPathfinderOp(op.id)}
+                  title={op.title}
+                  className="h-12 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#84CC16]/70 hover:text-[#A3E635] text-[#CBD5C8] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                >
+                  <svg viewBox="0 0 24 24" className="w-4 h-4">
+                    {op.id === 'unite' && (
+                      <>
+                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.9" />
+                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.9" />
+                      </>
+                    )}
+                    {op.id === 'subtract' && (
+                      <>
+                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" />
+                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="#090B09" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 1.5" />
+                      </>
+                    )}
+                    {op.id === 'intersect' && (
+                      <>
+                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
+                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
+                        <rect x="10" y="10" width="4" height="4" fill="currentColor" />
+                      </>
+                    )}
+                    {op.id === 'exclude' && (
+                      <>
+                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.85" />
+                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.85" />
+                        <rect x="10" y="10" width="4" height="4" fill="#090B09" />
+                      </>
+                    )}
+                  </svg>
+                  <span className="text-[9.5px] font-medium leading-none">{op.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {onSaveFontPairing &&
           selectedLayers.length === 2 &&
           selectedLayers[0].type === 'text' &&
@@ -2087,6 +2186,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     return (
       <div className="space-y-2.5">
+        {onOpenFilterGallery && (
+          <button
+            type="button"
+            onClick={() => onOpenFilterGallery(layer.id)}
+            className="w-full h-8 px-2.5 rounded-lg bg-[#090B09] border border-[#242C24] hover:border-[#84CC16]/60 flex items-center justify-between gap-2 text-[11px] transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#CBD5C8]">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#A3E635]" />
+              Filter Gallery
+            </span>
+            <span className="text-[10px] font-mono text-[#98A695] truncate">
+              {isFilterGalleryActive(layer.filterGallery) && layer.filterGallery
+                ? FILTER_GALLERY_MAP[layer.filterGallery.id]?.name || 'Active'
+                : 'Open'}
+            </span>
+          </button>
+        )}
         {/* Compact Text Content Box */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -2992,6 +3108,173 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </p>
           </InspectorAccordion>
 
+          {/* Text Transform: Warp, Perspective & Skew */}
+          {(() => {
+            const tx = normalizeTextTransform(layer.transformConfig);
+            const active = isTextTransformActive(layer.transformConfig);
+            const hasPersp = isPerspectiveActive(layer.transformConfig);
+            const summary = !active
+              ? 'Off'
+              : tx.warpStyle !== 'none' && Math.abs(tx.warpAmount) > 0
+                ? `${tx.warpStyle[0].toUpperCase()}${tx.warpStyle.slice(1)} ${tx.warpAmount}%`
+                : hasPersp
+                  ? 'Perspective'
+                  : `Skew ${tx.skewX}°/${tx.skewY}°`;
+            return (
+              <InspectorAccordion
+                title="Transform & Warp"
+                icon={<BoxSelect className="w-3.5 h-3.5" />}
+                open={Boolean(openSections.textWarp)}
+                onToggle={() => toggleSection('textWarp')}
+                active={active}
+                summary={summary}
+              >
+                <div className="space-y-2.5">
+                  {onEditWarpChange && !layer.locked && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onEditWarpChange(editingWarpLayerId === layer.id ? null : layer.id)
+                        }
+                        className={`h-7 px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                          editingWarpLayerId === layer.id
+                            ? 'bg-[#84CC16] border-[#84CC16] text-[#090B09]'
+                            : 'bg-[#090B09] border-[#242C24] text-[#F3F6F1] hover:border-[#84CC16]/60'
+                        }`}
+                      >
+                        {editingWarpLayerId === layer.id ? 'Done Editing' : 'Edit on Canvas'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateLayer(layer.id, {
+                            transformConfig: {
+                              ...DEFAULT_TEXT_TRANSFORM,
+                              perspectiveCorners: [
+                                [0, 0],
+                                [0, 0],
+                                [0, 0],
+                                [0, 0],
+                              ],
+                            },
+                          });
+                        }}
+                        className="h-7 px-2 rounded-md border border-[#242C24] bg-[#090B09] hover:border-[#313B31] text-[11px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset
+                      </button>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="text-[10px] text-[#98A695] mb-1">Warp Style</div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {TEXT_WARP_PRESETS.map((p) => {
+                        const selected = tx.warpStyle === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateLayer(layer.id, {
+                                transformConfig: {
+                                  ...tx,
+                                  warpStyle: p.id as TextWarpStyle,
+                                  warpAmount:
+                                    p.id === 'none'
+                                      ? 0
+                                      : Math.abs(tx.warpAmount) < 5
+                                        ? 40
+                                        : tx.warpAmount,
+                                },
+                              })
+                            }
+                            className={`h-6 px-1 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#84CC16] text-[#090B09]'
+                                : 'bg-[#090B09] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {tx.warpStyle !== 'none' && (
+                    <label className="block space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-[#98A695]">Warp Bend</span>
+                        <span className="font-mono tabular-nums text-[#A3E635]">
+                          {Math.round(tx.warpAmount)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-100}
+                        max={100}
+                        value={tx.warpAmount}
+                        onChange={(e) =>
+                          onUpdateLayerLive(layer.id, {
+                            transformConfig: { ...tx, warpAmount: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full accent-[#84CC16] cursor-pointer"
+                      />
+                    </label>
+                  )}
+
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-[#98A695]">Skew X</span>
+                      <span className="font-mono tabular-nums text-[#CBD5C8]">
+                        {Math.round(tx.skewX)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-45}
+                      max={45}
+                      value={tx.skewX}
+                      onChange={(e) =>
+                        onUpdateLayerLive(layer.id, {
+                          transformConfig: { ...tx, skewX: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full accent-[#84CC16] cursor-pointer"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-[#98A695]">Skew Y</span>
+                      <span className="font-mono tabular-nums text-[#CBD5C8]">
+                        {Math.round(tx.skewY)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-45}
+                      max={45}
+                      value={tx.skewY}
+                      onChange={(e) =>
+                        onUpdateLayerLive(layer.id, {
+                          transformConfig: { ...tx, skewY: Number(e.target.value) },
+                        })
+                      }
+                      className="w-full accent-[#84CC16] cursor-pointer"
+                    />
+                  </label>
+                  <p className="text-[10px] text-[#637061] leading-snug">
+                    Drag corners in Edit on Canvas mode for custom 4-point perspective.
+                  </p>
+                </div>
+              </InspectorAccordion>
+            );
+          })()}
+
           {/* Text Box Background Dropdown */}
           <InspectorAccordion
             title="Text Box Background"
@@ -3135,6 +3418,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             ))}
           </select>
         </div>
+
+        {onOpenFilterGallery && (
+          <button
+            type="button"
+            onClick={() => onOpenFilterGallery(layer.id)}
+            className="w-full h-8 px-2.5 rounded-lg bg-[#090B09] border border-[#242C24] hover:border-[#84CC16]/60 flex items-center justify-between gap-2 text-[11px] transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5 font-medium text-[#CBD5C8]">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#A3E635]" />
+              Filter Gallery
+            </span>
+            <span className="text-[10px] font-mono text-[#98A695] truncate">
+              {isFilterGalleryActive(layer.filterGallery) && layer.filterGallery
+                ? FILTER_GALLERY_MAP[layer.filterGallery.id]?.name || 'Active'
+                : 'Open'}
+            </span>
+          </button>
+        )}
 
         <InspectorAccordion
           title="Frame & Crop"
@@ -3560,6 +3861,93 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     return (
       <div className="space-y-1.5">
+        {layer.type === 'path' && (
+          <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
+                <PenTool className="w-3.5 h-3.5 text-[#A3E635]" />
+                <span>Vector Path</span>
+              </div>
+              <span className="text-[10px] font-mono tabular-nums text-[#637061]">
+                {layer.pathNodes?.length ?? 0} pts · {layer.pathClosed ? 'Closed' : 'Open'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onEditPathChange?.(editingPathLayerId === layer.id ? null : layer.id)
+                }
+                className={`h-7 px-2 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                  editingPathLayerId === layer.id
+                    ? 'bg-[#84CC16] border-[#84CC16] text-[#090B09]'
+                    : 'bg-[#131713] border-[#242C24] text-[#F3F6F1] hover:border-[#84CC16]/60'
+                }`}
+              >
+                {editingPathLayerId === layer.id ? 'Done Editing' : 'Edit Path'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextClosed = !layer.pathClosed;
+                  onUpdateLayer(layer.id, {
+                    pathClosed: nextClosed,
+                  });
+                }}
+                className="h-7 px-2 rounded-md border border-[#242C24] bg-[#131713] hover:border-[#313B31] text-[11px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] transition-colors cursor-pointer"
+              >
+                {layer.pathClosed ? 'Open Path' : 'Close Path'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={layer.locked || (layer.pathNodes?.length ?? 0) < 3}
+                onClick={() => {
+                  const abs = denormalizePathNodes(layer);
+                  const smoothed = smoothVectorPath(abs, Boolean(layer.pathClosed), 0.55, true);
+                  const norm = normalizeCanvasPathNodes(smoothed, Boolean(layer.pathClosed));
+                  onUpdateLayer(layer.id, norm);
+                }}
+                title="Automatically smooth Bezier curves while preserving sharp corners"
+                className="h-7 px-2 rounded-md border border-[#242C24] bg-[#131713] hover:border-[#84CC16]/60 hover:text-[#A3E635] disabled:opacity-40 text-[10.5px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Wand2 className="w-3 h-3" />
+                Smooth Path
+              </button>
+              <button
+                type="button"
+                disabled={layer.locked || (layer.pathNodes?.length ?? 0) < 3}
+                onClick={() => {
+                  const abs = denormalizePathNodes(layer);
+                  const simplified = simplifyVectorPath(abs, Boolean(layer.pathClosed), 5, true);
+                  const norm = normalizeCanvasPathNodes(simplified, Boolean(layer.pathClosed));
+                  onUpdateLayer(layer.id, norm);
+                }}
+                title="Reduce redundant anchor points while preserving curve silhouette"
+                className="h-7 px-2 rounded-md border border-[#242C24] bg-[#131713] hover:border-[#84CC16]/60 hover:text-[#A3E635] disabled:opacity-40 text-[10.5px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Spline className="w-3 h-3" />
+                Simplify Path
+              </button>
+            </div>
+          </div>
+        )}
+        {canConvertShapeToPath(layer.type) && !layer.locked && onConvertShapeToPath && (
+          <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
+              <PenTool className="w-3.5 h-3.5 text-[#A3E635]" />
+              <span>Vector Editing</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onConvertShapeToPath(layer.id)}
+              className="h-6 px-2 rounded-md border border-[#242C24] bg-[#131713] hover:border-[#84CC16]/60 hover:text-[#A3E635] text-[10.5px] font-medium text-[#F3F6F1] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Convert to Path
+            </button>
+          </div>
+        )}
         <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -4052,7 +4440,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   ? 'Photo Properties'
                   : selectedLayer.type === 'icon'
                     ? 'Icon Properties'
-                    : 'Shape Properties'
+                    : selectedLayer.type === 'path'
+                      ? 'Vector Path Properties'
+                      : 'Shape Properties'
               : 'Layers & Canvas'}
         </h2>
         <div className="flex items-center gap-1">
@@ -4218,7 +4608,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 selectedLayer.type === 'arrow' ||
                 selectedLayer.type === 'star' ||
                 selectedLayer.type === 'badge' ||
-                selectedLayer.type === 'icon') &&
+                selectedLayer.type === 'icon' ||
+                selectedLayer.type === 'path') &&
                 renderShapeSettings(selectedLayer)}
             </div>
 

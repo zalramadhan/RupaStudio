@@ -15,6 +15,7 @@ import {
   Lock,
   Minus,
   Pencil,
+  PenTool,
   Sparkles,
   Square,
   Star,
@@ -24,6 +25,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import type { CanvasLayer } from '../types/editor';
+import { isTextureLayer } from '../lib/texturePresets';
 
 export interface LayerStackPanelProps {
   layers: CanvasLayer[];
@@ -170,6 +172,7 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
               {layer.type === 'star' && <Star className="w-3.5 h-3.5" />}
               {layer.type === 'badge' && <BadgeCheck className="w-3.5 h-3.5" />}
               {layer.type === 'icon' && <Sparkles className="w-3.5 h-3.5" />}
+              {layer.type === 'path' && <PenTool className="w-3.5 h-3.5" />}
             </span>
 
             <div
@@ -216,13 +219,20 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
                   </button>
                 </form>
               ) : (
-                <div className="flex items-center gap-1 min-w-0">
-                  <div className="text-[11px] text-[#F3F6F1] truncate">{displayLabel}</div>
-                  {layer.groupId && (
-                    <Group
-                      className="w-3 h-3 text-[#A3E635]/80 shrink-0"
-                      aria-label="In group"
-                    />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <div className="text-[11px] text-[#F3F6F1] truncate">{displayLabel}</div>
+                    {layer.groupId && (
+                      <Group
+                        className="w-3 h-3 text-[#A3E635]/80 shrink-0"
+                        aria-label="In group"
+                      />
+                    )}
+                  </div>
+                  {isTextureLayer(layer) && (
+                    <div className="text-[9.5px] text-[#637061] leading-tight truncate">
+                      Texture · Layers only
+                    </div>
                   )}
                 </div>
               )}

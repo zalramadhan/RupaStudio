@@ -6,6 +6,7 @@ import type {
   PhotoFilterPresetId,
   TextLayer,
 } from '../types/editor';
+import { isTextureLayer } from './texturePresets';
 
 export interface PhotoFilterPreset {
   id: PhotoFilterPresetId;
@@ -482,6 +483,7 @@ export interface SnapGuideLine {
   start: number;
   end: number;
   kind: 'canvas' | 'layer' | 'thirds' | 'grid';
+  label?: 'Center' | 'Edge';
 }
 
 export interface GapIndicator {
@@ -514,22 +516,23 @@ export function computeSmartSnap(
     kind: SnapGuideLine['kind'];
     start: number;
     end: number;
+    label?: 'Center' | 'Edge';
   };
 
   const vTargets: TargetEntry[] = [
-    { value: 0, kind: 'canvas', start: 0, end: canvasH },
+    { value: 0, kind: 'canvas', start: 0, end: canvasH, label: 'Edge' },
     { value: marginX, kind: 'canvas', start: 0, end: canvasH },
-    { value: canvasW / 2, kind: 'canvas', start: 0, end: canvasH },
+    { value: canvasW / 2, kind: 'canvas', start: 0, end: canvasH, label: 'Center' },
     { value: canvasW - marginX, kind: 'canvas', start: 0, end: canvasH },
-    { value: canvasW, kind: 'canvas', start: 0, end: canvasH },
+    { value: canvasW, kind: 'canvas', start: 0, end: canvasH, label: 'Edge' },
   ];
 
   const hTargets: TargetEntry[] = [
-    { value: 0, kind: 'canvas', start: 0, end: canvasW },
+    { value: 0, kind: 'canvas', start: 0, end: canvasW, label: 'Edge' },
     { value: marginY, kind: 'canvas', start: 0, end: canvasW },
-    { value: canvasH / 2, kind: 'canvas', start: 0, end: canvasW },
+    { value: canvasH / 2, kind: 'canvas', start: 0, end: canvasW, label: 'Center' },
     { value: canvasH - marginY, kind: 'canvas', start: 0, end: canvasW },
-    { value: canvasH, kind: 'canvas', start: 0, end: canvasW },
+    { value: canvasH, kind: 'canvas', start: 0, end: canvasW, label: 'Edge' },
   ];
 
   if (options.showThirds) {
@@ -544,16 +547,16 @@ export function computeSmartSnap(
   }
 
   for (const o of others) {
-    if (!o.visible) continue;
+    if (!o.visible || isTextureLayer(o)) continue;
     vTargets.push(
-      { value: o.x, kind: 'layer', start: o.y, end: o.y + o.height },
-      { value: o.x + o.width / 2, kind: 'layer', start: o.y, end: o.y + o.height },
-      { value: o.x + o.width, kind: 'layer', start: o.y, end: o.y + o.height }
+      { value: o.x, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Edge' },
+      { value: o.x + o.width / 2, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Center' },
+      { value: o.x + o.width, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Edge' }
     );
     hTargets.push(
-      { value: o.y, kind: 'layer', start: o.x, end: o.x + o.width },
-      { value: o.y + o.height / 2, kind: 'layer', start: o.x, end: o.x + o.width },
-      { value: o.y + o.height, kind: 'layer', start: o.x, end: o.x + o.width }
+      { value: o.y, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Edge' },
+      { value: o.y + o.height / 2, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Center' },
+      { value: o.y + o.height, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Edge' }
     );
   }
 
@@ -562,9 +565,9 @@ export function computeSmartSnap(
   let snappedX = movingBox.x;
 
   const myXs = [
-    { offset: 0, pos: movingBox.x },
-    { offset: movingBox.width / 2, pos: movingBox.x + movingBox.width / 2 },
-    { offset: movingBox.width, pos: movingBox.x + movingBox.width },
+    { offset: 0, pos: movingBox.x, isCenter: false },
+    { offset: movingBox.width / 2, pos: movingBox.x + movingBox.width / 2, isCenter: true },
+    { offset: movingBox.width, pos: movingBox.x + movingBox.width, isCenter: false },
   ];
 
   for (const my of myXs) {
@@ -579,6 +582,7 @@ export function computeSmartSnap(
           start: t.kind === 'layer' ? Math.min(t.start, movingBox.y) : 0,
           end: t.kind === 'layer' ? Math.max(t.end, movingBox.y + movingBox.height) : canvasH,
           kind: t.kind,
+          label: my.isCenter || t.label === 'Center' ? 'Center' : t.label,
         };
       }
     }
@@ -589,9 +593,9 @@ export function computeSmartSnap(
   let snappedY = movingBox.y;
 
   const myYs = [
-    { offset: 0, pos: movingBox.y },
-    { offset: movingBox.height / 2, pos: movingBox.y + movingBox.height / 2 },
-    { offset: movingBox.height, pos: movingBox.y + movingBox.height },
+    { offset: 0, pos: movingBox.y, isCenter: false },
+    { offset: movingBox.height / 2, pos: movingBox.y + movingBox.height / 2, isCenter: true },
+    { offset: movingBox.height, pos: movingBox.y + movingBox.height, isCenter: false },
   ];
 
   for (const my of myYs) {
@@ -606,6 +610,7 @@ export function computeSmartSnap(
           start: t.kind === 'layer' ? Math.min(t.start, movingBox.x) : 0,
           end: t.kind === 'layer' ? Math.max(t.end, movingBox.x + movingBox.width) : canvasW,
           kind: t.kind,
+          label: my.isCenter || t.label === 'Center' ? 'Center' : t.label,
         };
       }
     }

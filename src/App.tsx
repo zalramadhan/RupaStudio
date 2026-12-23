@@ -71,6 +71,11 @@ import { CustomTextEffectModal } from './components/CustomTextEffectModal';
 import { CustomFontPairingModal } from './components/CustomFontPairingModal';
 import { SaveGraphicPresetModal } from './components/SaveGraphicPresetModal';
 import {
+  FilterGalleryModal,
+  isFilterGallerySupportedLayer,
+} from './components/FilterGalleryModal';
+import { FILTER_GALLERY_MAP } from './lib/filterGallery';
+import {
   captureGraphicPreset,
   instantiateGraphicPreset,
   loadLocalGraphicPresets,
@@ -97,6 +102,25 @@ import {
   scaleLayersForResize,
   type AlignAction,
 } from './lib/layoutUtils';
+import {
+  canConvertShapeToPath,
+  denormalizePathNodes,
+  normalizeCanvasPathNodes,
+  shapeToVectorPath,
+  simplifyVectorPath,
+  smoothVectorPath,
+  type NormalizedPathResult,
+} from './lib/vectorPath';
+import {
+  applyPathfinderOperation,
+  canRunPathfinder,
+  type PathfinderOperation,
+} from './lib/pathfinder';
+import {
+  exportCanvasToSvg,
+  parseSvgToLayers,
+} from './lib/svgIO';
+import type { FilterGalleryConfig } from './types/editor';
 import {
   computeAnchoredX,
   computeMinWidthToKeepLines,
@@ -339,6 +363,10 @@ export default function App() {
   const [activeBlurPinId, setActiveBlurPinId] = useState<string | null>(null);
   const [activeBlurStackItemId, setActiveBlurStackItemId] = useState<string | null>(null);
   const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
+  const [editingPathLayerId, setEditingPathLayerId] = useState<string | null>(null);
+  const [editingWarpLayerId, setEditingWarpLayerId] = useState<string | null>(null);
+  const [filterGalleryLayerId, setFilterGalleryLayerId] = useState<string | null>(null);
+  const [smartSnapEnabled, setSmartSnapEnabled] = useState(true);
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [spacePanning, setSpacePanning] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
@@ -488,6 +516,7 @@ export default function App() {
 
   const stageHandleRef = useRef<CanvasStageHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const svgInputRef = useRef<HTMLInputElement | null>(null);
   const replaceImageInputRef = useRef<HTMLInputElement | null>(null);
   const replaceImageTargetIdRef = useRef<string | null>(null);
   const elementInputRef = useRef<HTMLInputElement | null>(null);
@@ -1032,6 +1061,8 @@ export default function App() {
 
   const handleSelectLayers = useCallback((ids: string[]) => {
     setSelectedLayerIds(ids);
+    setEditingPathLayerId((prev) => (prev && ids.includes(prev) ? prev : null));
+    setEditingWarpLayerId((prev) => (prev && ids.includes(prev) ? prev : null));
   }, []);
 
   const handleToggleSelectLayer = useCallback((id: string) => {
@@ -2656,6 +2687,137 @@ export default function App() {
     [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
+  // Create Vector Path layer from Pen Tool (P)
+  const handleCreatePathLayer = useCallback(
+    (result: NormalizedPathResult) => {
+      pushUndo();
+      const closed = result.pathClosed;
+      const layer: ShapeLayer = {
+        id: makeLayerId('pth'),
+        type: 'path',
+        name: closed ? 'Vector Shape' : 'Vector Path',
+        x: Math.round(result.x),
+        y: Math.round(result.y),
+        width: Math.max(8, Math.round(result.width)),
+        height: Math.max(8, Math.round(result.height)),
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        fill: closed ? '#84CC16' : 'transparent',
+        stroke: '#A3E635',
+        strokeWidth: closed ? 0 : 3,
+        cornerRadius: 0,
+        pathNodes: result.pathNodes,
+        pathClosed: closed,
+      };
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      setEditingPathLayerId(null);
+      setToolMode('select');
+      showToast(closed ? 'Closed path created — double-click to edit' : 'Path created — double-click to edit');
+    },
+    [handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Convert basic shapes (rect, circle, star, arrow) into editable Bezier vector paths
+  const handleConvertShapeToPath = useCallback(
+    (layerId: string) => {
+      const target = layersRef.current.find((l) => l.id === layerId);
+      if (!target || target.locked || !canConvertShapeToPath(target.type)) return;
+      const shape = target as ShapeLayer;
+      const converted = shapeToVectorPath(shape);
+      if (!converted) return;
+      pushUndo();
+      setActiveLayers((prev) =>
+        prev.map((l) =>
+          l.id === layerId
+            ? ({
+                ...l,
+                type: 'path',
+                name: l.name.endsWith('Path') ? l.name : `${l.name} Path`,
+                cornerRadius: 0,
+                cornerRadii: undefined,
+                pathNodes: converted.pathNodes,
+                pathClosed: converted.pathClosed,
+              } as ShapeLayer)
+            : l
+        )
+      );
+      handleSelectLayers([layerId]);
+      setToolMode('select');
+      setEditingPathLayerId(layerId);
+      showToast('Converted to editable vector path');
+    },
+    [handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Import SVG text as editable vector ShapeLayers
+  const handleImportSvgText = useCallback(
+    (svgText: string, fileName?: string) => {
+      const groupId = `grp-svg-${Date.now()}`;
+      const imported = parseSvgToLayers(
+        svgText,
+        canvas.width,
+        canvas.height,
+        () => makeLayerId('svg'),
+        groupId
+      );
+      if (imported.length === 0) {
+        showToast('No supported vector shapes found in SVG.');
+        return;
+      }
+      pushUndo();
+      setActiveLayers((prev) => [...prev, ...imported]);
+      handleSelectLayers(imported.map((l) => l.id));
+      setToolMode('select');
+      const label = fileName ? fileName.replace(/\.svg$/i, '') : 'SVG';
+      showToast(
+        `Imported ${label} (${imported.length} editable ${imported.length === 1 ? 'path' : 'paths'})`
+      );
+    },
+    [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Execute Vector Pathfinder boolean operation (Unite / Subtract / Intersect / Exclude)
+  const handlePathfinderOp = useCallback(
+    (op: PathfinderOperation) => {
+      const ordered = layersRef.current.filter((l) => selectedLayerIds.includes(l.id));
+      if (!canRunPathfinder(ordered)) {
+        showToast('Select 2 or more unlocked shapes to combine.');
+        return;
+      }
+      const result = applyPathfinderOperation(
+        ordered as ShapeLayer[],
+        op,
+        makeLayerId('pth')
+      );
+      if (!result) {
+        showToast('Shapes do not overlap or produced an empty path.');
+        return;
+      }
+      pushUndo();
+      const removeSet = new Set(ordered.map((l) => l.id));
+      const firstIdx = layersRef.current.findIndex((l) => removeSet.has(l.id));
+      setActiveLayers((prev) => {
+        const filtered = prev.filter((l) => !removeSet.has(l.id));
+        const insertAt = Math.max(0, Math.min(filtered.length, firstIdx));
+        filtered.splice(insertAt, 0, result);
+        return filtered;
+      });
+      handleSelectLayers([result.id]);
+      setEditingPathLayerId(null);
+      const labelMap: Record<PathfinderOperation, string> = {
+        unite: 'Shapes united',
+        subtract: 'Front subtracted',
+        intersect: 'Intersection created',
+        exclude: 'Overlap excluded',
+      };
+      showToast(labelMap[op]);
+    },
+    [handleSelectLayers, pushUndo, selectedLayerIds, setActiveLayers, showToast]
+  );
+
   // Sample pixel color via canvas Eyedropper (I)
   const handleEyedropperPick = useCallback(
     (hex: string) => {
@@ -2864,6 +3026,14 @@ export default function App() {
       setUploadingPhoto(true);
       try {
         for (const file of list) {
+          if (
+            file.type === 'image/svg+xml' ||
+            file.name.toLowerCase().endsWith('.svg')
+          ) {
+            const text = await file.text();
+            handleImportSvgText(text, file.name);
+            continue;
+          }
           const prepared = await compressImageFile(file);
 
           const scale = Math.min(
@@ -2910,9 +3080,12 @@ export default function App() {
           handleSelectLayers([imgLayer.id]);
         }
         if (window.innerWidth < 1024) setMobileSheet(null);
-        showToast(
-          list.length > 1 ? `${list.length} photos added.` : 'Photo added.'
-        );
+        const photoCount = list.filter(
+          (f) => f.type !== 'image/svg+xml' && !f.name.toLowerCase().endsWith('.svg')
+        ).length;
+        if (photoCount > 0) {
+          showToast(photoCount > 1 ? `${photoCount} photos added.` : 'Photo added.');
+        }
       } catch (err) {
         showToast((err as Error).message || 'Failed to open photo.', 'error');
       } finally {
@@ -2920,7 +3093,15 @@ export default function App() {
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     },
-    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+    [
+      canvas.width,
+      canvas.height,
+      handleImportSvgText,
+      handleSelectLayers,
+      pushUndo,
+      setActiveLayers,
+      showToast,
+    ]
   );
 
   const handleTriggerReplaceImage = useCallback((layerId: string) => {
@@ -3202,12 +3383,13 @@ export default function App() {
         cropX: 0,
         cropY: 0,
         filterPreset: 'none',
+        isTexture: true,
       };
       pushUndo();
       setActiveLayers((prev) => [...prev, texLayer]);
       handleSelectLayers([texLayer.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
-      showToast(`Added ${preset.name} (${preset.blendMode}, ${Math.round(preset.opacity * 100)}%).`);
+      showToast(`Added ${preset.name} overlay (click-through — select via Layers).`);
     },
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
@@ -3326,6 +3508,48 @@ export default function App() {
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '') || 'rupa-studio-design';
       const ext = format === 'jpeg' ? 'jpg' : format;
+
+      // Pure vector SVG export (active, ZIP, or separate slides)
+      if (format === 'svg') {
+        const allSlides = slidesRef.current;
+        if (scope === 'active' || allSlides.length <= 1) {
+          const svgStr = exportCanvasToSvg(canvas, layersRef.current, { transparentBg });
+          const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const suffix = allSlides.length > 1 ? `-slide-${activeSlideIndex + 1}` : '';
+          triggerDownload(url, `${safeName}${suffix}.svg`);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+          showToast('Design downloaded as SVG.');
+          return;
+        }
+        if (scope === 'zip') {
+          const zip = new JSZip();
+          for (let i = 0; i < allSlides.length; i++) {
+            const s = allSlides[i];
+            onProgress?.(i + 1, allSlides.length);
+            const svgStr = exportCanvasToSvg(s.canvas, s.layers, { transparentBg });
+            zip.file(`${safeName}-slide-${String(i + 1).padStart(2, '0')}.svg`, svgStr);
+          }
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          const url = URL.createObjectURL(zipBlob);
+          triggerDownload(url, `${safeName}-${allSlides.length}-slide-svg.zip`);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+          showToast(`${allSlides.length} SVG slides packaged into ZIP.`);
+          return;
+        }
+        for (let i = 0; i < allSlides.length; i++) {
+          const s = allSlides[i];
+          onProgress?.(i + 1, allSlides.length);
+          const svgStr = exportCanvasToSvg(s.canvas, s.layers, { transparentBg });
+          const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          triggerDownload(url, `${safeName}-slide-${i + 1}.svg`);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+          await new Promise<void>((resolve) => setTimeout(resolve, 140));
+        }
+        showToast(`${allSlides.length} slides downloaded as SVG.`);
+        return;
+      }
 
       if (scope === 'active' || slidesRef.current.length <= 1) {
         if (scope === 'pdf') {
@@ -3466,7 +3690,7 @@ export default function App() {
       setActiveSlideId(originalSlideId);
       showToast(`${allSlides.length} slides downloaded (${ext.toUpperCase()}).`);
     },
-    [activeSlideIndex, canvas.width, canvas.height, showToast, title]
+    [activeSlideIndex, canvas, showToast, title]
   );
 
   // Copy active slide as PNG to clipboard
@@ -3604,6 +3828,9 @@ export default function App() {
         }
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerIds.length > 0) {
+        if (toolMode === 'pen' || editingPathLayerId || editingWarpLayerId || filterGalleryLayerId) {
+          return;
+        }
         e.preventDefault();
         handleDeleteSelected();
         return;
@@ -3614,6 +3841,10 @@ export default function App() {
         return;
       }
       if (!mod && !e.altKey) {
+        if (editingPathLayerId) {
+          // Keep A, +, -, Shift+C owned by PathNodeEditOverlay
+          return;
+        }
         const key = e.key.toLowerCase();
         const toolShortcutMap: Record<string, ToolMode> = {
           v: 'select',
@@ -3622,6 +3853,7 @@ export default function App() {
           r: 'rect',
           o: 'circle',
           l: 'line',
+          p: 'pen',
           i: 'eyedropper',
         };
         const nextTool = toolShortcutMap[key];
@@ -3629,11 +3861,17 @@ export default function App() {
           e.preventDefault();
           setBlurOverlayLayerId(null);
           setActiveBlurStackItemId(null);
+          setEditingPathLayerId(null);
+          setEditingWarpLayerId(null);
           setToolMode(nextTool);
           return;
         }
       }
       if (e.key === 'Escape') {
+        if (editingPathLayerId || editingWarpLayerId || filterGalleryLayerId || toolMode === 'pen') {
+          // Handled cleanly by active overlay/modal
+          return;
+        }
         if (toolMode !== 'select') {
           setToolMode('select');
           return;
@@ -3648,6 +3886,7 @@ export default function App() {
         return;
       }
       if (
+        !editingPathLayerId &&
         selectedLayerIds.length > 0 &&
         ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
       ) {
@@ -3696,6 +3935,9 @@ export default function App() {
     leftPanelVisible,
     rightPanelVisible,
     selectedLayerIds,
+    editingPathLayerId,
+    editingWarpLayerId,
+    filterGalleryLayerId,
     toolMode,
   ]);
 
@@ -3760,11 +4002,25 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg"
         multiple
         className="hidden"
         onChange={(e) => {
           if (e.target.files) handleUploadFiles(e.target.files);
+        }}
+      />
+      <input
+        ref={svgInputRef}
+        type="file"
+        accept=".svg,image/svg+xml"
+        className="hidden"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            const text = await file.text();
+            handleImportSvgText(text, file.name);
+          }
+          e.target.value = '';
         }}
       />
       <input
@@ -4240,11 +4496,24 @@ export default function App() {
             onClearEditTextRequest={() => setEditTextRequestId(null)}
             toolMode={toolMode}
             spacePanning={spacePanning}
-            onToolModeChange={setToolMode}
+            onToolModeChange={(nextMode) => {
+              setEditingPathLayerId(null);
+              setEditingWarpLayerId(null);
+              setToolMode(nextMode);
+            }}
             onPlaceTextAt={handlePlaceTextAt}
             onPlaceShapeAt={handlePlaceShapeAt}
             onPickColor={handleEyedropperPick}
             onSetImageAsBackground={handleSetImageAsBackground}
+            editingPathLayerId={editingPathLayerId}
+            onEditPathChange={setEditingPathLayerId}
+            onCreatePathLayer={handleCreatePathLayer}
+            onConvertShapeToPath={handleConvertShapeToPath}
+            smartSnapEnabled={smartSnapEnabled}
+            onToggleSmartSnap={() => setSmartSnapEnabled((prev) => !prev)}
+            editingWarpLayerId={editingWarpLayerId}
+            onEditWarpChange={setEditingWarpLayerId}
+            onOpenFilterGallery={setFilterGalleryLayerId}
             hasCopiedStyle={Boolean(copiedStyle)}
             onCopyStyle={() => {
               if (selectedLayers.length === 1) {
@@ -4329,6 +4598,13 @@ export default function App() {
             onFitImageToCanvas={handleFitImageToCanvas}
             onSetImageAsBackground={handleSetImageAsBackground}
             onReplaceImage={handleTriggerReplaceImage}
+            editingPathLayerId={editingPathLayerId}
+            onEditPathChange={setEditingPathLayerId}
+            onConvertShapeToPath={handleConvertShapeToPath}
+            onPathfinderOp={handlePathfinderOp}
+            editingWarpLayerId={editingWarpLayerId}
+            onEditWarpChange={setEditingWarpLayerId}
+            onOpenFilterGallery={setFilterGalleryLayerId}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -4514,6 +4790,13 @@ export default function App() {
                   onFitImageToCanvas={handleFitImageToCanvas}
                   onSetImageAsBackground={handleSetImageAsBackground}
             onReplaceImage={handleTriggerReplaceImage}
+                  editingPathLayerId={editingPathLayerId}
+                  onEditPathChange={setEditingPathLayerId}
+                  onConvertShapeToPath={handleConvertShapeToPath}
+                  onPathfinderOp={handlePathfinderOp}
+                  editingWarpLayerId={editingWarpLayerId}
+                  onEditWarpChange={setEditingWarpLayerId}
+                  onOpenFilterGallery={setFilterGalleryLayerId}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}
@@ -4818,8 +5101,9 @@ export default function App() {
             { id: 'tool-text', label: 'Text Placement Tool', group: 'Tools', shortcut: 'T', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('text'); } },
             { id: 'tool-rect', label: 'Rectangle Draw Tool', group: 'Tools', shortcut: 'R', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('rect'); } },
             { id: 'tool-circle', label: 'Circle Draw Tool', group: 'Tools', shortcut: 'O', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('circle'); } },
-            { id: 'tool-line', label: 'Line Draw Tool', group: 'Tools', shortcut: 'L', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('line'); } },
-            { id: 'tool-eyedropper', label: 'Eyedropper Color Picker', group: 'Tools', shortcut: 'I', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setToolMode('eyedropper'); } },
+            { id: 'tool-line', label: 'Line Draw Tool', group: 'Tools', shortcut: 'L', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setEditingPathLayerId(null); setToolMode('line'); } },
+            { id: 'tool-pen', label: 'Pen Tool (Vector Path)', group: 'Tools', shortcut: 'P', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setEditingPathLayerId(null); setToolMode('pen'); } },
+            { id: 'tool-eyedropper', label: 'Eyedropper Color Picker', group: 'Tools', shortcut: 'I', onRun: () => { setBlurOverlayLayerId(null); setActiveBlurStackItemId(null); setEditingPathLayerId(null); setToolMode('eyedropper'); } },
             { id: 'add-heading', label: 'Add Heading Text', group: 'Create', onRun: () => void handleAddTextPreset('heading') },
             { id: 'add-3d', label: 'Add 3D Effect Text', group: 'Create', onRun: () => void handleAddTextEffectPreset('retro') },
             { id: 'upload-photo', label: 'Upload Photo', group: 'Create', onRun: () => fileInputRef.current?.click() },
@@ -4836,7 +5120,19 @@ export default function App() {
             { id: 'undo', label: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', disabled: undoStack.length === 0, onRun: handleUndo },
             { id: 'redo', label: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', disabled: redoStack.length === 0, onRun: handleRedo },
             { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },
+            { id: 'toggle-smart-snap', label: 'Toggle Smart Alignment Guides', group: 'View', onRun: () => setSmartSnapEnabled((prev) => !prev) },
             { id: 'toggle-safe', label: 'Toggle Safe Zones', group: 'View', onRun: () => setShowSafeZones((prev) => !prev) },
+            { id: 'open-filter-gallery', label: 'Open Filter Gallery (Photo / Text)', group: 'Style', disabled: selectedLayers.length !== 1 || !isFilterGallerySupportedLayer(selectedLayers[0]), onRun: () => { if (selectedLayers[0]) setFilterGalleryLayerId(selectedLayers[0].id); } },
+            { id: 'warp-text', label: 'Warp & Perspective Text on Canvas', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text' || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) setEditingWarpLayerId(selectedLayers[0].id); } },
+            { id: 'convert-shape-path', label: 'Convert Shape to Editable Path', group: 'Edit', disabled: selectedLayers.length !== 1 || !canConvertShapeToPath(selectedLayers[0]?.type ?? '') || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) handleConvertShapeToPath(selectedLayers[0].id); } },
+            { id: 'smooth-path', label: 'Auto-Smooth Selected Path', group: 'Edit', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'path' || Boolean(selectedLayers[0]?.locked), onRun: () => { const target = selectedLayers[0]; if (!target || target.type !== 'path') return; const abs = denormalizePathNodes(target); const next = smoothVectorPath(abs, Boolean(target.pathClosed), 0.55, true); handleCommitLayerUpdate(target.id, normalizeCanvasPathNodes(next, Boolean(target.pathClosed))); showToast('Path smoothed'); } },
+            { id: 'simplify-path', label: 'Simplify Selected Path (Reduce Points)', group: 'Edit', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'path' || Boolean(selectedLayers[0]?.locked), onRun: () => { const target = selectedLayers[0]; if (!target || target.type !== 'path') return; const abs = denormalizePathNodes(target); const before = abs.length; const next = simplifyVectorPath(abs, Boolean(target.pathClosed), 5, true); handleCommitLayerUpdate(target.id, normalizeCanvasPathNodes(next, Boolean(target.pathClosed))); showToast(`Path simplified (${before} → ${next.length} pts)`); } },
+            { id: 'pf-unite', label: 'Pathfinder: Unite Shapes', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('unite') },
+            { id: 'pf-subtract', label: 'Pathfinder: Subtract Front', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('subtract') },
+            { id: 'pf-intersect', label: 'Pathfinder: Intersect Shapes', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('intersect') },
+            { id: 'pf-exclude', label: 'Pathfinder: Exclude Overlap (XOR)', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('exclude') },
+            { id: 'import-svg', label: 'Import SVG as Editable Paths', group: 'File', onRun: () => svgInputRef.current?.click() },
+            { id: 'export-svg', label: 'Export Active Slide as SVG', group: 'File', onRun: () => void handleExport({ format: 'svg', quality: 1, scale: 1, transparentBg: false, scope: 'active' }) },
             { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },
             { id: 'slide-grid', label: 'Open Slide Grid Preview', group: 'Slides', onRun: () => setCarouselGridOpen(true) },
             { id: 'add-slide', label: 'Add New Slide', group: 'Slides', onRun: handleAddSlide },
@@ -4877,6 +5173,28 @@ export default function App() {
           setFontPairingSeedLayers(null);
         }}
         onSave={handleSaveFontPairing}
+      />
+
+      {/* PHOTOSHOP-STYLE FILTER GALLERY MODAL (Photos & Text) */}
+      <FilterGalleryModal
+        open={Boolean(filterGalleryLayerId)}
+        layer={
+          (() => {
+            const found = filterGalleryLayerId
+              ? layers.find((l) => l.id === filterGalleryLayerId)
+              : null;
+            return isFilterGallerySupportedLayer(found) ? found : null;
+          })()
+        }
+        onApply={(layerId, config: FilterGalleryConfig | undefined) => {
+          handleCommitLayerUpdate(layerId, { filterGallery: config } as Partial<CanvasLayer>);
+          if (config) {
+            showToast(`Applied ${FILTER_GALLERY_MAP[config.id]?.name || 'filter'}`);
+          } else {
+            showToast('Filter removed');
+          }
+        }}
+        onClose={() => setFilterGalleryLayerId(null)}
       />
 
       {/* TOAST */}

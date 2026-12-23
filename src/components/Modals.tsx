@@ -3,7 +3,7 @@ import { Copy, Check, Download, Loader2, Save, X } from 'lucide-react';
 import type { BuiltinTemplateCategory, CanvasConfig, CanvasLayer } from '../types/editor';
 
 export interface ExportOptions {
-  format: 'png' | 'jpeg' | 'webp';
+  format: 'png' | 'jpeg' | 'webp' | 'svg';
   quality: number;
   scale: 1 | 2 | 3;
   transparentBg: boolean;
@@ -34,7 +34,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onExport,
   onCopyImage,
 }) => {
-  const [format, setFormat] = useState<'png' | 'jpeg' | 'webp'>('png');
+  const [format, setFormat] = useState<'png' | 'jpeg' | 'webp' | 'svg'>('png');
   const [quality, setQuality] = useState(0.92);
   const [scale, setScale] = useState<1 | 2 | 3>(1);
   const [transparentBg, setTransparentBg] = useState(false);
@@ -47,7 +47,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   if (!open) return null;
 
-  const canTransparent = format === 'png' || format === 'webp';
+  const isSvg = format === 'svg';
+  const canTransparent = format === 'png' || format === 'webp' || isSvg;
   const outW = canvas.width * scale;
   const outH = canvas.height * scale;
 
@@ -128,19 +129,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {/* Format Selector */}
           <div className="space-y-1.5">
             <span className="text-xs font-medium text-[#CBD5C8]">File Format</span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
-                  ['png', 'PNG', 'Crisp & transparent'],
-                  ['jpeg', 'JPG', 'Light & universal'],
-                  ['webp', 'WebP', 'Modern & compact'],
+                  ['png', 'PNG', 'Crisp'],
+                  ['jpeg', 'JPG', 'Light'],
+                  ['webp', 'WebP', 'Compact'],
+                  ['svg', 'SVG', 'Vector'],
                 ] as const
               ).map(([id, label, desc]) => (
                 <button
                   key={id}
                   type="button"
-                  onClick={() => setFormat(id)}
-                  className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                  onClick={() => {
+                    setFormat(id);
+                    if (id === 'svg' && scope === 'pdf') setScope('active');
+                  }}
+                  className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
                     format === id
                       ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#F3F6F1]'
                       : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
@@ -153,34 +158,40 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           </div>
 
-          {/* Scale Selector */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#CBD5C8]">Export Resolution</span>
-              <span className="font-mono tabular-nums text-[#98A695]">
-                {outW} × {outH} px
-              </span>
+          {/* Scale Selector (Raster formats) */}
+          {!isSvg ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#CBD5C8]">Export Resolution</span>
+                <span className="font-mono tabular-nums text-[#98A695]">
+                  {outW} × {outH} px
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {([1, 2, 3] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setScale(s)}
+                    className={`h-8 rounded-lg border text-xs font-mono tabular-nums transition-colors cursor-pointer ${
+                      scale === s
+                        ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635] font-semibold'
+                        : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    {s}× {s === 1 ? 'Standard' : s === 2 ? 'Retina' : 'Ultra'}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {([1, 2, 3] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setScale(s)}
-                  className={`h-8 rounded-lg border text-xs font-mono tabular-nums transition-colors cursor-pointer ${
-                    scale === s
-                      ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635] font-semibold'
-                      : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                  }`}
-                >
-                  {s}× {s === 1 ? 'Standard' : s === 2 ? 'Retina' : 'Ultra'}
-                </button>
-              ))}
+          ) : (
+            <div className="rounded-lg bg-[#1A1F1A] border border-[#242C24] px-3 py-2 text-[11px] text-[#98A695]">
+              Exports infinite-resolution editable paths, text, gradients, and shapes ready for Illustrator or Figma.
             </div>
-          </div>
+          )}
 
           {/* Quality Slider (JPG / WebP) */}
-          {format !== 'png' && (
+          {format !== 'png' && !isSvg && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#CBD5C8]">{format === 'jpeg' ? 'JPG' : 'WebP'} Quality</span>
@@ -228,7 +239,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     ['pdf', `Carousel PDF`, 'Multi-page document'],
                     ['all', `Download Separately`, `${slideCount} individual files`],
                   ] as const
-                ).map(([id, lbl, hint]) => (
+                )
+                  .filter(([id]) => !(isSvg && id === 'pdf'))
+                  .map(([id, lbl, hint]) => (
                   <button
                     key={id}
                     type="button"

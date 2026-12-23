@@ -50,6 +50,10 @@ import {
   Slash,
   Pipette,
   Wallpaper,
+  PenTool,
+  Magnet,
+  SlidersHorizontal,
+  BoxSelect,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -106,6 +110,26 @@ import {
   type GapIndicator,
   type SnapGuideLine,
 } from '../lib/layoutUtils';
+import {
+  canConvertShapeToPath,
+  traceSubPathsOnContext,
+  type NormalizedPathResult,
+} from '../lib/vectorPath';
+import {
+  LiveCornerOverlay,
+  PathNodeEditOverlay,
+  PenDrawOverlay,
+} from './VectorOverlays';
+import { TextWarpOverlay } from './TextWarpOverlay';
+import {
+  applyFilterGalleryToCanvas,
+  isFilterGalleryActive,
+} from '../lib/filterGallery';
+import {
+  applyTextTransformToCanvas,
+  isTextTransformActive,
+} from '../lib/textTransform';
+import { isTextureLayer } from '../lib/texturePresets';
 
 export interface ExportRenderOptions {
   format: 'png' | 'jpeg' | 'webp';
@@ -177,6 +201,15 @@ interface CanvasStageProps {
   ) => void;
   onPickColor?: (hex: string) => void;
   onSetImageAsBackground?: (id: string) => void;
+  editingPathLayerId?: string | null;
+  onEditPathChange?: (layerId: string | null) => void;
+  onCreatePathLayer?: (result: NormalizedPathResult) => void;
+  onConvertShapeToPath?: (layerId: string) => void;
+  smartSnapEnabled?: boolean;
+  onToggleSmartSnap?: () => void;
+  editingWarpLayerId?: string | null;
+  onEditWarpChange?: (layerId: string | null) => void;
+  onOpenFilterGallery?: (layerId: string) => void;
 }
 
 interface ShapeDraft {
@@ -393,8 +426,10 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     [hasGrain, layer.grainEffect]
   );
 
+  const hasFilterGallery = isFilterGalleryActive(layer.filterGallery);
+
   const grainImageCanvas = useMemo(() => {
-    if (!img || !hasGrain || !grainFx) return null;
+    if (!img || (!hasGrain && !hasFilterGallery)) return null;
     if (typeof document === 'undefined') return null;
     try {
       const source = studioBlurredCanvas || img;
@@ -438,7 +473,13 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
         ctx.restore();
       }
       ctx.filter = 'none';
-      return applyGrainDissolveToCanvas(off, grainFx, scale);
+      const afterGallery =
+        hasFilterGallery && layer.filterGallery
+          ? applyFilterGalleryToCanvas(off, layer.filterGallery)
+          : off;
+      return hasGrain && grainFx
+        ? applyGrainDissolveToCanvas(afterGallery, grainFx, scale)
+        : afterGallery;
     } catch {
       return null;
     }
@@ -447,6 +488,8 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     studioBlurredCanvas,
     hasGrain,
     grainFx,
+    hasFilterGallery,
+    layer.filterGallery,
     layer.width,
     layer.height,
     layer.brightness,
@@ -685,7 +728,9 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     [layer.blur, layer.blurConfig]
   );
   const hasBlur = isBlurConfigActive(blurCfg);
-  const useComposite = hasBlur || hasGrain;
+  const hasFilterGallery = isFilterGalleryActive(layer.filterGallery);
+  const hasTextTransform = isTextTransformActive(layer.transformConfig);
+  const useComposite = hasBlur || hasGrain || hasFilterGallery || hasTextTransform;
 
   const compositeLayout = useMemo(() => {
     if (!useComposite || isCurved) return null;
@@ -1047,7 +1092,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     }
 
     // Pass 4: Grain / Dissolve / Halftone (passes exact solid hex to bypass 8-bit premultiplied RGB shifts at faint alpha)
-    const finalCanvas =
+    const afterGrainCanvas =
       hasGrain && grainFx
         ? applyGrainDissolveToCanvas(
             cleanBlurCanvas,
@@ -1057,13 +1102,24 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           )
         : cleanBlurCanvas;
 
-    return {
-      canvas: finalCanvas,
+    // Pass 5: Non-destructive Photoshop-style Filter Gallery
+    const afterGalleryCanvas =
+      hasFilterGallery && layer.filterGallery
+        ? applyFilterGalleryToCanvas(afterGrainCanvas, layer.filterGallery)
+        : afterGrainCanvas;
+
+    const baseComposite = {
+      canvas: afterGalleryCanvas,
       offsetX: boxMinX - pad,
       offsetY: boxMinY - pad,
       width: logicalW,
       height: logicalH,
     };
+
+    // Pass 6: Text Warp, Skew & 4-Corner Perspective distortion
+    return hasTextTransform && layer.transformConfig
+      ? applyTextTransformToCanvas(afterGalleryCanvas, baseComposite, layer.transformConfig)
+      : baseComposite;
   }, [
     useComposite,
     layer,
@@ -1077,6 +1133,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     grainFx,
     hasBlur,
     blurCfg,
+    hasFilterGallery,
+    hasTextTransform,
   ]);
 
   return (
@@ -1632,6 +1690,7 @@ interface ShapeNodeProps {
   lowerLayers?: CanvasLayer[];
   nodeMap?: Map<string, Konva.Node>;
   backdropTick?: number;
+  onDblClick?: () => void;
 }
 
 function getStrokeDashArray(
@@ -1916,6 +1975,27 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
         ctx.fill();
       }
     }
+  } else if (layer.type === 'path') {
+    const hasMulti = Boolean(layer.pathSubPaths && layer.pathSubPaths.length > 1);
+    traceSubPathsOnContext(
+      ctx,
+      layer.pathSubPaths,
+      layer.pathNodes,
+      w,
+      h,
+      Boolean(layer.pathClosed)
+    );
+    if (!isNoFill && (layer.pathClosed || hasMulti || (layer.pathNodes?.length ?? 0) >= 3)) {
+      ctx.fillStyle = fillStyle;
+      if (hasMulti) {
+        ctx.fill('evenodd');
+      } else {
+        ctx.fill();
+      }
+    }
+    if (hasStroke) {
+      applyStroke(layer.strokeWidth, layer.stroke);
+    }
   } else {
     drawRoundedRect(w, h, layer.cornerRadius, layer.cornerRadii);
     if (!isNoFill) {
@@ -1944,6 +2024,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
   lowerLayers,
   nodeMap,
   backdropTick = 0,
+  onDblClick,
 }) => {
   const ref = useRef<Konva.Node | null>(null);
 
@@ -2166,6 +2247,60 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         cornerRadius={layer.cornerRadius}
         hitStrokeWidth={Math.max(12, layer.height)}
       />
+    );
+  }
+
+  if (layer.type === 'path') {
+    const isClosed = Boolean(layer.pathClosed);
+    const hasNodes = (layer.pathNodes?.length ?? 0) >= 2;
+    const hitStroke = isNoFill || !isClosed ? Math.max(16, layer.strokeWidth + 8) : undefined;
+    return (
+      <Group
+        ref={(n) => {
+          ref.current = n;
+        }}
+        {...commonProps}
+        {...fxProps}
+        width={layer.width}
+        height={layer.height}
+        onDblClick={(e) => {
+          e.cancelBubble = true;
+          onDblClick?.();
+        }}
+        onDblTap={(e) => {
+          e.cancelBubble = true;
+          onDblClick?.();
+        }}
+      >
+        <Shape
+          width={layer.width}
+          height={layer.height}
+          {...(isClosed ||
+          (layer.pathSubPaths?.length ?? 0) > 0 ||
+          (layer.pathNodes?.length ?? 0) >= 3
+            ? fillProps
+            : {})}
+          fillRule={layer.pathSubPaths && layer.pathSubPaths.length > 1 ? 'evenodd' : 'nonzero'}
+          stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
+          strokeWidth={layer.strokeWidth}
+          dash={strokeDash.length ? strokeDash : undefined}
+          lineCap={layer.strokeStyle === 'dotted' ? 'round' : isClosed ? strokeLineCap : 'round'}
+          lineJoin="round"
+          hitStrokeWidth={hitStroke}
+          sceneFunc={(ctx, shape) => {
+            if (!hasNodes && !(layer.pathSubPaths?.length)) return;
+            traceSubPathsOnContext(
+              ctx,
+              layer.pathSubPaths,
+              layer.pathNodes,
+              layer.width,
+              layer.height,
+              isClosed
+            );
+            ctx.fillStrokeShape(shape);
+          }}
+        />
+      </Group>
     );
   }
 
@@ -2603,6 +2738,14 @@ const SmartGuidesOverlay: React.FC<{
                   />
                 </>
               )}
+              {g.label && (
+                <span
+                  className="absolute left-1.5 top-2 px-1 py-0.5 rounded bg-[#090B09]/90 text-[9px] font-mono leading-none whitespace-nowrap"
+                  style={{ color }}
+                >
+                  {g.label}
+                </span>
+              )}
             </div>
           );
         }
@@ -2628,6 +2771,14 @@ const SmartGuidesOverlay: React.FC<{
                   style={{ backgroundColor: color }}
                 />
               </>
+            )}
+            {g.label && (
+              <span
+                className="absolute top-1.5 left-2 px-1 py-0.5 rounded bg-[#090B09]/90 text-[9px] font-mono leading-none whitespace-nowrap"
+                style={{ color }}
+              >
+                {g.label}
+              </span>
             )}
           </div>
         );
@@ -3151,6 +3302,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onPlaceShapeAt,
       onPickColor,
       onSetImageAsBackground,
+      editingPathLayerId = null,
+      onEditPathChange,
+      onCreatePathLayer,
+      onConvertShapeToPath,
+      smartSnapEnabled = true,
+      onToggleSmartSnap,
+      editingWarpLayerId = null,
+      onEditWarpChange,
+      onOpenFilterGallery,
     },
     ref
   ) => {
@@ -3330,7 +3490,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       if (
         !isSelectMode ||
         selectedLayerIds.length === 0 ||
-        (editingTextId && selectedLayerIds.includes(editingTextId))
+        (editingTextId && selectedLayerIds.includes(editingTextId)) ||
+        (editingPathLayerId && selectedLayerIds.includes(editingPathLayerId)) ||
+        (editingWarpLayerId && selectedLayerIds.includes(editingWarpLayerId))
       ) {
         tr.nodes([]);
         tr.getLayer()?.batchDraw();
@@ -3340,13 +3502,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       const nodes: Konva.Node[] = [];
       for (const id of selectedLayerIds) {
         const layer = layers.find((l) => l.id === id);
-        if (!layer || !layer.visible || layer.locked) continue;
+        if (!layer || !layer.visible || layer.locked || isTextureLayer(layer)) continue;
         const node = nodeMapRef.current.get(id);
         if (node) nodes.push(node);
       }
       tr.nodes(nodes);
       tr.getLayer()?.batchDraw();
-    }, [selectedLayerIds, layers, editingTextId, isSelectMode]);
+    }, [selectedLayerIds, layers, editingTextId, editingPathLayerId, editingWarpLayerId, isSelectMode]);
 
     const gradientPoints = useMemo(() => {
       const angle = ((canvas.backgroundGradient.angle || 135) * Math.PI) / 180;
@@ -3984,7 +4146,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               if (x2 - x1 > 6 || y2 - y1 > 6) {
                 const hits = layers
                   .filter((l) => {
-                    if (!l.visible || l.locked) return false;
+                    if (!l.visible || l.locked || isTextureLayer(l)) return false;
                     return l.x < x2 && l.x + l.width > x1 && l.y < y2 && l.y + l.height > y1;
                   })
                   .map((l) => l.id);
@@ -4030,14 +4192,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     .map((l) => l.id);
                 };
 
+                const isTex = isTextureLayer(layer);
                 const commonProps = {
                   id: layer.id,
                   x: layer.x,
                   y: layer.y,
                   rotation: layer.rotation,
                   opacity: layer.opacity,
-                  listening: isSelectMode,
-                  draggable: isSelectMode && !layer.locked && editingTextId !== layer.id,
+                  listening: isSelectMode && !isTex,
+                  draggable: isSelectMode && !layer.locked && !isTex && editingTextId !== layer.id,
                   onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
                     if (!isSelectMode) return;
                     e.cancelBubble = true;
@@ -4093,8 +4256,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     let nextGuides: SnapGuideLine[] = [];
                     let nextGaps: GapIndicator[] = [];
 
-                    if (!bypassSnap) {
-                      const others = layers.filter((l) => !activeIds.includes(l.id));
+                    if (smartSnapEnabled && !bypassSnap) {
+                      const others = layers.filter((l) => !activeIds.includes(l.id) && !isTextureLayer(l));
                       const snapped = computeSmartSnap(
                         { x: rawX, y: rawY, width: layer.width, height: layer.height },
                         others,
@@ -4300,6 +4463,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
                     nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
                     backdropTick={backdropTick}
+                    onDblClick={
+                      layer.type === 'path'
+                        ? () => {
+                            if (layer.locked) return;
+                            onSelectLayers([layer.id]);
+                            onEditPathChange?.(layer.id);
+                          }
+                        : undefined
+                    }
                   />
                 );
               })}
@@ -4418,14 +4590,100 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             />
           )}
 
+          {/* Illustrator-Style Live Corner Radius Dots (single unlocked Rectangle) */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !blurOverlayLayer &&
+            !dragReadout &&
+            selectedLayerIds.length === 1 &&
+            (() => {
+              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+              if (!sel || sel.type !== 'rect' || sel.locked) return null;
+              return (
+                <LiveCornerOverlay
+                  layer={sel}
+                  zoom={zoom}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
+                />
+              );
+            })()}
+
+          {/* Bezier Pen Tool Drawing Overlay (P) */}
+          {toolMode === 'pen' && !spacePanning && onCreatePathLayer && (
+            <PenDrawOverlay
+              zoom={zoom}
+              displayW={displayW}
+              displayH={displayH}
+              onFinishPath={(result) => onCreatePathLayer(result)}
+              onCancel={() => onToolModeChange?.('select')}
+            />
+          )}
+
+          {/* On-Canvas Path Node & Handle Editor (double-click or Edit Path) */}
+          {editingPathLayerId &&
+            !spacePanning &&
+            (() => {
+              const target = layers.find(
+                (l) => l.id === editingPathLayerId && l.type === 'path' && !l.locked
+              ) as ShapeLayer | undefined;
+              if (!target) return null;
+              return (
+                <PathNodeEditOverlay
+                  layer={target}
+                  zoom={zoom}
+                  displayW={displayW}
+                  displayH={displayH}
+                  canvasWidth={canvas.width}
+                  canvasHeight={canvas.height}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onToggleClosed={(id) =>
+                    onCommitLayerUpdate(id, { pathClosed: !target.pathClosed })
+                  }
+                  onCommitAndExit={(id, patch) => {
+                    if (patch) onCommitLayerUpdate(id, patch);
+                    onEditPathChange?.(null);
+                  }}
+                />
+              );
+            })()}
+
+          {/* Live On-Canvas Text Warp, Perspective & Skew Mesh Overlay */}
+          {editingWarpLayerId &&
+            !spacePanning &&
+            (() => {
+              const target = layers.find(
+                (l) => l.id === editingWarpLayerId && l.type === 'text' && !l.locked
+              ) as TextLayer | undefined;
+              if (!target) return null;
+              return (
+                <TextWarpOverlay
+                  layer={target}
+                  zoom={zoom}
+                  displayW={displayW}
+                  displayH={displayH}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onCommitAndExit={(id, patch) => {
+                    if (patch) onCommitLayerUpdate(id, patch);
+                    onEditWarpChange?.(null);
+                  }}
+                />
+              );
+            })()}
+
           {/* Floating Mini Toolbar above selected single layer */}
           {selectedLayerIds.length === 1 &&
             !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            toolMode !== 'pen' &&
             !blurOverlayLayer &&
             !dragReadout &&
             (() => {
               const sel = layers.find((l) => l.id === selectedLayerIds[0]);
-              if (!sel) return null;
+              if (!sel || isTextureLayer(sel)) return null;
               const centerX = (sel.x + sel.width / 2) * zoom;
               const rawTop = sel.y * zoom - 46;
               const topPos = rawTop < 8 ? Math.min(displayH - 42, (sel.y + sel.height) * zoom + 12) : rawTop;
@@ -4489,19 +4747,82 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                           </button>
                         </>
                       )}
+                      {onEditWarpChange && !sel.locked && (
+                        <button
+                          type="button"
+                          onClick={() => onEditWarpChange(sel.id)}
+                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Warp, perspective & skew text on canvas"
+                        >
+                          <BoxSelect className="w-3 h-3" />
+                          Warp
+                        </button>
+                      )}
+                      {onOpenFilterGallery && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenFilterGallery(sel.id)}
+                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Open Filter Gallery"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          Filters
+                        </button>
+                      )}
                       <div className="w-px h-4 bg-[#242C24] mx-0.5" />
                     </>
                   )}
-                  {sel.type === 'image' && onSetImageAsBackground && (
+                  {sel.type === 'image' && (onSetImageAsBackground || onOpenFilterGallery) && (
+                    <>
+                      {onOpenFilterGallery && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenFilterGallery(sel.id)}
+                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Open Filter Gallery"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          Filters
+                        </button>
+                      )}
+                      {onSetImageAsBackground && (
+                        <button
+                          type="button"
+                          onClick={() => onSetImageAsBackground(sel.id)}
+                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Fill canvas as locked bottom background"
+                        >
+                          <Wallpaper className="w-3 h-3" />
+                          BG
+                        </button>
+                      )}
+                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                    </>
+                  )}
+                  {sel.type === 'path' && !sel.locked && onEditPathChange && (
                     <>
                       <button
                         type="button"
-                        onClick={() => onSetImageAsBackground(sel.id)}
+                        onClick={() => onEditPathChange(sel.id)}
                         className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                        title="Fill canvas as locked bottom background"
+                        title="Edit path anchor points and curves"
                       >
-                        <Wallpaper className="w-3 h-3" />
-                        BG
+                        <PenTool className="w-3 h-3" />
+                        Edit Path
+                      </button>
+                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                    </>
+                  )}
+                  {canConvertShapeToPath(sel.type) && !sel.locked && onConvertShapeToPath && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onConvertShapeToPath(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer whitespace-nowrap"
+                        title="Convert shape to editable Bezier vector path"
+                      >
+                        <PenTool className="w-3 h-3" />
+                        Convert to Path
                       </button>
                       <div className="w-px h-4 bg-[#242C24] mx-0.5" />
                     </>
@@ -4819,6 +5140,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 { mode: 'rect', key: 'R', label: 'Rectangle tool (R) — click or drag (Shift for square)', Icon: Square },
                 { mode: 'circle', key: 'O', label: 'Circle tool (O) — click or drag (Shift for circle)', Icon: CircleIcon },
                 { mode: 'line', key: 'L', label: 'Line tool (L) — click or drag (Shift snaps 45°)', Icon: Slash },
+                { mode: 'pen', key: 'P', label: 'Pen tool (P) — click points, drag to curve', Icon: PenTool },
                 { mode: 'eyedropper', key: 'I', label: 'Eyedropper (I) — sample pixel color from canvas', Icon: Pipette },
               ] as const
             ).map(({ mode, key, label, Icon }) => {
@@ -4847,11 +5169,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   ? 'Drag to pan'
                   : toolMode === 'text'
                     ? 'Click to place text'
-                    : toolMode === 'eyedropper'
-                      ? eyeUnavailable
-                        ? 'Cross-origin image blocked'
-                        : 'Sample pixel color'
-                      : 'Click or drag · Shift snaps'}
+                    : toolMode === 'pen'
+                      ? 'Click points · Drag to curve'
+                      : toolMode === 'eyedropper'
+                        ? eyeUnavailable
+                          ? 'Cross-origin image blocked'
+                          : 'Sample pixel color'
+                        : 'Click or drag · Shift snaps'}
               </span>
             )}
           </div>
@@ -4859,6 +5183,25 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
         {/* Floating Viewport Quick Bar (anchored cleanly inside visible canvas area) */}
         <div className="absolute bottom-2.5 right-2.5 lg:bottom-4 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
+          {onToggleSmartSnap && (
+            <button
+              type="button"
+              onClick={onToggleSmartSnap}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                smartSnapEnabled
+                  ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                  : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+              }`}
+              title={
+                smartSnapEnabled
+                  ? 'Smart alignment guides ON (hold Alt to bypass)'
+                  : 'Smart alignment guides OFF'
+              }
+              aria-label="Toggle smart alignment guides"
+            >
+              <Magnet className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleGrid}

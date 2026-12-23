@@ -1,4 +1,4 @@
-import type { BlendMode } from '../types/editor';
+import type { BlendMode, CanvasLayer } from '../types/editor';
 
 export type TexturePresetId =
   | 'paper'
@@ -261,3 +261,15 @@ export function generateTextureDataUrl(
 
   return { src: c.toDataURL('image/png'), width: w, height: h };
 }
+
+/**
+ * Identifies texture preset overlay layers so canvas clicks pass through them automatically.
+ * Includes legacy saved texture layers ending in " Texture".
+ */
+export function isTextureLayer(layer: CanvasLayer): boolean {
+  return (
+    layer.type === 'image' &&
+    (Boolean(layer.isTexture) || /\sTexture$/i.test(layer.name || ''))
+  );
+}
+

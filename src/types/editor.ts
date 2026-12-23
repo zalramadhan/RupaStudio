@@ -1,6 +1,16 @@
-export type LayerType = 'text' | 'image' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
+export type LayerType =
+  | 'text'
+  | 'image'
+  | 'rect'
+  | 'circle'
+  | 'line'
+  | 'arrow'
+  | 'star'
+  | 'badge'
+  | 'icon'
+  | 'path';
 
-export type ToolMode = 'select' | 'hand' | 'text' | 'rect' | 'circle' | 'line' | 'eyedropper';
+export type ToolMode = 'select' | 'hand' | 'text' | 'rect' | 'circle' | 'line' | 'pen' | 'eyedropper';
 
 export type BlendMode =
   | 'source-over'
@@ -124,6 +134,70 @@ export interface TextLayer extends BaseLayer {
   grainEffect?: GrainTextEffect;
   blur?: number; // 0 to 50 (quick gaussian sync)
   blurConfig?: ImageBlurConfig;
+  transformConfig?: TextTransformConfig;
+  filterGallery?: FilterGalleryConfig;
+}
+
+export type TextWarpStyle =
+  | 'none'
+  | 'arc'
+  | 'wave'
+  | 'flag'
+  | 'bulge'
+  | 'rise'
+  | 'fisheye';
+
+export interface TextTransformConfig {
+  skewX: number; // -45 to 45 deg
+  skewY: number; // -45 to 45 deg
+  warpStyle: TextWarpStyle;
+  warpAmount: number; // -100 to 100
+  /** Normalized [dx, dy] offsets for TL, TR, BR, BL corners (fraction of box width/height) */
+  perspectiveCorners?: [
+    [number, number],
+    [number, number],
+    [number, number],
+    [number, number],
+  ];
+}
+
+export type FilterGalleryCategory =
+  | 'artistic'
+  | 'sketch'
+  | 'glitch'
+  | 'halftone'
+  | 'blur'
+  | 'tone';
+
+export type FilterGalleryId =
+  | 'oil-paint'
+  | 'posterize'
+  | 'watercolor'
+  | 'cutout'
+  | 'charcoal'
+  | 'pencil-edge'
+  | 'ink-stamp'
+  | 'rgb-split'
+  | 'vhs'
+  | 'pixel-shift'
+  | 'dot-screen'
+  | 'newspaper'
+  | 'crosshatch'
+  | 'soft-glow'
+  | 'zoom-blur'
+  | 'tilt-focus'
+  | 'film-fade'
+  | 'duotone'
+  | 'noir-contrast'
+  | 'solarize';
+
+export interface FilterGalleryConfig {
+  id: FilterGalleryId;
+  intensity: number; // 0 to 100
+  paramA: number; // 0 to 100
+  paramB: number; // 0 to 100
+  colorA?: string;
+  colorB?: string;
 }
 
 export type TextEffectPresetId =
@@ -323,6 +397,8 @@ export interface ImageLayer extends BaseLayer {
   cropX?: number; // -0.5 to 0.5 (horizontal pan inside mask)
   cropY?: number; // -0.5 to 0.5 (vertical pan inside mask)
   filterPreset?: PhotoFilterPresetId;
+  filterGallery?: FilterGalleryConfig;
+  isTexture?: boolean;
 }
 
 export interface FrostedGlassConfig {
@@ -338,8 +414,18 @@ export interface FrostedGlassConfig {
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
 export type LineEndpointCap = 'none' | 'arrow' | 'dot' | 'bar';
 
+export interface VectorPathNode {
+  x: number;
+  y: number;
+  inX?: number;
+  inY?: number;
+  outX?: number;
+  outY?: number;
+  smooth?: boolean;
+}
+
 export interface ShapeLayer extends BaseLayer {
-  type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
+  type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon' | 'path';
   iconId?: string;
   fill: string;
   fillGradient?: GradientFill;
@@ -350,6 +436,9 @@ export interface ShapeLayer extends BaseLayer {
   cornerRadii?: [number, number, number, number];
   lineStartCap?: LineEndpointCap;
   lineEndCap?: LineEndpointCap;
+  pathNodes?: VectorPathNode[];
+  pathClosed?: boolean;
+  pathSubPaths?: Array<{ nodes: VectorPathNode[]; closed: boolean }>;
   grainEffect?: GrainEffect;
   frostedGlass?: FrostedGlassConfig;
 }
