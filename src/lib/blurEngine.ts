@@ -166,7 +166,7 @@ function makeCanvas(w: number, h: number): HTMLCanvasElement {
 }
 
 function drawCroppedBase(
-  img: HTMLImageElement,
+  img: HTMLImageElement | HTMLCanvasElement,
   cropRect: { x: number; y: number; width: number; height: number },
   w: number,
   h: number,
@@ -591,7 +591,7 @@ function renderTiltShiftBlur(
  * Working dimensions are capped for silky interactive performance while remaining sharp for export.
  */
 export function renderBlurStudioCanvas(
-  img: HTMLImageElement,
+  img: HTMLImageElement | HTMLCanvasElement,
   cropRect: { x: number; y: number; width: number; height: number },
   targetW: number,
   targetH: number,

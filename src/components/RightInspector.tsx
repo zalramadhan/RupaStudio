@@ -61,6 +61,7 @@ import {
   PenTool,
   BoxSelect,
   Wand2,
+  Scissors,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -85,6 +86,7 @@ import type {
   TextWarpStyle,
 } from '../types/editor';
 import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
+import { isCutoutMaskActive } from '../lib/cutoutMask';
 import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
 import {
   createBlurStackItem,
@@ -159,6 +161,7 @@ interface RightInspectorProps {
   editingWarpLayerId?: string | null;
   onEditWarpChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
+  onOpenRemoveBg?: (layerId: string) => void;
   onBatchOpacity: (opacity: number) => void;
   onSaveCustomSwatch: (hex: string) => void;
   onGroupSelected: () => void;
@@ -1641,6 +1644,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   editingWarpLayerId = null,
   onEditWarpChange,
   onOpenFilterGallery,
+  onOpenRemoveBg,
   onBatchOpacity,
   onSaveCustomSwatch,
   onGroupSelected,
@@ -3435,6 +3439,71 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 : 'Open'}
             </span>
           </button>
+        )}
+
+        {onOpenRemoveBg && (
+          <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenRemoveBg(layer.id)}
+                className="flex-1 h-7 px-2 rounded-md bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex items-center justify-between gap-1.5 text-[11px] font-medium text-[#F3F6F1] transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Scissors className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />
+                  {layer.cutoutMask ? 'Edit Cutout' : 'Remove Background'}
+                </span>
+                <span className="text-[10px] font-mono text-[#98A695] shrink-0">
+                  {isCutoutMaskActive(layer.cutoutMask)
+                    ? 'On'
+                    : layer.cutoutMask
+                      ? 'Off'
+                      : 'Open'}
+                </span>
+              </button>
+            </div>
+            {layer.cutoutMask && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateLayer(layer.id, {
+                      cutoutMask: {
+                        ...layer.cutoutMask!,
+                        enabled: !layer.cutoutMask!.enabled,
+                      },
+                    })
+                  }
+                  className={`h-6 px-2 rounded-md border text-[10px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer ${
+                    layer.cutoutMask.enabled
+                      ? 'bg-[#84CC16]/15 border-[#84CC16]/40 text-[#A3E635]'
+                      : 'bg-[#131713] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                >
+                  {layer.cutoutMask.enabled ? (
+                    <>
+                      <Eye className="w-3 h-3" />
+                      Cutout On
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="w-3 h-3" />
+                      Cutout Off
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateLayer(layer.id, { cutoutMask: undefined })}
+                  className="h-6 px-2 rounded-md bg-[#131713] hover:bg-[#1A1F1A] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                  title="Remove cutout mask and restore original photo"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Restore
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         <InspectorAccordion

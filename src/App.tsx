@@ -41,6 +41,7 @@ import type {
   CanvasConfig,
   CanvasLayer,
   CustomTextEffectPreset,
+  CutoutMaskConfig,
   GoogleFontMeta,
   GraphicPreset,
   GraphicPresetCategory,
@@ -74,6 +75,7 @@ import {
   FilterGalleryModal,
   isFilterGallerySupportedLayer,
 } from './components/FilterGalleryModal';
+import { RemoveBgModal } from './components/RemoveBgModal';
 import { FILTER_GALLERY_MAP } from './lib/filterGallery';
 import {
   captureGraphicPreset,
@@ -366,6 +368,7 @@ export default function App() {
   const [editingPathLayerId, setEditingPathLayerId] = useState<string | null>(null);
   const [editingWarpLayerId, setEditingWarpLayerId] = useState<string | null>(null);
   const [filterGalleryLayerId, setFilterGalleryLayerId] = useState<string | null>(null);
+  const [removeBgLayerId, setRemoveBgLayerId] = useState<string | null>(null);
   const [smartSnapEnabled, setSmartSnapEnabled] = useState(true);
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [spacePanning, setSpacePanning] = useState(false);
@@ -3828,11 +3831,14 @@ export default function App() {
         }
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedLayerIds.length > 0) {
-        if (toolMode === 'pen' || editingPathLayerId || editingWarpLayerId || filterGalleryLayerId) {
+        if (toolMode === 'pen' || editingPathLayerId || editingWarpLayerId || filterGalleryLayerId || removeBgLayerId) {
           return;
         }
         e.preventDefault();
         handleDeleteSelected();
+        return;
+      }
+      if (removeBgLayerId) {
         return;
       }
       if (e.code === 'Space' && !mod && !e.altKey) {
@@ -3868,7 +3874,7 @@ export default function App() {
         }
       }
       if (e.key === 'Escape') {
-        if (editingPathLayerId || editingWarpLayerId || filterGalleryLayerId || toolMode === 'pen') {
+        if (editingPathLayerId || editingWarpLayerId || filterGalleryLayerId || removeBgLayerId || toolMode === 'pen') {
           // Handled cleanly by active overlay/modal
           return;
         }
@@ -3938,6 +3944,7 @@ export default function App() {
     editingPathLayerId,
     editingWarpLayerId,
     filterGalleryLayerId,
+    removeBgLayerId,
     toolMode,
   ]);
 
@@ -4514,6 +4521,7 @@ export default function App() {
             editingWarpLayerId={editingWarpLayerId}
             onEditWarpChange={setEditingWarpLayerId}
             onOpenFilterGallery={setFilterGalleryLayerId}
+            onOpenRemoveBg={setRemoveBgLayerId}
             hasCopiedStyle={Boolean(copiedStyle)}
             onCopyStyle={() => {
               if (selectedLayers.length === 1) {
@@ -4605,6 +4613,7 @@ export default function App() {
             editingWarpLayerId={editingWarpLayerId}
             onEditWarpChange={setEditingWarpLayerId}
             onOpenFilterGallery={setFilterGalleryLayerId}
+            onOpenRemoveBg={setRemoveBgLayerId}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -4797,6 +4806,7 @@ export default function App() {
                   editingWarpLayerId={editingWarpLayerId}
                   onEditWarpChange={setEditingWarpLayerId}
                   onOpenFilterGallery={setFilterGalleryLayerId}
+                  onOpenRemoveBg={setRemoveBgLayerId}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}
@@ -5123,6 +5133,7 @@ export default function App() {
             { id: 'toggle-smart-snap', label: 'Toggle Smart Alignment Guides', group: 'View', onRun: () => setSmartSnapEnabled((prev) => !prev) },
             { id: 'toggle-safe', label: 'Toggle Safe Zones', group: 'View', onRun: () => setShowSafeZones((prev) => !prev) },
             { id: 'open-filter-gallery', label: 'Open Filter Gallery (Photo / Text)', group: 'Style', disabled: selectedLayers.length !== 1 || !isFilterGallerySupportedLayer(selectedLayers[0]), onRun: () => { if (selectedLayers[0]) setFilterGalleryLayerId(selectedLayers[0].id); } },
+            { id: 'remove-background', label: 'Remove Background (Cutout Studio)', group: 'Style', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'image' || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) setRemoveBgLayerId(selectedLayers[0].id); } },
             { id: 'warp-text', label: 'Warp & Perspective Text on Canvas', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text' || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) setEditingWarpLayerId(selectedLayers[0].id); } },
             { id: 'convert-shape-path', label: 'Convert Shape to Editable Path', group: 'Edit', disabled: selectedLayers.length !== 1 || !canConvertShapeToPath(selectedLayers[0]?.type ?? '') || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) handleConvertShapeToPath(selectedLayers[0].id); } },
             { id: 'smooth-path', label: 'Auto-Smooth Selected Path', group: 'Edit', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'path' || Boolean(selectedLayers[0]?.locked), onRun: () => { const target = selectedLayers[0]; if (!target || target.type !== 'path') return; const abs = denormalizePathNodes(target); const next = smoothVectorPath(abs, Boolean(target.pathClosed), 0.55, true); handleCommitLayerUpdate(target.id, normalizeCanvasPathNodes(next, Boolean(target.pathClosed))); showToast('Path smoothed'); } },
@@ -5195,6 +5206,24 @@ export default function App() {
           }
         }}
         onClose={() => setFilterGalleryLayerId(null)}
+      />
+
+      {/* NON-DESTRUCTIVE REMOVE BACKGROUND STUDIO MODAL */}
+      <RemoveBgModal
+        layer={
+          (() => {
+            const found = removeBgLayerId
+              ? layers.find((l) => l.id === removeBgLayerId)
+              : null;
+            return found && found.type === 'image' ? found : null;
+          })()
+        }
+        onApply={(layerId, cutoutMask: CutoutMaskConfig | undefined) => {
+          handleCommitLayerUpdate(layerId, { cutoutMask } as Partial<CanvasLayer>);
+          showToast(cutoutMask ? 'Background cutout applied' : 'Original photo restored');
+          setRemoveBgLayerId(null);
+        }}
+        onClose={() => setRemoveBgLayerId(null)}
       />
 
       {/* TOAST */}

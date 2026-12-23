@@ -54,6 +54,7 @@ import {
   Magnet,
   SlidersHorizontal,
   BoxSelect,
+  Scissors,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -66,6 +67,7 @@ import type {
   ToolMode,
 } from '../types/editor';
 import { loadHtmlImage } from '../lib/imageUtils';
+import { isCutoutMaskActive, renderRefinedCutoutCanvas } from '../lib/cutoutMask';
 import { ensureFontsLoaded } from '../lib/googleFonts';
 import {
   buildFontCss,
@@ -210,6 +212,7 @@ interface CanvasStageProps {
   editingWarpLayerId?: string | null;
   onEditWarpChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
+  onOpenRemoveBg?: (layerId: string) => void;
 }
 
 interface ShapeDraft {
@@ -353,6 +356,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   onRegisterNode,
 }) => {
   const [img, setImg] = useState<HTMLImageElement | null>(null);
+  const [cutoutCanvas, setCutoutCanvas] = useState<HTMLCanvasElement | null>(null);
   const groupRef = useRef<Konva.Group | null>(null);
   const imageRef = useRef<Konva.Image | null>(null);
 
@@ -370,6 +374,27 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     };
   }, [layer.src]);
 
+  const cutoutActive = isCutoutMaskActive(layer.cutoutMask);
+  useEffect(() => {
+    let active = true;
+    if (!cutoutActive || !layer.cutoutMask) {
+      setCutoutCanvas(null);
+      return;
+    }
+    renderRefinedCutoutCanvas(layer.src, layer.cutoutMask)
+      .then((canvas) => {
+        if (active) setCutoutCanvas(canvas);
+      })
+      .catch(() => {
+        if (active) setCutoutCanvas(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [cutoutActive, layer.src, layer.cutoutMask]);
+
+  const activeSource: HTMLImageElement | HTMLCanvasElement | null = cutoutCanvas || img;
+
   const hue = layer.hue ?? 0;
   const blurCfg = useMemo(
     () => normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig }),
@@ -377,7 +402,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   );
   const useStudioBlur = isBlurConfigActive(blurCfg);
 
-  const cropRect = useMemo(
+  const rawCropRect = useMemo(
     () => computeImageCropRect(layer),
     [
       layer.naturalWidth,
@@ -390,14 +415,28 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     ]
   );
 
+  const cropRect = useMemo(() => {
+    if (!cutoutCanvas || !img) return rawCropRect;
+    const baseW = Math.max(1, img.naturalWidth || layer.naturalWidth);
+    const baseH = Math.max(1, img.naturalHeight || layer.naturalHeight);
+    const sx = cutoutCanvas.width / baseW;
+    const sy = cutoutCanvas.height / baseH;
+    return {
+      x: rawCropRect.x * sx,
+      y: rawCropRect.y * sy,
+      width: rawCropRect.width * sx,
+      height: rawCropRect.height * sy,
+    };
+  }, [cutoutCanvas, img, rawCropRect, layer.naturalWidth, layer.naturalHeight]);
+
   const flipX = Boolean(layer.flipX);
   const flipY = Boolean(layer.flipY);
 
   const studioBlurredCanvas = useMemo(() => {
-    if (!img || !useStudioBlur) return null;
+    if (!activeSource || !useStudioBlur) return null;
     try {
       return renderBlurStudioCanvas(
-        img,
+        activeSource,
         cropRect,
         layer.width,
         layer.height,
@@ -410,7 +449,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
       return null;
     }
   }, [
-    img,
+    activeSource,
     useStudioBlur,
     cropRect,
     layer.width,
@@ -429,10 +468,10 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   const hasFilterGallery = isFilterGalleryActive(layer.filterGallery);
 
   const grainImageCanvas = useMemo(() => {
-    if (!img || (!hasGrain && !hasFilterGallery)) return null;
+    if (!activeSource || (!hasGrain && !hasFilterGallery)) return null;
     if (typeof document === 'undefined') return null;
     try {
-      const source = studioBlurredCanvas || img;
+      const source = studioBlurredCanvas || activeSource;
       const maxSide = 720;
       const scale = Math.min(1, maxSide / Math.max(1, layer.width, layer.height));
       const cw = Math.max(16, Math.round(layer.width * scale));
@@ -460,7 +499,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
         ctx.translate(flipX ? cw : 0, flipY ? ch : 0);
         ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
         ctx.drawImage(
-          img,
+          activeSource,
           cropRect.x,
           cropRect.y,
           cropRect.width,
@@ -484,7 +523,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
       return null;
     }
   }, [
-    img,
+    activeSource,
     studioBlurredCanvas,
     hasGrain,
     grainFx,
@@ -514,7 +553,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
 
   useEffect(() => {
     const node = imageRef.current;
-    if (!node || !img) return;
+    if (!node || !activeSource) return;
     if (!grainImageCanvas && filters.length > 0) {
       node.cache({ pixelRatio: 1 });
     } else {
@@ -522,7 +561,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     }
     node.getLayer()?.batchDraw();
   }, [
-    img,
+    activeSource,
     studioBlurredCanvas,
     grainImageCanvas,
     filters,
@@ -546,7 +585,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     return () => onRegisterNode(layer.id, null);
   }, [layer.id, onRegisterNode]);
 
-  if (!img) return null;
+  if (!activeSource) return null;
 
   const useClip = Boolean(
     (layer.frameShape && layer.frameShape !== 'none') || layer.cornerRadius > 0
@@ -587,7 +626,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
           y={!usingCanvasSource && flipY ? layer.height : 0}
           scaleX={!usingCanvasSource && flipX ? -1 : 1}
           scaleY={!usingCanvasSource && flipY ? -1 : 1}
-          image={grainImageCanvas || studioBlurredCanvas || img}
+          image={grainImageCanvas || studioBlurredCanvas || activeSource}
           width={layer.width}
           height={layer.height}
           crop={usingCanvasSource ? undefined : cropRect}
@@ -3311,6 +3350,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       editingWarpLayerId = null,
       onEditWarpChange,
       onOpenFilterGallery,
+      onOpenRemoveBg,
     },
     ref
   ) => {
@@ -4772,8 +4812,23 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       <div className="w-px h-4 bg-[#242C24] mx-0.5" />
                     </>
                   )}
-                  {sel.type === 'image' && (onSetImageAsBackground || onOpenFilterGallery) && (
+                  {sel.type === 'image' && (onSetImageAsBackground || onOpenFilterGallery || onOpenRemoveBg) && (
                     <>
+                      {onOpenRemoveBg && !sel.locked && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRemoveBg(sel.id)}
+                          className={`h-6 px-1.5 rounded inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer ${
+                            isCutoutMaskActive(sel.cutoutMask)
+                              ? 'bg-[#84CC16]/20 text-[#A3E635] hover:bg-[#84CC16]/30'
+                              : 'hover:bg-[#84CC16]/15 hover:text-[#A3E635]'
+                          }`}
+                          title="Remove background (non-destructive cutout studio)"
+                        >
+                          <Scissors className="w-3 h-3" />
+                          Remove BG
+                        </button>
+                      )}
                       {onOpenFilterGallery && (
                         <button
                           type="button"

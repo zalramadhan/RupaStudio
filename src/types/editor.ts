@@ -375,6 +375,18 @@ export interface ImageBlurConfig {
   stack?: BlurStackItem[];
 }
 
+export interface CutoutMaskConfig {
+  enabled: boolean;
+  /** Grayscale/alpha PNG data URL where white (255) = keep, black (0) = removed */
+  maskDataUrl: string;
+  /** Soft edge feather blur radius in px (0–24) */
+  feather: number;
+  /** Edge shrink (-10) to expand (+10) matte shift in px */
+  edgeShift: number;
+  /** Invert the mask (swap subject and background) */
+  invert: boolean;
+}
+
 export interface ImageLayer extends BaseLayer {
   type: 'image';
   assetId?: string;
@@ -398,6 +410,7 @@ export interface ImageLayer extends BaseLayer {
   cropY?: number; // -0.5 to 0.5 (vertical pan inside mask)
   filterPreset?: PhotoFilterPresetId;
   filterGallery?: FilterGalleryConfig;
+  cutoutMask?: CutoutMaskConfig;
   isTexture?: boolean;
 }
 
