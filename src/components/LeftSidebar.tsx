@@ -155,6 +155,7 @@ const TEMPLATE_CATEGORIES: TemplateCategory[] = [
   'Quote & Storytelling',
   'Edukasi & Carousel',
   'Event & Pengumuman',
+  'Social & Thumbnails',
 ];
 
 export const LeftSidebar: React.FC<LeftSidebarProps> = ({
@@ -465,7 +466,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               ? 'Events'
                               : cat === 'Editorial & Poster'
                                 ? 'Editorial'
-                                : 'All'}
+                                : cat === 'Social & Thumbnails'
+                                  ? 'Social & Thumbnails'
+                                  : 'All'}
                   </button>
                 ))}
               </div>

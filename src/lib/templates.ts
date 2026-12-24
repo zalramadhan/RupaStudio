@@ -1,4 +1,5 @@
 import type { CanvasLayer, TextTemplate } from '../types/editor';
+import { EXTRA_TEXT_TEMPLATES } from './extraTemplates';
 
 export const TEXT_TEMPLATES: TextTemplate[] = [
   // -------------------------------------------------------------------------
@@ -1078,6 +1079,7 @@ export const TEXT_TEMPLATES: TextTemplate[] = [
       },
     ],
   },
+  ...EXTRA_TEXT_TEMPLATES,
 ];
 
 let uidCounter = 0;
@@ -1143,6 +1145,12 @@ export function instantiateTemplate(
         stroke: spec.stroke || '#000000',
         strokeWidth: spec.strokeWidth ?? 0,
         curveAngle: spec.curveAngle ?? 0,
+        filterGallery: spec.filterGallery
+          ? {
+              ...spec.filterGallery,
+              stack: spec.filterGallery.stack?.map((item) => ({ ...item })),
+            }
+          : undefined,
       };
     }
 

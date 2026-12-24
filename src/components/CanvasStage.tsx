@@ -55,6 +55,8 @@ import {
   SlidersHorizontal,
   BoxSelect,
   Scissors,
+  ChevronUp,
+  Lasso,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -68,6 +70,24 @@ import type {
 } from '../types/editor';
 import { loadHtmlImage } from '../lib/imageUtils';
 import { isCutoutMaskActive, renderRefinedCutoutCanvas } from '../lib/cutoutMask';
+import {
+  applyAreaMaskToImageLayer,
+  computeMeasureGuides,
+  computeShiftLockedDelta,
+  getInvertSelectionIds,
+  getLayersUnderCanvasPoint,
+  getSameFillIds,
+  getSameFontIds,
+  getSameTypeIds,
+  getSelectableLayers,
+  isMaskSubTool,
+  type AreaMaskDraft,
+  type AutoSelectMode,
+  type MeasureLine,
+  type SelectSubTool,
+} from '../lib/selectTools';
+import { SelectToolFlyout } from './SelectToolFlyout';
+import { AltMeasureOverlay, AreaMaskOverlay } from './AreaMaskOverlay';
 import { ensureFontsLoaded } from '../lib/googleFonts';
 import {
   buildFontCss,
@@ -213,6 +233,13 @@ interface CanvasStageProps {
   onEditWarpChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
   onOpenRemoveBg?: (layerId: string) => void;
+  onDuplicateAtOffset?: (
+    layerIds: string[],
+    dx: number,
+    dy: number,
+    snapshot?: CanvasLayer[]
+  ) => void;
+  onToast?: (message: string) => void;
 }
 
 interface ShapeDraft {
@@ -3351,12 +3378,26 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onEditWarpChange,
       onOpenFilterGallery,
       onOpenRemoveBg,
+      onDuplicateAtOffset,
+      onToast,
     },
     ref
   ) => {
     const isPanMode = toolMode === 'hand' || spacePanning;
     const isShapeDrawMode = toolMode === 'rect' || toolMode === 'circle' || toolMode === 'line';
     const isSelectMode = toolMode === 'select' && !spacePanning;
+    const [selectFlyoutOpen, setSelectFlyoutOpen] = useState(false);
+    const [selectSubTool, setSelectSubTool] = useState<SelectSubTool>('move');
+    const [autoSelect, setAutoSelect] = useState(true);
+    const [autoSelectMode, setAutoSelectMode] = useState<AutoSelectMode>('group');
+    const [showTransformControls, setShowTransformControls] = useState(true);
+    const [areaMaskDraft, setAreaMaskDraft] = useState<AreaMaskDraft | null>(null);
+    const [areaMaskBusy, setAreaMaskBusy] = useState(false);
+    const [altMeasureLines, setAltMeasureLines] = useState<MeasureLine[]>([]);
+    const isMaskMode = isSelectMode && isMaskSubTool(selectSubTool);
+    const altDragActiveRef = useRef(false);
+    const isDraggingLayerRef = useRef(false);
+    const lastCycleRef = useRef<{ x: number; y: number; index: number } | null>(null);
     const [backdropTick, setBackdropTick] = useState(0);
     const stageRef = useRef<Konva.Stage | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -3529,6 +3570,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       if (!tr) return;
       if (
         !isSelectMode ||
+        isMaskMode ||
+        !showTransformControls ||
         selectedLayerIds.length === 0 ||
         (editingTextId && selectedLayerIds.includes(editingTextId)) ||
         (editingPathLayerId && selectedLayerIds.includes(editingPathLayerId)) ||
@@ -3548,7 +3591,105 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       }
       tr.nodes(nodes);
       tr.getLayer()?.batchDraw();
-    }, [selectedLayerIds, layers, editingTextId, editingPathLayerId, editingWarpLayerId, isSelectMode]);
+    }, [
+      selectedLayerIds,
+      layers,
+      editingTextId,
+      editingPathLayerId,
+      editingWarpLayerId,
+      isSelectMode,
+      isMaskMode,
+      showTransformControls,
+    ]);
+
+    // Clear Alt distance guides on Alt keyup, and handle Esc for flyout / area mask / sub-tool reset
+    useEffect(() => {
+      const onKeyUp = (e: KeyboardEvent) => {
+        if (e.key === 'Alt') setAltMeasureLines([]);
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && e.shiftKey && e.key.toLowerCase() === 'i') {
+          e.preventDefault();
+          const next = getInvertSelectionIds(layers, selectedLayerIds);
+          onSelectLayers(next);
+          onToast?.(`Inverted selection (${next.length} layers)`);
+          return;
+        }
+        if (e.key === 'Escape') {
+          if (areaMaskDraft) {
+            e.preventDefault();
+            e.stopPropagation();
+            setAreaMaskDraft(null);
+            return;
+          }
+          if (selectFlyoutOpen) {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectFlyoutOpen(false);
+            return;
+          }
+          if (selectSubTool !== 'move') {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectSubTool('move');
+          }
+        }
+      };
+      const onWindowBlur = () => setAltMeasureLines([]);
+      window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('keydown', onKeyDown, true);
+      window.addEventListener('blur', onWindowBlur);
+      return () => {
+        window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('keydown', onKeyDown, true);
+        window.removeEventListener('blur', onWindowBlur);
+      };
+    }, [areaMaskDraft, selectFlyoutOpen, selectSubTool, layers, selectedLayerIds, onSelectLayers, onToast]);
+
+    // Reset mask draft when leaving select mode or switching sub-tools
+    useEffect(() => {
+      if (!isSelectMode) {
+        setSelectFlyoutOpen(false);
+        setAreaMaskDraft(null);
+        setAltMeasureLines([]);
+      }
+    }, [isSelectMode]);
+
+    const handleApplyAreaMask = useCallback(
+      async (mode: 'keep' | 'erase') => {
+        if (!areaMaskDraft) return;
+        const target = layers.find(
+          (l): l is ImageLayer => l.id === areaMaskDraft.targetLayerId && l.type === 'image'
+        );
+        if (!target) {
+          setAreaMaskDraft(null);
+          return;
+        }
+        setAreaMaskBusy(true);
+        try {
+          const nextMask = await applyAreaMaskToImageLayer(target, areaMaskDraft, mode);
+          onCommitLayerUpdate(target.id, { cutoutMask: nextMask });
+          setAreaMaskDraft(null);
+          onToast?.(mode === 'keep' ? 'Kept selected area (non-destructive)' : 'Erased selected area');
+        } catch {
+          onToast?.('Could not apply area mask');
+        } finally {
+          setAreaMaskBusy(false);
+        }
+      },
+      [areaMaskDraft, layers, onCommitLayerUpdate, onToast]
+    );
 
     const gradientPoints = useMemo(() => {
       const angle = ((canvas.backgroundGradient.angle || 135) * Math.PI) / 180;
@@ -3995,13 +4136,14 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               ? isPanningDrag
                 ? 'cursor-grabbing'
                 : 'cursor-grab'
-              : toolMode === 'text' || isShapeDrawMode || toolMode === 'eyedropper'
+              : toolMode === 'text' || isShapeDrawMode || toolMode === 'eyedropper' || isMaskMode
                 ? 'cursor-crosshair'
                 : ''
           }`}
           style={{ width: displayW, height: displayH }}
           onMouseLeave={() => {
             if (toolMode === 'eyedropper') setEyeLoupe(null);
+            setAltMeasureLines([]);
           }}
         >
           <Stage
@@ -4075,11 +4217,48 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 });
                 return;
               }
+              if (isMaskMode && pos) {
+                e.evt.preventDefault();
+                e.cancelBubble = true;
+                const cx = pos.x / zoom;
+                const cy = pos.y / zoom;
+                // Prefer currently selected unlocked image, otherwise pick topmost unlocked image under cursor
+                let targetImg = layers.find(
+                  (l): l is ImageLayer =>
+                    selectedLayerIds.includes(l.id) && l.type === 'image' && l.visible && !l.locked
+                );
+                if (!targetImg) {
+                  targetImg = getLayersUnderCanvasPoint(layers, cx, cy).find(
+                    (l): l is ImageLayer => l.type === 'image'
+                  );
+                  if (targetImg) {
+                    onSelectLayers([targetImg.id]);
+                  }
+                }
+                if (!targetImg) {
+                  onToast?.('Select a photo layer first to use Mask selection');
+                  return;
+                }
+                const kind =
+                  selectSubTool === 'mask-ellipse'
+                    ? 'ellipse'
+                    : selectSubTool === 'mask-lasso'
+                      ? 'lasso'
+                      : 'rect';
+                setAreaMaskDraft({
+                  kind,
+                  targetLayerId: targetImg.id,
+                  points: [{ x: cx, y: cy }],
+                  feather: targetImg.cutoutMask?.feather ?? 1,
+                  active: true,
+                });
+                return;
+              }
               const clickedEmpty =
                 e.target === stage || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
                 setEditingTextId(null);
-                if (pos) {
+                if (pos && autoSelect) {
                   setMarquee({
                     active: true,
                     startX: pos.x / zoom,
@@ -4088,7 +4267,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     curY: pos.y / zoom,
                   });
                 }
-                if (!e.evt.shiftKey) {
+                if (!e.evt.shiftKey && autoSelect) {
                   onSelectLayers([]);
                 }
               }
@@ -4148,12 +4327,78 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 );
                 return;
               }
+              if (isMaskMode && areaMaskDraft?.active) {
+                const cx = pos.x / zoom;
+                const cy = pos.y / zoom;
+                setAreaMaskDraft((prev) => {
+                  if (!prev || !prev.active) return prev;
+                  if (prev.kind === 'lasso') {
+                    const last = prev.points[prev.points.length - 1];
+                    if (last && Math.hypot(cx - last.x, cy - last.y) < 3 / zoom) return prev;
+                    return { ...prev, points: [...prev.points, { x: cx, y: cy }] };
+                  }
+                  return { ...prev, points: [prev.points[0], { x: cx, y: cy }] };
+                });
+                return;
+              }
+              // Alt-hover distance measurement guides
+              if (
+                isSelectMode &&
+                selectSubTool === 'move' &&
+                e.evt.altKey &&
+                !isDraggingLayerRef.current &&
+                !marquee?.active &&
+                selectedLayerIds.length > 0
+              ) {
+                const selLayers = layers.filter(
+                  (l) => selectedLayerIds.includes(l.id) && l.visible
+                );
+                if (selLayers.length > 0) {
+                  const sMinX = Math.min(...selLayers.map((l) => l.x));
+                  const sMinY = Math.min(...selLayers.map((l) => l.y));
+                  const sMaxX = Math.max(...selLayers.map((l) => l.x + l.width));
+                  const sMaxY = Math.max(...selLayers.map((l) => l.y + l.height));
+                  const sourceBox = {
+                    x: sMinX,
+                    y: sMinY,
+                    width: sMaxX - sMinX,
+                    height: sMaxY - sMinY,
+                  };
+                  const hovered = getLayersUnderCanvasPoint(
+                    layers.filter((l) => !selectedLayerIds.includes(l.id)),
+                    pos.x / zoom,
+                    pos.y / zoom
+                  )[0];
+                  const targetBox = hovered
+                    ? {
+                        x: hovered.x,
+                        y: hovered.y,
+                        width: hovered.width,
+                        height: hovered.height,
+                      }
+                    : null;
+                  setAltMeasureLines(
+                    computeMeasureGuides(sourceBox, targetBox, canvas.width, canvas.height)
+                  );
+                }
+              } else if (altMeasureLines.length > 0) {
+                setAltMeasureLines([]);
+              }
               if (!marquee?.active) return;
               setMarquee((prev) =>
                 prev ? { ...prev, curX: pos.x / zoom, curY: pos.y / zoom } : null
               );
             }}
             onMouseUp={() => {
+              if (isMaskMode && areaMaskDraft?.active) {
+                setAreaMaskDraft((prev) => {
+                  if (!prev) return null;
+                  const valid =
+                    prev.kind === 'lasso' ? prev.points.length >= 3 : prev.points.length >= 2;
+                  return valid ? { ...prev, active: false } : null;
+                });
+                return;
+              }
               if (shapeDraft && onPlaceShapeAt) {
                 const geom = resolveShapeDraftGeometry(shapeDraft);
                 const dist = Math.hypot(
@@ -4226,24 +4471,51 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 if (!layer.visible) return null;
 
                 const expandGroupIds = (id: string): string[] => {
-                  if (!layer.groupId) return [id];
+                  if (autoSelectMode === 'layer' || !layer.groupId) return [id];
                   return layers
                     .filter((l) => l.groupId === layer.groupId && l.visible)
                     .map((l) => l.id);
                 };
 
                 const isTex = isTextureLayer(layer);
+                const isSelected = selectedLayerIds.includes(layer.id);
+                const canInteractWithLayer =
+                  isSelectMode && !isMaskMode && !isTex && (autoSelect || isSelected || selectedLayerIds.length === 0);
                 const commonProps = {
                   id: layer.id,
                   x: layer.x,
                   y: layer.y,
                   rotation: layer.rotation,
                   opacity: layer.opacity,
-                  listening: isSelectMode && !isTex,
-                  draggable: isSelectMode && !layer.locked && !isTex && editingTextId !== layer.id,
+                  listening: canInteractWithLayer,
+                  draggable:
+                    canInteractWithLayer &&
+                    !layer.locked &&
+                    editingTextId !== layer.id,
                   onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
-                    if (!isSelectMode) return;
+                    if (!isSelectMode || isMaskMode) return;
                     e.cancelBubble = true;
+                    const stage = e.target.getStage();
+                    const pos = stage?.getPointerPosition();
+
+                    // Ctrl/Cmd + Click cycles through overlapping layers beneath pointer
+                    if ((e.evt.ctrlKey || e.evt.metaKey) && pos) {
+                      const cx = pos.x / zoom;
+                      const cy = pos.y / zoom;
+                      const under = getLayersUnderCanvasPoint(layers, cx, cy);
+                      if (under.length > 0) {
+                        const prev = lastCycleRef.current;
+                        const sameSpot =
+                          prev && Math.hypot(prev.x - cx, prev.y - cy) < 8 / zoom;
+                        const nextIdx = sameSpot ? (prev.index + 1) % under.length : Math.min(1, under.length - 1);
+                        lastCycleRef.current = { x: cx, y: cy, index: nextIdx };
+                        onSelectLayers([under[nextIdx].id]);
+                        return;
+                      }
+                    } else {
+                      lastCycleRef.current = null;
+                    }
+
                     if (e.evt.shiftKey) {
                       onToggleSelectLayer(layer.id);
                     } else if (!selectedLayerIds.includes(layer.id)) {
@@ -4251,6 +4523,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
                   },
                   onTap: (e: Konva.KonvaEventObject<Event>) => {
+                    if (isMaskMode) return;
                     e.cancelBubble = true;
                     onSelectLayers(expandGroupIds(layer.id));
                   },
@@ -4266,7 +4539,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       targetLayerId: layer.id,
                     });
                   },
-                  onDragStart: () => {
+                  onDragStart: (e: Konva.KonvaEventObject<DragEvent>) => {
+                    isDraggingLayerRef.current = true;
+                    setAltMeasureLines([]);
+                    altDragActiveRef.current = Boolean(
+                      onDuplicateAtOffset && e.evt && 'altKey' in e.evt && e.evt.altKey
+                    );
                     dragStartSnapshotRef.current = layers.map((l) => ({ ...l }));
                     const startPositions = new Map<string, { x: number; y: number }>();
                     const activeIds = selectedLayerIds.includes(layer.id)
@@ -4280,16 +4558,26 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   },
                   onDragMove: (e: Konva.KonvaEventObject<DragEvent>) => {
                     const node = e.target;
-                    const rawX =
+                    let rawX =
                       layer.type === 'circle' ? node.x() - layer.width / 2 : node.x();
-                    const rawY =
+                    let rawY =
                       layer.type === 'circle' ? node.y() - layer.height / 2 : node.y();
 
                     const activeIds = selectedLayerIds.includes(layer.id)
                       ? selectedLayerIds
                       : expandGroupIds(layer.id);
 
-                    const bypassSnap = Boolean(e.evt && 'altKey' in e.evt && e.evt.altKey);
+                    const origin = multiDragStartPosRef.current.get(layer.id);
+                    const shiftLock = Boolean(e.evt && 'shiftKey' in e.evt && e.evt.shiftKey);
+                    if (shiftLock && origin) {
+                      const locked = computeShiftLockedDelta(rawX - origin.x, rawY - origin.y);
+                      rawX = origin.x + locked.dx;
+                      rawY = origin.y + locked.dy;
+                    }
+
+                    const bypassSnap =
+                      altDragActiveRef.current ||
+                      Boolean(e.evt && 'altKey' in e.evt && e.evt.altKey);
 
                     let finalX = rawX;
                     let finalY = rawY;
@@ -4329,7 +4617,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       boxW: layer.width,
                     });
 
-                    const origin = multiDragStartPosRef.current.get(layer.id);
                     const dx = origin ? finalX - origin.x : 0;
                     const dy = origin ? finalY - origin.y : 0;
 
@@ -4348,6 +4635,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
                   },
                   onDragEnd: (e: Konva.KonvaEventObject<DragEvent>) => {
+                    isDraggingLayerRef.current = false;
                     setSnapGuides([]);
                     setSnapGaps([]);
                     setDragReadout(null);
@@ -4366,6 +4654,30 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       ? selectedLayerIds
                       : expandGroupIds(layer.id);
                     const origin = multiDragStartPosRef.current.get(layer.id);
+
+                    const wasAltDrag = altDragActiveRef.current;
+                    altDragActiveRef.current = false;
+
+                    if (wasAltDrag && onDuplicateAtOffset && origin) {
+                      const dx = finalX - origin.x;
+                      const dy = finalY - origin.y;
+                      // Snap dragged Konva nodes back to original position before cloning offset copy
+                      for (const sid of activeIds) {
+                        const sOrigin = multiDragStartPosRef.current.get(sid);
+                        const sLayer = layers.find((l) => l.id === sid);
+                        const sNode = nodeMapRef.current.get(sid);
+                        if (!sOrigin || !sLayer || !sNode) continue;
+                        sNode.x(sLayer.type === 'circle' ? sOrigin.x + sLayer.width / 2 : sOrigin.x);
+                        sNode.y(sLayer.type === 'circle' ? sOrigin.y + sLayer.height / 2 : sOrigin.y);
+                      }
+                      node.getLayer()?.batchDraw();
+                      if (Math.hypot(dx, dy) >= 2) {
+                        onDuplicateAtOffset(activeIds, dx, dy, dragStartSnapshotRef.current || undefined);
+                      }
+                      dragStartSnapshotRef.current = null;
+                      multiDragStartPosRef.current.clear();
+                      return;
+                    }
 
                     if (activeIds.length > 1 && origin) {
                       const dx = finalX - origin.x;
@@ -4616,6 +4928,41 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             dragReadout={dragReadout}
             zoom={zoom}
           />
+
+          {/* Alt-Hover Distance Measurement Lines */}
+          <AltMeasureOverlay
+            lines={altMeasureLines}
+            canvasWidth={canvas.width}
+            canvasHeight={canvas.height}
+            zoom={zoom}
+          />
+
+          {/* Non-Destructive Rect / Ellipse / Lasso Area Cutout Overlay */}
+          {areaMaskDraft && (
+            <AreaMaskOverlay
+              draft={areaMaskDraft}
+              canvasWidth={canvas.width}
+              canvasHeight={canvas.height}
+              zoom={zoom}
+              busy={areaMaskBusy}
+              onFeatherChange={(feather) =>
+                setAreaMaskDraft((prev) => (prev ? { ...prev, feather } : prev))
+              }
+              onKeepInside={() => void handleApplyAreaMask('keep')}
+              onEraseInside={() => void handleApplyAreaMask('erase')}
+              onOpenRemoveBg={
+                onOpenRemoveBg
+                  ? () => {
+                      const targetId = areaMaskDraft.targetLayerId;
+                      void handleApplyAreaMask('keep').then(() => {
+                        onOpenRemoveBg(targetId);
+                      });
+                    }
+                  : undefined
+              }
+              onCancel={() => setAreaMaskDraft(null)}
+            />
+          )}
 
           {/* Interactive Blur Studio Overlay (Field Pins, Radial Center, Tilt-Shift Band) */}
           {blurOverlayLayer && onSelectBlurPin && onUpdateBlurConfig && onExitBlurOverlay && (
@@ -5187,9 +5534,128 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         {/* Compact Single-Bar Tool Mode Switcher */}
         {onToolModeChange && (
           <div className="hidden sm:flex absolute bottom-2.5 left-2.5 lg:bottom-4 lg:left-4 z-20 items-center gap-0.5 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
+            <div className="relative flex items-center">
+              <SelectToolFlyout
+                open={selectFlyoutOpen}
+                onClose={() => setSelectFlyoutOpen(false)}
+                subTool={selectSubTool}
+                onSubToolChange={(t) => {
+                  setSelectSubTool(t);
+                  setAreaMaskDraft(null);
+                  onToolModeChange('select');
+                }}
+                autoSelect={autoSelect}
+                onAutoSelectChange={setAutoSelect}
+                autoSelectMode={autoSelectMode}
+                onAutoSelectModeChange={setAutoSelectMode}
+                showTransformControls={showTransformControls}
+                onShowTransformControlsChange={setShowTransformControls}
+                hasSelection={selectedLayerIds.length > 0}
+                canSelectSameFill={(() => {
+                  const ref = layers.find((l) => l.id === selectedLayerIds[0]);
+                  return Boolean(ref && ref.type !== 'image' && ref.fill && ref.fill !== 'transparent');
+                })()}
+                canSelectSameFont={(() => {
+                  const ref = layers.find((l) => l.id === selectedLayerIds[0]);
+                  return Boolean(ref && ref.type === 'text');
+                })()}
+                onSelectAll={() => {
+                  const ids = getSelectableLayers(layers).map((l) => l.id);
+                  onSelectLayers(ids);
+                  onToast?.(`Selected ${ids.length} layers`);
+                }}
+                onDeselect={() => onSelectLayers([])}
+                onInvertSelection={() => {
+                  const ids = getInvertSelectionIds(layers, selectedLayerIds);
+                  onSelectLayers(ids);
+                  onToast?.(`Inverted selection (${ids.length} layers)`);
+                }}
+                onSelectSameType={() => {
+                  const ref = layers.find((l) => l.id === selectedLayerIds[0]);
+                  if (!ref) return;
+                  const ids = getSameTypeIds(layers, ref);
+                  onSelectLayers(ids);
+                  onToast?.(`Selected ${ids.length} ${ref.type} layers`);
+                }}
+                onSelectSameFill={() => {
+                  const ref = layers.find((l) => l.id === selectedLayerIds[0]);
+                  if (!ref) return;
+                  const ids = getSameFillIds(layers, ref);
+                  onSelectLayers(ids);
+                  onToast?.(`Selected ${ids.length} matching fill`);
+                }}
+                onSelectSameFont={() => {
+                  const ref = layers.find((l) => l.id === selectedLayerIds[0]);
+                  if (!ref) return;
+                  const ids = getSameFontIds(layers, ref);
+                  onSelectLayers(ids);
+                  onToast?.(`Selected ${ids.length} matching font`);
+                }}
+              />
+              {(() => {
+                const active = !spacePanning && toolMode === 'select';
+                const ActiveIcon =
+                  selectSubTool === 'mask-rect'
+                    ? BoxSelect
+                    : selectSubTool === 'mask-ellipse'
+                      ? CircleIcon
+                      : selectSubTool === 'mask-lasso'
+                        ? Lasso
+                        : MousePointer2;
+                return (
+                  <div
+                    className={`h-7 rounded-lg inline-flex items-center transition-colors ${
+                      active
+                        ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                        : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (toolMode !== 'select') {
+                          onToolModeChange('select');
+                        } else {
+                          setSelectFlyoutOpen((prev) => !prev);
+                        }
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        onToolModeChange('select');
+                        setSelectFlyoutOpen(true);
+                      }}
+                      data-select-flyout-trigger="true"
+                      className="h-7 pl-1.5 pr-1 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                      title="Selection & Move tool (V) — click again for Photoshop options"
+                      aria-label="Selection tool (V)"
+                    >
+                      <ActiveIcon className="w-3.5 h-3.5" />
+                      <span className="font-mono text-[9.5px] opacity-85">V</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-select-flyout-trigger="true"
+                      onClick={() => {
+                        onToolModeChange('select');
+                        setSelectFlyoutOpen((prev) => !prev);
+                      }}
+                      title="Open Select tool options"
+                      aria-label="Open Select tool options"
+                      className="h-7 pr-1 pl-0.5 inline-flex items-center opacity-75 hover:opacity-100 cursor-pointer"
+                    >
+                      <ChevronUp
+                        className={`w-3 h-3 transition-transform ${
+                          selectFlyoutOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })()}
+            </div>
+
             {(
               [
-                { mode: 'select', key: 'V', label: 'Selection tool (V)', Icon: MousePointer2 },
                 { mode: 'hand', key: 'H', label: 'Hand / Pan tool (H or hold Space)', Icon: Hand },
                 { mode: 'text', key: 'T', label: 'Text tool (T) — click canvas to place text', Icon: Type },
                 { mode: 'rect', key: 'R', label: 'Rectangle tool (R) — click or drag (Shift for square)', Icon: Square },
@@ -5204,7 +5670,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => onToolModeChange(mode)}
+                  onClick={() => {
+                    setSelectFlyoutOpen(false);
+                    onToolModeChange(mode);
+                  }}
                   className={`h-7 px-1.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#84CC16]/20 text-[#A3E635]'
@@ -5218,19 +5687,25 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 </button>
               );
             })}
-            {(toolMode !== 'select' || spacePanning) && (
+            {(toolMode !== 'select' || spacePanning || isMaskMode || !autoSelect) && (
               <span className="pl-2 pr-1.5 text-[10px] text-[#A3E635] border-l border-[#242C24] ml-0.5 whitespace-nowrap">
                 {spacePanning || toolMode === 'hand'
                   ? 'Drag to pan'
-                  : toolMode === 'text'
-                    ? 'Click to place text'
-                    : toolMode === 'pen'
-                      ? 'Click points · Drag to curve'
-                      : toolMode === 'eyedropper'
-                        ? eyeUnavailable
-                          ? 'Cross-origin image blocked'
-                          : 'Sample pixel color'
-                        : 'Click or drag · Shift snaps'}
+                  : isMaskMode
+                    ? selectSubTool === 'mask-lasso'
+                      ? 'Draw freehand photo mask'
+                      : 'Drag on photo to mask'
+                    : toolMode === 'select' && !autoSelect
+                      ? 'Auto-Select off'
+                      : toolMode === 'text'
+                        ? 'Click to place text'
+                        : toolMode === 'pen'
+                          ? 'Click points · Drag to curve'
+                          : toolMode === 'eyedropper'
+                            ? eyeUnavailable
+                              ? 'Cross-origin image blocked'
+                              : 'Sample pixel color'
+                            : 'Click or drag · Shift snaps'}
               </span>
             )}
           </div>

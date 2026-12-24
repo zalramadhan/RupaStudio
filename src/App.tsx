@@ -76,7 +76,13 @@ import {
   isFilterGallerySupportedLayer,
 } from './components/FilterGalleryModal';
 import { RemoveBgModal } from './components/RemoveBgModal';
-import { FILTER_GALLERY_MAP } from './lib/filterGallery';
+import { FILTER_GALLERY_MAP, getActiveFilterStack } from './lib/filterGallery';
+import {
+  getInvertSelectionIds,
+  getSameFillIds,
+  getSameFontIds,
+  getSameTypeIds,
+} from './lib/selectTools';
 import {
   captureGraphicPreset,
   instantiateGraphicPreset,
@@ -1358,6 +1364,38 @@ export default function App() {
     setActiveLayers((prev) => [...prev, ...copies]);
     handleSelectLayers(copies.map((c) => c.id));
   }, [handleSelectLayers, pushUndo, selectedLayerIds, setActiveLayers]);
+
+  const handleDuplicateAtOffset = useCallback(
+    (layerIds: string[], dx: number, dy: number, snapshot?: CanvasLayer[]) => {
+      const sourcePool = snapshot || layersRef.current;
+      const sources = sourcePool.filter((l) => layerIds.includes(l.id));
+      if (sources.length === 0) return;
+      pushUndo(snapshot);
+      const groupIdMap = new Map<string, string>();
+      const copies: CanvasLayer[] = sources.map((source) => {
+        let nextGroupId = source.groupId;
+        if (source.groupId) {
+          if (!groupIdMap.has(source.groupId)) {
+            groupIdMap.set(source.groupId, makeLayerId('grp'));
+          }
+          nextGroupId = groupIdMap.get(source.groupId);
+        }
+        return {
+          ...source,
+          id: makeLayerId(source.type === 'text' ? 'txt' : source.type === 'image' ? 'img' : 'shp'),
+          name: `${source.name} (Copy)`,
+          groupId: nextGroupId,
+          x: Math.round(source.x + dx),
+          y: Math.round(source.y + dy),
+          locked: false,
+        };
+      });
+      setActiveLayers((prev) => [...prev, ...copies]);
+      handleSelectLayers(copies.map((c) => c.id));
+      showToast(copies.length > 1 ? `Duplicated ${copies.length} layers` : 'Duplicated layer');
+    },
+    [handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
 
   const handleToggleVisibility = useCallback(
     (id: string) => {
@@ -4522,6 +4560,8 @@ export default function App() {
             onEditWarpChange={setEditingWarpLayerId}
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
+            onDuplicateAtOffset={handleDuplicateAtOffset}
+            onToast={showToast}
             hasCopiedStyle={Boolean(copiedStyle)}
             onCopyStyle={() => {
               if (selectedLayers.length === 1) {
@@ -5132,6 +5172,10 @@ export default function App() {
             { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },
             { id: 'toggle-smart-snap', label: 'Toggle Smart Alignment Guides', group: 'View', onRun: () => setSmartSnapEnabled((prev) => !prev) },
             { id: 'toggle-safe', label: 'Toggle Safe Zones', group: 'View', onRun: () => setShowSafeZones((prev) => !prev) },
+            { id: 'invert-selection', label: 'Invert Selection', group: 'Select', shortcut: 'Ctrl+Shift+I', onRun: () => { const next = getInvertSelectionIds(layersRef.current, selectedLayerIds); handleSelectLayers(next); showToast(`Inverted selection (${next.length} layers)`); } },
+            { id: 'select-same-type', label: 'Select Same Layer Type', group: 'Select', disabled: selectedLayers.length === 0, onRun: () => { const ref = selectedLayers[0]; if (!ref) return; const next = getSameTypeIds(layersRef.current, ref); handleSelectLayers(next); showToast(`Selected ${next.length} ${ref.type} layers`); } },
+            { id: 'select-same-fill', label: 'Select Same Fill Color', group: 'Select', disabled: selectedLayers.length === 0 || selectedLayers[0]?.type === 'image', onRun: () => { const ref = selectedLayers[0]; if (!ref) return; const next = getSameFillIds(layersRef.current, ref); handleSelectLayers(next); showToast(`Selected ${next.length} matching fill`); } },
+            { id: 'select-same-font', label: 'Select Same Font Family', group: 'Select', disabled: selectedLayers.length === 0 || selectedLayers[0]?.type !== 'text', onRun: () => { const ref = selectedLayers[0]; if (!ref) return; const next = getSameFontIds(layersRef.current, ref); handleSelectLayers(next); showToast(`Selected ${next.length} matching font`); } },
             { id: 'open-filter-gallery', label: 'Open Filter Gallery (Photo / Text)', group: 'Style', disabled: selectedLayers.length !== 1 || !isFilterGallerySupportedLayer(selectedLayers[0]), onRun: () => { if (selectedLayers[0]) setFilterGalleryLayerId(selectedLayers[0].id); } },
             { id: 'remove-background', label: 'Remove Background (Cutout Studio)', group: 'Style', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'image' || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) setRemoveBgLayerId(selectedLayers[0].id); } },
             { id: 'warp-text', label: 'Warp & Perspective Text on Canvas', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text' || Boolean(selectedLayers[0]?.locked), onRun: () => { if (selectedLayers[0]) setEditingWarpLayerId(selectedLayers[0].id); } },
@@ -5200,9 +5244,16 @@ export default function App() {
         onApply={(layerId, config: FilterGalleryConfig | undefined) => {
           handleCommitLayerUpdate(layerId, { filterGallery: config } as Partial<CanvasLayer>);
           if (config) {
-            showToast(`Applied ${FILTER_GALLERY_MAP[config.id]?.name || 'filter'}`);
+            const active = getActiveFilterStack(config);
+            if (active.length > 1) {
+              showToast(`Applied ${active.length} filter effects`);
+            } else if (active.length === 1) {
+              showToast(`Applied ${FILTER_GALLERY_MAP[active[0].id]?.name || 'filter'}`);
+            } else {
+              showToast('Filter stack saved (all layers hidden)');
+            }
           } else {
-            showToast('Filter removed');
+            showToast('All filter effects removed');
           }
         }}
         onClose={() => setFilterGalleryLayerId(null)}

@@ -326,6 +326,7 @@ const BUILTIN_CATEGORIES: Array<{ value: BuiltinTemplateCategory; label: string 
   { value: 'Quote & Storytelling', label: 'Quotes & Stories' },
   { value: 'Edukasi & Carousel', label: 'Education & Carousel' },
   { value: 'Event & Pengumuman', label: 'Events & Announcements' },
+  { value: 'Social & Thumbnails', label: 'Social & Thumbnails' },
 ];
 
 interface SaveTemplateModalProps {

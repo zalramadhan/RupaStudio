@@ -1,7 +1,9 @@
 import type {
+  FilterGalleryBlendMode,
   FilterGalleryCategory,
   FilterGalleryConfig,
   FilterGalleryId,
+  FilterGalleryStackItem,
 } from '../types/editor';
 
 export interface FilterGalleryPreset {
@@ -293,6 +295,31 @@ export const FILTER_GALLERY_MAP: Record<FilterGalleryId, FilterGalleryPreset> =
     {} as Record<FilterGalleryId, FilterGalleryPreset>
   );
 
+export const MAX_FILTER_STACK_LAYERS = 8;
+
+export const FILTER_BLEND_MODES: Array<{ id: FilterGalleryBlendMode; label: string }> = [
+  { id: 'source-over', label: 'Normal' },
+  { id: 'multiply', label: 'Multiply' },
+  { id: 'screen', label: 'Screen' },
+  { id: 'overlay', label: 'Overlay' },
+  { id: 'soft-light', label: 'Soft Light' },
+  { id: 'hard-light', label: 'Hard Light' },
+  { id: 'color-dodge', label: 'Color Dodge' },
+  { id: 'color-burn', label: 'Color Burn' },
+  { id: 'difference', label: 'Difference' },
+  { id: 'exclusion', label: 'Exclusion' },
+  { id: 'hue', label: 'Hue' },
+  { id: 'saturation', label: 'Saturation' },
+  { id: 'luminosity', label: 'Luminosity' },
+];
+
+let filterUidCounter = 0;
+
+export function makeFilterStackUid(): string {
+  filterUidCounter += 1;
+  return `fg-${Date.now().toString(36)}-${filterUidCounter}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 export function createDefaultFilterConfig(id: FilterGalleryId): FilterGalleryConfig {
   const p = FILTER_GALLERY_MAP[id];
   return {
@@ -305,8 +332,98 @@ export function createDefaultFilterConfig(id: FilterGalleryId): FilterGalleryCon
   };
 }
 
+export function createFilterStackItem(
+  id: FilterGalleryId,
+  overrides?: Partial<FilterGalleryStackItem>
+): FilterGalleryStackItem {
+  const p = FILTER_GALLERY_MAP[id];
+  return {
+    uid: overrides?.uid || makeFilterStackUid(),
+    id,
+    enabled: overrides?.enabled ?? true,
+    blendMode: overrides?.blendMode ?? 'source-over',
+    intensity: overrides?.intensity ?? p.defaultIntensity,
+    paramA: overrides?.paramA ?? p.defaultParamA,
+    paramB: overrides?.paramB ?? p.defaultParamB,
+    colorA: overrides?.colorA ?? p.defaultColorA,
+    colorB: overrides?.colorB ?? p.defaultColorB,
+  };
+}
+
+export function normalizeFilterGalleryStack(
+  cfg?: FilterGalleryConfig | null
+): FilterGalleryStackItem[] {
+  if (!cfg) return [];
+  if (Array.isArray(cfg.stack)) {
+    return cfg.stack
+      .filter((item) => item && item.id && Boolean(FILTER_GALLERY_MAP[item.id]))
+      .slice(0, MAX_FILTER_STACK_LAYERS)
+      .map((item) => ({
+        uid: item.uid || makeFilterStackUid(),
+        id: item.id,
+        enabled: item.enabled !== false,
+        blendMode: item.blendMode || 'source-over',
+        intensity: Number.isFinite(item.intensity) ? item.intensity : 75,
+        paramA: Number.isFinite(item.paramA) ? item.paramA : 50,
+        paramB: Number.isFinite(item.paramB) ? item.paramB : 50,
+        colorA: item.colorA,
+        colorB: item.colorB,
+      }));
+  }
+  if (cfg.id && FILTER_GALLERY_MAP[cfg.id]) {
+    return [
+      {
+        uid: makeFilterStackUid(),
+        id: cfg.id,
+        enabled: true,
+        blendMode: 'source-over',
+        intensity: Number.isFinite(cfg.intensity) ? cfg.intensity : 75,
+        paramA: Number.isFinite(cfg.paramA) ? cfg.paramA : 50,
+        paramB: Number.isFinite(cfg.paramB) ? cfg.paramB : 50,
+        colorA: cfg.colorA,
+        colorB: cfg.colorB,
+      },
+    ];
+  }
+  return [];
+}
+
+export function buildFilterGalleryConfigFromStack(
+  stack: FilterGalleryStackItem[]
+): FilterGalleryConfig | undefined {
+  if (!stack.length) return undefined;
+  const trimmed = stack.slice(0, MAX_FILTER_STACK_LAYERS);
+  const topActive =
+    [...trimmed].reverse().find((it) => it.enabled && it.intensity > 0) ||
+    trimmed[trimmed.length - 1];
+  return {
+    id: topActive.id,
+    intensity: topActive.intensity,
+    paramA: topActive.paramA,
+    paramB: topActive.paramB,
+    colorA: topActive.colorA,
+    colorB: topActive.colorB,
+    stack: trimmed.map((it) => ({ ...it })),
+  };
+}
+
+export function getActiveFilterStack(
+  cfg?: FilterGalleryConfig | null
+): FilterGalleryStackItem[] {
+  return normalizeFilterGalleryStack(cfg).filter((it) => it.enabled && it.intensity > 0);
+}
+
 export function isFilterGalleryActive(cfg?: FilterGalleryConfig | null): boolean {
-  return Boolean(cfg && cfg.id && cfg.intensity > 0);
+  return getActiveFilterStack(cfg).length > 0;
+}
+
+export function getFilterGallerySummary(cfg?: FilterGalleryConfig | null): string {
+  const full = normalizeFilterGalleryStack(cfg);
+  if (full.length === 0) return 'Open';
+  const active = full.filter((it) => it.enabled && it.intensity > 0);
+  if (active.length === 0) return `${full.length} off`;
+  if (active.length === 1) return FILTER_GALLERY_MAP[active[0].id]?.name || 'Active';
+  return `${active.length} effects`;
 }
 
 function clampByte(n: number): number {
@@ -364,14 +481,84 @@ function makeBlurredCanvas(src: HTMLCanvasElement, radiusPx: number): HTMLCanvas
 }
 
 /**
- * Applies any Filter Gallery preset non-destructively to a canvas while preserving alpha transparency
- * (critical for crisp text layers and masked graphics).
+ * Applies a single Filter Gallery stack item (running the filter pass and compositing with
+ * blendMode while strictly preserving alpha transparency for text and background cutouts).
+ */
+export function applySingleFilterGalleryItem(
+  source: HTMLCanvasElement,
+  item: FilterGalleryStackItem
+): HTMLCanvasElement {
+  if (!item.enabled || item.intensity <= 0) return source;
+  const blend = item.blendMode || 'source-over';
+  if (blend === 'source-over') {
+    return applySingleFilterPass(source, {
+      id: item.id,
+      intensity: item.intensity,
+      paramA: item.paramA,
+      paramB: item.paramB,
+      colorA: item.colorA,
+      colorB: item.colorB,
+    });
+  }
+
+  const w = source.width;
+  const h = source.height;
+  if (w < 2 || h < 2) return source;
+
+  // Render filter at full strength, then blend over cumulative source with exact alpha preservation
+  const filtered = applySingleFilterPass(source, {
+    id: item.id,
+    intensity: 100,
+    paramA: item.paramA,
+    paramB: item.paramB,
+    colorA: item.colorA,
+    colorB: item.colorB,
+  });
+
+  const comp = document.createElement('canvas');
+  comp.width = w;
+  comp.height = h;
+  const cCtx = comp.getContext('2d');
+  if (!cCtx) return filtered;
+
+  cCtx.drawImage(source, 0, 0);
+  cCtx.save();
+  cCtx.globalCompositeOperation = blend as GlobalCompositeOperation;
+  cCtx.globalAlpha = Math.max(0, Math.min(1, item.intensity / 100));
+  cCtx.drawImage(filtered, 0, 0);
+  cCtx.restore();
+
+  // Preserve original alpha silhouette so text/cutouts never show colored bounding boxes
+  cCtx.save();
+  cCtx.globalCompositeOperation = 'destination-in';
+  cCtx.drawImage(source, 0, 0);
+  cCtx.restore();
+
+  return comp;
+}
+
+/**
+ * Applies any Filter Gallery config (single legacy filter or ordered effect stack) non-destructively
+ * to a canvas while preserving alpha transparency (critical for crisp text and cutout layers).
  */
 export function applyFilterGalleryToCanvas(
   source: HTMLCanvasElement,
   config: FilterGalleryConfig
 ): HTMLCanvasElement {
-  if (!isFilterGalleryActive(config)) return source;
+  const activeStack = getActiveFilterStack(config);
+  if (activeStack.length === 0) return source;
+  let current = source;
+  for (const item of activeStack) {
+    current = applySingleFilterGalleryItem(current, item);
+  }
+  return current;
+}
+
+function applySingleFilterPass(
+  source: HTMLCanvasElement,
+  config: FilterGalleryConfig
+): HTMLCanvasElement {
+  if (!config || !config.id || config.intensity <= 0) return source;
   const w = source.width;
   const h = source.height;
   if (w < 2 || h < 2) return source;

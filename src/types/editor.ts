@@ -191,6 +191,33 @@ export type FilterGalleryId =
   | 'noir-contrast'
   | 'solarize';
 
+export type FilterGalleryBlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'luminosity';
+
+export interface FilterGalleryStackItem {
+  uid: string;
+  id: FilterGalleryId;
+  enabled: boolean;
+  blendMode: FilterGalleryBlendMode;
+  intensity: number; // 0 to 100
+  paramA: number; // 0 to 100
+  paramB: number; // 0 to 100
+  colorA?: string;
+  colorB?: string;
+}
+
 export interface FilterGalleryConfig {
   id: FilterGalleryId;
   intensity: number; // 0 to 100
@@ -198,6 +225,8 @@ export interface FilterGalleryConfig {
   paramB: number; // 0 to 100
   colorA?: string;
   colorB?: string;
+  /** Optional ordered effect stack (index 0 applied first / bottom -> last index top). */
+  stack?: FilterGalleryStackItem[];
 }
 
 export type TextEffectPresetId =
@@ -483,7 +512,8 @@ export type TemplateCategory =
   | 'Promosi Bisnis & Katalog'
   | 'Quote & Storytelling'
   | 'Edukasi & Carousel'
-  | 'Event & Pengumuman';
+  | 'Event & Pengumuman'
+  | 'Social & Thumbnails';
 
 export type BuiltinTemplateCategory = Exclude<TemplateCategory, 'Semua' | 'Template Saya'>;
 
@@ -526,6 +556,7 @@ export interface TextTemplateLayerSpec {
   strokeWidth?: number;
   cornerRadius?: number;
   curveAngle?: number;
+  filterGallery?: FilterGalleryConfig;
 }
 
 export interface TextTemplate {

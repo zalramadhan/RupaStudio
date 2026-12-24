@@ -109,8 +109,7 @@ import {
 } from '../lib/grainEffects';
 import { normalizeFrostedGlass } from '../lib/frostedGlass';
 import {
-  FILTER_GALLERY_MAP,
-  isFilterGalleryActive,
+  getFilterGallerySummary,
 } from '../lib/filterGallery';
 import {
   DEFAULT_TEXT_TRANSFORM,
@@ -2200,10 +2199,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#A3E635]" />
               Filter Gallery
             </span>
-            <span className="text-[10px] font-mono text-[#98A695] truncate">
-              {isFilterGalleryActive(layer.filterGallery) && layer.filterGallery
-                ? FILTER_GALLERY_MAP[layer.filterGallery.id]?.name || 'Active'
-                : 'Open'}
+            <span className="text-[10px] font-mono tabular-nums text-[#98A695] truncate">
+              {getFilterGallerySummary(layer.filterGallery)}
             </span>
           </button>
         )}
@@ -3433,10 +3430,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#A3E635]" />
               Filter Gallery
             </span>
-            <span className="text-[10px] font-mono text-[#98A695] truncate">
-              {isFilterGalleryActive(layer.filterGallery) && layer.filterGallery
-                ? FILTER_GALLERY_MAP[layer.filterGallery.id]?.name || 'Active'
-                : 'Open'}
+            <span className="text-[10px] font-mono tabular-nums text-[#98A695] truncate">
+              {getFilterGallerySummary(layer.filterGallery)}
             </span>
           </button>
         )}
