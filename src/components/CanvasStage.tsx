@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,7 +17,6 @@ import {
   Image as KonvaImage,
   Transformer,
   Group,
-  Star,
   Shape,
   Path,
 } from 'react-konva';
@@ -56,7 +56,10 @@ import {
   BoxSelect,
   Scissors,
   ChevronUp,
-  Lasso,
+  Link2,
+  Unlink2,
+  Contrast,
+  Image as ImageIcon,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -71,7 +74,6 @@ import type {
 import { loadHtmlImage } from '../lib/imageUtils';
 import { isCutoutMaskActive, renderRefinedCutoutCanvas } from '../lib/cutoutMask';
 import {
-  applyAreaMaskToImageLayer,
   computeMeasureGuides,
   computeShiftLockedDelta,
   getInvertSelectionIds,
@@ -80,14 +82,11 @@ import {
   getSameFontIds,
   getSameTypeIds,
   getSelectableLayers,
-  isMaskSubTool,
-  type AreaMaskDraft,
   type AutoSelectMode,
   type MeasureLine,
-  type SelectSubTool,
 } from '../lib/selectTools';
 import { SelectToolFlyout } from './SelectToolFlyout';
-import { AltMeasureOverlay, AreaMaskOverlay } from './AreaMaskOverlay';
+import { AltMeasureOverlay } from './AreaMaskOverlay';
 import { ensureFontsLoaded } from '../lib/googleFonts';
 import {
   buildFontCss,
@@ -95,9 +94,7 @@ import {
   fitTextLayerBox,
   getTransformedText,
   hasAdvancedTextStyling,
-  measureLineGlyphs,
   measureStyledText,
-  parseKerningPairs,
 } from '../lib/textMetrics';
 import {
   getExtrudeVector,
@@ -143,6 +140,29 @@ import {
   PenDrawOverlay,
 } from './VectorOverlays';
 import { TextWarpOverlay } from './TextWarpOverlay';
+import { CurvedTextArcOverlay } from './CurvedTextArcOverlay';
+import { StarLiveHandlesOverlay } from './StarLiveHandlesOverlay';
+import { computeCurvedTextGeometry, sampleCurvedTextPoint } from '../lib/curvedText';
+import { resolveRadialShapeConfig, traceRoundedRadialPolygon } from '../lib/radialShape';
+import {
+  findClipMaskTarget,
+  getClipMaskPairFromSelection,
+  renderAlphaMaskedImageCanvas,
+  traceShapeMaskInStageCoords,
+  usesVectorClipFunc,
+  type ClipMaskTargetLayer,
+} from '../lib/clippingMask';
+import { ClipMaskGuideOverlay } from './ClipMaskGuideOverlay';
+import { OpacityFadeOverlay } from './OpacityFadeOverlay';
+import {
+  applyGradientFilterToCanvas,
+  applyOpacityFadeToCanvas,
+  DEFAULT_OPACITY_FADE,
+  isGradientFilterActive,
+  isOpacityFadeActive,
+  normalizeGradientFilter,
+  normalizeOpacityFade,
+} from '../lib/photoGradients';
 import {
   applyFilterGalleryToCanvas,
   isFilterGalleryActive,
@@ -223,6 +243,9 @@ interface CanvasStageProps {
   ) => void;
   onPickColor?: (hex: string) => void;
   onSetImageAsBackground?: (id: string) => void;
+  onCreateClippingMask?: (imageId: string, maskId: string) => void;
+  onReleaseClippingMask?: (imageId: string) => void;
+  onFitPhotoToMask?: (imageId: string) => void;
   editingPathLayerId?: string | null;
   onEditPathChange?: (layerId: string | null) => void;
   onCreatePathLayer?: (result: NormalizedPathResult) => void;
@@ -231,6 +254,10 @@ interface CanvasStageProps {
   onToggleSmartSnap?: () => void;
   editingWarpLayerId?: string | null;
   onEditWarpChange?: (layerId: string | null) => void;
+  editingFadeLayerId?: string | null;
+  onEditFadeChange?: (layerId: string | null) => void;
+  editingClipPhotoId?: string | null;
+  onEditClipPhotoChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
   onOpenRemoveBg?: (layerId: string) => void;
   onDuplicateAtOffset?: (
@@ -304,6 +331,7 @@ function rgbToHex(r: number, g: number, b: number): string {
 
 interface ImageNodeProps {
   layer: ImageLayer;
+  clipMaskLayer?: ClipMaskTargetLayer | null;
   commonProps: Record<string, unknown>;
   onRegisterNode: (id: string, node: Konva.Node | null) => void;
 }
@@ -379,6 +407,7 @@ function drawImageFramePath(
 
 const FilteredImageNode: React.FC<ImageNodeProps> = ({
   layer,
+  clipMaskLayer = null,
   commonProps,
   onRegisterNode,
 }) => {
@@ -493,13 +522,28 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   );
 
   const hasFilterGallery = isFilterGalleryActive(layer.filterGallery);
+  const hasGradientFilter = isGradientFilterActive(layer.gradientFilter);
+  const hasOpacityFade = isOpacityFadeActive(layer.opacityFade);
+  const gradientFilterCfg = useMemo(
+    () => (hasGradientFilter ? normalizeGradientFilter(layer.gradientFilter) : null),
+    [hasGradientFilter, layer.gradientFilter]
+  );
+  const opacityFadeCfg = useMemo(
+    () => (hasOpacityFade ? normalizeOpacityFade(layer.opacityFade) : null),
+    [hasOpacityFade, layer.opacityFade]
+  );
 
   const grainImageCanvas = useMemo(() => {
-    if (!activeSource || (!hasGrain && !hasFilterGallery)) return null;
+    if (
+      !activeSource ||
+      (!hasGrain && !hasFilterGallery && !hasGradientFilter && !hasOpacityFade)
+    ) {
+      return null;
+    }
     if (typeof document === 'undefined') return null;
     try {
       const source = studioBlurredCanvas || activeSource;
-      const maxSide = 720;
+      const maxSide = hasGrain ? 720 : 1280;
       const scale = Math.min(1, maxSide / Math.max(1, layer.width, layer.height));
       const cw = Math.max(16, Math.round(layer.width * scale));
       const ch = Math.max(16, Math.round(layer.height * scale));
@@ -543,9 +587,17 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
         hasFilterGallery && layer.filterGallery
           ? applyFilterGalleryToCanvas(off, layer.filterGallery)
           : off;
-      return hasGrain && grainFx
-        ? applyGrainDissolveToCanvas(afterGallery, grainFx, scale)
-        : afterGallery;
+      const afterGrain =
+        hasGrain && grainFx
+          ? applyGrainDissolveToCanvas(afterGallery, grainFx, scale)
+          : afterGallery;
+      const afterGradient =
+        hasGradientFilter && gradientFilterCfg
+          ? applyGradientFilterToCanvas(afterGrain, gradientFilterCfg)
+          : afterGrain;
+      return hasOpacityFade && opacityFadeCfg
+        ? applyOpacityFadeToCanvas(afterGradient, opacityFadeCfg)
+        : afterGradient;
     } catch {
       return null;
     }
@@ -556,6 +608,10 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     grainFx,
     hasFilterGallery,
     layer.filterGallery,
+    hasGradientFilter,
+    gradientFilterCfg,
+    hasOpacityFade,
+    opacityFadeCfg,
     layer.width,
     layer.height,
     layer.brightness,
@@ -568,20 +624,65 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     cropRect,
   ]);
 
+  const useAlphaMask = Boolean(clipMaskLayer && !usesVectorClipFunc(clipMaskLayer));
+  const useVectorParentClip = Boolean(clipMaskLayer && usesVectorClipFunc(clipMaskLayer));
+
+  const alphaMaskedCanvas = useMemo(() => {
+    if (!useAlphaMask || !clipMaskLayer || !activeSource) return null;
+    const preBaked = grainImageCanvas || studioBlurredCanvas;
+    const filterParts: string[] = [];
+    if (!grainImageCanvas) {
+      if (layer.brightness !== 0)
+        filterParts.push(`brightness(${Math.max(0, 1 + layer.brightness).toFixed(3)})`);
+      if (layer.contrast !== 0)
+        filterParts.push(`contrast(${Math.max(0, 1 + layer.contrast / 100).toFixed(3)})`);
+      if (layer.saturation !== 0)
+        filterParts.push(`saturate(${Math.max(0, 1 + layer.saturation).toFixed(3)})`);
+      if (hue !== 0) filterParts.push(`hue-rotate(${Math.round(hue)}deg)`);
+      if (layer.grayscale) filterParts.push('grayscale(1)');
+    }
+    return renderAlphaMaskedImageCanvas(preBaked || activeSource, layer, clipMaskLayer, {
+      cropRect: preBaked ? undefined : cropRect,
+      flipX: preBaked ? false : flipX,
+      flipY: preBaked ? false : flipY,
+      filterCss: filterParts.length > 0 ? filterParts.join(' ') : undefined,
+      maxSide: 1400,
+    });
+  }, [
+    useAlphaMask,
+    clipMaskLayer,
+    activeSource,
+    grainImageCanvas,
+    studioBlurredCanvas,
+    layer,
+    cropRect,
+    flipX,
+    flipY,
+    hue,
+  ]);
+
   const filters = useMemo(() => {
-    if (grainImageCanvas) return [];
+    if (grainImageCanvas || alphaMaskedCanvas) return [];
     const activeFilters: Array<typeof Konva.Filters.Brighten> = [];
     if (layer.brightness !== 0) activeFilters.push(Konva.Filters.Brighten);
     if (layer.contrast !== 0) activeFilters.push(Konva.Filters.Contrast);
     if (layer.saturation !== 0 || hue !== 0) activeFilters.push(Konva.Filters.HSL);
     if (layer.grayscale) activeFilters.push(Konva.Filters.Grayscale);
     return activeFilters;
-  }, [grainImageCanvas, layer.brightness, layer.contrast, layer.saturation, hue, layer.grayscale]);
+  }, [
+    grainImageCanvas,
+    alphaMaskedCanvas,
+    layer.brightness,
+    layer.contrast,
+    layer.saturation,
+    hue,
+    layer.grayscale,
+  ]);
 
   useEffect(() => {
     const node = imageRef.current;
     if (!node || !activeSource) return;
-    if (!grainImageCanvas && filters.length > 0) {
+    if (!grainImageCanvas && !alphaMaskedCanvas && filters.length > 0) {
       node.cache({ pixelRatio: 1 });
     } else {
       node.clearCache();
@@ -591,6 +692,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
     activeSource,
     studioBlurredCanvas,
     grainImageCanvas,
+    alphaMaskedCanvas,
     filters,
     layer.width,
     layer.height,
@@ -610,14 +712,14 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
   useEffect(() => {
     onRegisterNode(layer.id, groupRef.current);
     return () => onRegisterNode(layer.id, null);
-  }, [layer.id, onRegisterNode]);
+  }, [layer.id, onRegisterNode, activeSource]);
 
   if (!activeSource) return null;
 
   const useClip = Boolean(
-    (layer.frameShape && layer.frameShape !== 'none') || layer.cornerRadius > 0
+    !clipMaskLayer && ((layer.frameShape && layer.frameShape !== 'none') || layer.cornerRadius > 0)
   );
-  const usingCanvasSource = Boolean(grainImageCanvas || studioBlurredCanvas);
+  const usingCanvasSource = Boolean(alphaMaskedCanvas || grainImageCanvas || studioBlurredCanvas);
 
   return (
     <Group
@@ -626,12 +728,12 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
       width={layer.width}
       height={layer.height}
       globalCompositeOperation={layer.blendMode || 'source-over'}
-      shadowEnabled={Boolean(layer.shadowEnabled)}
+      shadowEnabled={!useVectorParentClip && Boolean(layer.shadowEnabled)}
       shadowColor={layer.shadowColor || '#000000'}
       shadowBlur={layer.shadowBlur ?? 20}
       shadowOffsetX={layer.shadowOffsetX ?? 0}
       shadowOffsetY={layer.shadowOffsetY ?? 10}
-      shadowOpacity={layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0}
+      shadowOpacity={!useVectorParentClip && layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0}
     >
       <Group
         clipFunc={
@@ -653,7 +755,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
           y={!usingCanvasSource && flipY ? layer.height : 0}
           scaleX={!usingCanvasSource && flipX ? -1 : 1}
           scaleY={!usingCanvasSource && flipY ? -1 : 1}
-          image={grainImageCanvas || studioBlurredCanvas || activeSource}
+          image={alphaMaskedCanvas || grainImageCanvas || studioBlurredCanvas || activeSource}
           width={layer.width}
           height={layer.height}
           crop={usingCanvasSource ? undefined : cropRect}
@@ -713,6 +815,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     layer.fontStyle,
     layer.lineHeight,
     layer.letterSpacing,
+    layer.autoFitBox,
     useAdvanced,
   ]);
 
@@ -742,47 +845,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
 
   const curvedTextGeometry = useMemo(() => {
     if (!isCurved) return null;
-    const raw = displayedText.replace(/\r?\n/g, ' ').trim() || ' ';
-    const fontStr = buildFontCss(layer);
-    const measureCanvas = document.createElement('canvas');
-    const ctx = measureCanvas.getContext('2d');
-    if (ctx) ctx.font = fontStr;
-    const manualPairs = parseKerningPairs(layer.kerningPairs);
-    const line = measureLineGlyphs(ctx, raw, layer, manualPairs);
-    const clampedDeg = Math.max(-360, Math.min(360, curveAngle));
-    const arcRad = (Math.abs(clampedDeg) * Math.PI) / 180;
-    const minFullCircleR = (line.width + (layer.letterSpacing || 0) + layer.fontSize * 0.45) / (Math.PI * 2);
-    const rawR = line.width / Math.max(0.05, arcRad);
-    const radius =
-      Math.abs(clampedDeg) >= 340
-        ? Math.max(layer.fontSize * 1.1, minFullCircleR)
-        : Math.max(layer.fontSize * 0.9, rawR);
-    const effectiveArcRad =
-      Math.abs(clampedDeg) >= 340
-        ? (line.width / Math.max(1, radius)) * (Math.abs(clampedDeg) / 360)
-        : arcRad;
-
-    const cx = layer.width / 2;
-    const cy =
-      clampedDeg > 0
-        ? radius + layer.fontSize * 0.65
-        : Math.max(layer.fontSize * 0.75, textH / 2) - radius + layer.fontSize * 0.45;
-    const boxSize = Math.ceil((radius + layer.fontSize * 0.9) * 2);
-    return {
-      chars: line.chars,
-      glyphWidths: line.glyphWidths,
-      advances: line.advances,
-      fontStr,
-      totalLen: line.width,
-      radius,
-      effectiveArcRad,
-      positive: clampedDeg > 0,
-      cx,
-      cy,
-      hitWidth: Math.max(layer.width, Math.abs(clampedDeg) >= 180 ? boxSize : layer.width),
-      hitHeight: Math.max(textH, Math.abs(clampedDeg) >= 200 ? boxSize : textH),
-    };
-  }, [isCurved, displayedText, layer, textH, curveAngle]);
+    return computeCurvedTextGeometry(layer, textH);
+  }, [isCurved, layer, textH]);
 
   const hasGrain = isGrainEffectActive(layer);
   const grainFx = useMemo(
@@ -854,13 +918,13 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     const blurPad = hasBlur ? getMaxBlurPaddingRadius(blurCfg) : 0;
     const strokePad = Math.ceil((layer.strokeWidth || 0) * 1.25);
     const pad = Math.min(
-      220,
+      260,
       Math.max(14, Math.ceil(Math.max(extrudePad + strokePad, neonPad, shadowPad) + blurPad + 12))
     );
 
     const logicalW = boxW + pad * 2;
     const logicalH = boxH + pad * 2;
-    const maxSide = 1280;
+    const maxSide = 2048;
     const scale = Math.min(1, maxSide / Math.max(1, logicalW, logicalH));
     const canvasW = Math.max(24, Math.round(logicalW * scale));
     const canvasH = Math.max(24, Math.round(logicalH * scale));
@@ -872,6 +936,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
     compCanvas.height = canvasH;
     const compCtx = compCanvas.getContext('2d');
     if (!compCtx) return null;
+    compCtx.imageSmoothingEnabled = true;
+    compCtx.imageSmoothingQuality = 'high';
 
     const sx = Math.max(0.5, Math.min(2, layer.textScaleX ?? 1));
     const sy = Math.max(0.5, Math.min(2, layer.textScaleY ?? 1));
@@ -912,8 +978,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       }
 
       if (isCurved && curvedTextGeometry) {
-        const { chars, glyphWidths, advances, fontStr, radius, effectiveArcRad, positive, cx, cy } =
-          curvedTextGeometry;
+        const { chars, glyphWidths, advances, fontStr } = curvedTextGeometry;
         targetCtx.font = fontStr;
         targetCtx.textAlign = 'center';
         targetCtx.textBaseline = 'middle';
@@ -937,12 +1002,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           const charCenter = dist + gw / 2;
           const ratio =
             curvedTextGeometry.totalLen > 0 ? charCenter / curvedTextGeometry.totalLen : 0.5;
-          const theta = positive
-            ? -Math.PI / 2 - effectiveArcRad / 2 + ratio * effectiveArcRad
-            : Math.PI / 2 + effectiveArcRad / 2 - ratio * effectiveArcRad;
-          const px = cx + Math.cos(theta) * radius;
-          const py = cy + Math.sin(theta) * radius;
-          const rot = positive ? theta + Math.PI / 2 : theta - Math.PI / 2;
+          const { x: px, y: py, rot } = sampleCurvedTextPoint(curvedTextGeometry, ratio);
 
           targetCtx.save();
           targetCtx.translate(px, py);
@@ -1149,6 +1209,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       tintCanvas.height = blurredCanvas.height;
       const tCtx = tintCanvas.getContext('2d');
       if (tCtx) {
+        tCtx.imageSmoothingEnabled = true;
+        tCtx.imageSmoothingQuality = 'high';
         tCtx.drawImage(blurredCanvas, 0, 0);
         tCtx.globalCompositeOperation = 'source-in';
         tCtx.fillStyle = layer.fill;
@@ -1270,17 +1332,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
             listening={false}
             sceneFunc={(context) => {
               const rawCtx = context._context;
-              const {
-                chars,
-                glyphWidths,
-                advances,
-                fontStr,
-                radius,
-                effectiveArcRad,
-                positive,
-                cx,
-                cy,
-              } = curvedTextGeometry;
+              const { chars, glyphWidths, advances, fontStr, radius, cx, cy } = curvedTextGeometry;
               rawCtx.save();
               rawCtx.font = fontStr;
               rawCtx.textAlign = 'center';
@@ -1374,13 +1426,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                       ? charCenter / curvedTextGeometry.totalLen
                       : 0.5;
 
-                  const theta = positive
-                    ? -Math.PI / 2 - effectiveArcRad / 2 + ratio * effectiveArcRad
-                    : Math.PI / 2 + effectiveArcRad / 2 - ratio * effectiveArcRad;
-
-                  const px = cx + Math.cos(theta) * radius;
-                  const py = cy + Math.sin(theta) * radius;
-                  const rot = positive ? theta + Math.PI / 2 : theta - Math.PI / 2;
+                  const { x: px, y: py, rot } = sampleCurvedTextPoint(curvedTextGeometry, ratio);
 
                   rawCtx.save();
                   rawCtx.translate(px, py);
@@ -1916,43 +1962,8 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
     if (hasStroke) {
       applyStroke(layer.strokeWidth, layer.stroke);
     }
-  } else if (layer.type === 'star') {
-    const cx = w / 2;
-    const cy = h / 2;
-    const points = 5;
-    ctx.beginPath();
-    for (let i = 0; i < points * 2; i++) {
-      const ang = (i * Math.PI) / points - Math.PI / 2;
-      const rx = (i % 2 === 0 ? 1 : 0.44) * (w / 2);
-      const ry = (i % 2 === 0 ? 1 : 0.44) * (h / 2);
-      const px = cx + Math.cos(ang) * rx;
-      const py = cy + Math.sin(ang) * ry;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    if (!isNoFill) {
-      ctx.fillStyle = fillStyle;
-      ctx.fill();
-    }
-    if (hasStroke) {
-      applyStroke(layer.strokeWidth, layer.stroke);
-    }
-  } else if (layer.type === 'badge') {
-    const cx = w / 2;
-    const cy = h / 2;
-    const points = 16;
-    ctx.beginPath();
-    for (let i = 0; i < points * 2; i++) {
-      const ang = (i * Math.PI) / points - Math.PI / 2;
-      const rx = (i % 2 === 0 ? 1 : 0.82) * (w / 2);
-      const ry = (i % 2 === 0 ? 1 : 0.82) * (h / 2);
-      const px = cx + Math.cos(ang) * rx;
-      const py = cy + Math.sin(ang) * ry;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
+  } else if (layer.type === 'star' || layer.type === 'badge') {
+    traceRoundedRadialPolygon(ctx, resolveRadialShapeConfig(layer));
     if (!isNoFill) {
       ctx.fillStyle = fillStyle;
       ctx.fill();
@@ -2413,46 +2424,8 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
     );
   }
 
-  if (layer.type === 'star') {
-    const outerR = Math.min(layer.width, layer.height) / 2;
-    const innerR = outerR * 0.44;
-    return (
-      <Group
-        ref={(n) => {
-          ref.current = n;
-        }}
-        {...commonProps}
-        {...fxProps}
-        width={layer.width}
-        height={layer.height}
-      >
-        <Star
-          x={layer.width / 2}
-          y={layer.height / 2}
-          numPoints={5}
-          outerRadius={outerR}
-          innerRadius={innerR}
-          scaleX={outerR > 0 ? layer.width / (outerR * 2) : 1}
-          scaleY={outerR > 0 ? layer.height / (outerR * 2) : 1}
-          {...(hasGradient && layer.fillGradient
-            ? {
-                fillLinearGradientStartPoint: { x: -outerR, y: -outerR },
-                fillLinearGradientEndPoint: { x: outerR, y: outerR },
-                fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
-              }
-            : { fill: isNoFill ? undefined : layer.fill })}
-          stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
-          strokeWidth={layer.strokeWidth}
-          dash={strokeDash.length ? strokeDash : undefined}
-          lineCap={strokeLineCap}
-          hitStrokeWidth={hollowHitStroke}
-          lineJoin="round"
-        />
-      </Group>
-    );
-  }
-
-  if (layer.type === 'badge') {
+  if (layer.type === 'star' || layer.type === 'badge') {
+    const cfg = resolveRadialShapeConfig(layer);
     return (
       <Group
         ref={(n) => {
@@ -2474,24 +2447,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
           hitStrokeWidth={hollowHitStroke}
           lineJoin="round"
           sceneFunc={(ctx, shape) => {
-            const cx = layer.width / 2;
-            const cy = layer.height / 2;
-            const rxOuter = layer.width / 2;
-            const ryOuter = layer.height / 2;
-            const rxInner = rxOuter * 0.82;
-            const ryInner = ryOuter * 0.82;
-            const points = 16;
-            ctx.beginPath();
-            for (let i = 0; i < points * 2; i++) {
-              const angle = (i * Math.PI) / points - Math.PI / 2;
-              const rx = i % 2 === 0 ? rxOuter : rxInner;
-              const ry = i % 2 === 0 ? ryOuter : ryInner;
-              const px = cx + Math.cos(angle) * rx;
-              const py = cy + Math.sin(angle) * ry;
-              if (i === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-            }
-            ctx.closePath();
+            traceRoundedRadialPolygon(ctx, cfg);
             ctx.fillStrokeShape(shape);
           }}
         />
@@ -3368,6 +3324,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onPlaceShapeAt,
       onPickColor,
       onSetImageAsBackground,
+      onCreateClippingMask,
+      onReleaseClippingMask,
+      onFitPhotoToMask,
       editingPathLayerId = null,
       onEditPathChange,
       onCreatePathLayer,
@@ -3376,6 +3335,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onToggleSmartSnap,
       editingWarpLayerId = null,
       onEditWarpChange,
+      editingFadeLayerId = null,
+      onEditFadeChange,
+      editingClipPhotoId = null,
+      onEditClipPhotoChange,
       onOpenFilterGallery,
       onOpenRemoveBg,
       onDuplicateAtOffset,
@@ -3387,20 +3350,39 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const isShapeDrawMode = toolMode === 'rect' || toolMode === 'circle' || toolMode === 'line';
     const isSelectMode = toolMode === 'select' && !spacePanning;
     const [selectFlyoutOpen, setSelectFlyoutOpen] = useState(false);
-    const [selectSubTool, setSelectSubTool] = useState<SelectSubTool>('move');
     const [autoSelect, setAutoSelect] = useState(true);
     const [autoSelectMode, setAutoSelectMode] = useState<AutoSelectMode>('group');
     const [showTransformControls, setShowTransformControls] = useState(true);
-    const [areaMaskDraft, setAreaMaskDraft] = useState<AreaMaskDraft | null>(null);
-    const [areaMaskBusy, setAreaMaskBusy] = useState(false);
     const [altMeasureLines, setAltMeasureLines] = useState<MeasureLine[]>([]);
-    const isMaskMode = isSelectMode && isMaskSubTool(selectSubTool);
     const altDragActiveRef = useRef(false);
     const isDraggingLayerRef = useRef(false);
     const lastCycleRef = useRef<{ x: number; y: number; index: number } | null>(null);
+    const activeTransformAnchorRef = useRef<string>('');
+    const textTransformOriginRef = useRef<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      rotation: number;
+    } | null>(null);
     const [backdropTick, setBackdropTick] = useState(0);
+    const [nodeRegistryTick, setNodeRegistryTick] = useState(0);
     const stageRef = useRef<Konva.Stage | null>(null);
+    const workspaceFrameRef = useRef<HTMLDivElement | null>(null);
+    const artboardRef = useRef<HTMLDivElement | null>(null);
+    const floatingBarRef = useRef<HTMLDivElement | null>(null);
     const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+    const [viewportMetrics, setViewportMetrics] = useState<{
+      frameW: number;
+      frameH: number;
+      artLeft: number;
+      artTop: number;
+      artBottom: number;
+    } | null>(null);
+    const [floatingBarSize, setFloatingBarSize] = useState<{ w: number; h: number }>({
+      w: 320,
+      h: 32,
+    });
     const transformerRef = useRef<Konva.Transformer | null>(null);
     const nodeMapRef = useRef<Map<string, Konva.Node>>(new Map());
     const dragStartSnapshotRef = useRef<CanvasLayer[] | null>(null);
@@ -3558,8 +3540,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     }, [isShapeDrawMode]);
 
     const registerNode = useCallback((id: string, node: Konva.Node | null) => {
+      const prev = nodeMapRef.current.get(id);
       if (node) {
         nodeMapRef.current.set(id, node);
+        if (!prev) {
+          setNodeRegistryTick((v) => v + 1);
+        }
       } else {
         nodeMapRef.current.delete(id);
       }
@@ -3570,12 +3556,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       if (!tr) return;
       if (
         !isSelectMode ||
-        isMaskMode ||
         !showTransformControls ||
         selectedLayerIds.length === 0 ||
         (editingTextId && selectedLayerIds.includes(editingTextId)) ||
         (editingPathLayerId && selectedLayerIds.includes(editingPathLayerId)) ||
-        (editingWarpLayerId && selectedLayerIds.includes(editingWarpLayerId))
+        (editingWarpLayerId && selectedLayerIds.includes(editingWarpLayerId)) ||
+        (editingFadeLayerId && selectedLayerIds.includes(editingFadeLayerId))
       ) {
         tr.nodes([]);
         tr.getLayer()?.batchDraw();
@@ -3597,12 +3583,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       editingTextId,
       editingPathLayerId,
       editingWarpLayerId,
+      editingFadeLayerId,
       isSelectMode,
-      isMaskMode,
       showTransformControls,
+      nodeRegistryTick,
     ]);
 
-    // Clear Alt distance guides on Alt keyup, and handle Esc for flyout / area mask / sub-tool reset
+    // Clear Alt distance guides on Alt keyup, and handle Esc for flyout close
     useEffect(() => {
       const onKeyUp = (e: KeyboardEvent) => {
         if (e.key === 'Alt') setAltMeasureLines([]);
@@ -3626,24 +3613,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           onToast?.(`Inverted selection (${next.length} layers)`);
           return;
         }
-        if (e.key === 'Escape') {
-          if (areaMaskDraft) {
-            e.preventDefault();
-            e.stopPropagation();
-            setAreaMaskDraft(null);
-            return;
-          }
-          if (selectFlyoutOpen) {
-            e.preventDefault();
-            e.stopPropagation();
-            setSelectFlyoutOpen(false);
-            return;
-          }
-          if (selectSubTool !== 'move') {
-            e.preventDefault();
-            e.stopPropagation();
-            setSelectSubTool('move');
-          }
+        if (e.key === 'Escape' && selectFlyoutOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectFlyoutOpen(false);
         }
       };
       const onWindowBlur = () => setAltMeasureLines([]);
@@ -3655,41 +3628,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('blur', onWindowBlur);
       };
-    }, [areaMaskDraft, selectFlyoutOpen, selectSubTool, layers, selectedLayerIds, onSelectLayers, onToast]);
+    }, [selectFlyoutOpen, layers, selectedLayerIds, onSelectLayers, onToast]);
 
-    // Reset mask draft when leaving select mode or switching sub-tools
+    // Close select flyout and Alt measure overlay when leaving select mode
     useEffect(() => {
       if (!isSelectMode) {
         setSelectFlyoutOpen(false);
-        setAreaMaskDraft(null);
         setAltMeasureLines([]);
       }
     }, [isSelectMode]);
-
-    const handleApplyAreaMask = useCallback(
-      async (mode: 'keep' | 'erase') => {
-        if (!areaMaskDraft) return;
-        const target = layers.find(
-          (l): l is ImageLayer => l.id === areaMaskDraft.targetLayerId && l.type === 'image'
-        );
-        if (!target) {
-          setAreaMaskDraft(null);
-          return;
-        }
-        setAreaMaskBusy(true);
-        try {
-          const nextMask = await applyAreaMaskToImageLayer(target, areaMaskDraft, mode);
-          onCommitLayerUpdate(target.id, { cutoutMask: nextMask });
-          setAreaMaskDraft(null);
-          onToast?.(mode === 'keep' ? 'Kept selected area (non-destructive)' : 'Erased selected area');
-        } catch {
-          onToast?.('Could not apply area mask');
-        } finally {
-          setAreaMaskBusy(false);
-        }
-      },
-      [areaMaskDraft, layers, onCommitLayerUpdate, onToast]
-    );
 
     const gradientPoints = useMemo(() => {
       const angle = ((canvas.backgroundGradient.angle || 135) * Math.PI) / 180;
@@ -4060,6 +4007,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       }
       if (!singleSelectedLayer) return undefined;
       if (singleSelectedLayer.type === 'text') {
+        const isCurved = Math.abs(singleSelectedLayer.curveAngle ?? 0) >= 2;
+        if (isCurved) {
+          return ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+        }
         return [
           'top-left',
           'top-right',
@@ -4078,10 +4029,170 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     const displayW = Math.round(canvas.width * zoom);
     const displayH = Math.round(canvas.height * zoom);
 
+    const measureViewport = useCallback(() => {
+      const frame = workspaceFrameRef.current;
+      const art = artboardRef.current;
+      if (!frame || !art) return;
+      const fRect = frame.getBoundingClientRect();
+      const aRect = art.getBoundingClientRect();
+      const next = {
+        frameW: fRect.width,
+        frameH: fRect.height,
+        artLeft: aRect.left - fRect.left,
+        artTop: aRect.top - fRect.top,
+        artBottom: aRect.bottom - fRect.top,
+      };
+      setViewportMetrics((prev) => {
+        if (
+          prev &&
+          Math.abs(prev.frameW - next.frameW) < 0.5 &&
+          Math.abs(prev.frameH - next.frameH) < 0.5 &&
+          Math.abs(prev.artLeft - next.artLeft) < 0.5 &&
+          Math.abs(prev.artTop - next.artTop) < 0.5 &&
+          Math.abs(prev.artBottom - next.artBottom) < 0.5
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    }, []);
+
+    useLayoutEffect(() => {
+      measureViewport();
+      const frame = workspaceFrameRef.current;
+      const art = artboardRef.current;
+      if (typeof ResizeObserver === 'undefined' || !frame || !art) return;
+      const ro = new ResizeObserver(() => measureViewport());
+      ro.observe(frame);
+      ro.observe(art);
+      window.addEventListener('resize', measureViewport);
+      return () => {
+        ro.disconnect();
+        window.removeEventListener('resize', measureViewport);
+      };
+    }, [measureViewport, displayW, displayH, zoom, selectedLayerIds]);
+
+    useLayoutEffect(() => {
+      const bar = floatingBarRef.current;
+      if (!bar) return;
+      const w = bar.offsetWidth;
+      const h = bar.offsetHeight;
+      if (w > 0 && h > 0) {
+        setFloatingBarSize((prev) =>
+          Math.abs(prev.w - w) < 1 && Math.abs(prev.h - h) < 1 ? prev : { w, h }
+        );
+      }
+    }, [selectedLayerIds, singleSelectedLayer?.type, isTouchViewport]);
+
+    const computeFloatingBarPos = useCallback(
+      (targetLayers: CanvasLayer[]) => {
+        if (!viewportMetrics || targetLayers.length === 0) return null;
+        const { frameW, frameH, artLeft, artTop, artBottom } = viewportMetrics;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const l of targetLayers) {
+          const w = l.width;
+          const h = l.height;
+          const deg = l.rotation || 0;
+          if (Math.abs(deg) < 0.01) {
+            minX = Math.min(minX, l.x);
+            minY = Math.min(minY, l.y);
+            maxX = Math.max(maxX, l.x + w);
+            maxY = Math.max(maxY, l.y + h);
+          } else {
+            const rad = (deg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            const isCenteredCircle = l.type === 'circle' && !isFrostedGlassActive(l);
+            const px = isCenteredCircle ? l.x + w / 2 : l.x;
+            const py = isCenteredCircle ? l.y + h / 2 : l.y;
+            const corners = isCenteredCircle
+              ? [
+                  [-w / 2, -h / 2],
+                  [w / 2, -h / 2],
+                  [w / 2, h / 2],
+                  [-w / 2, h / 2],
+                ]
+              : [
+                  [0, 0],
+                  [w, 0],
+                  [w, h],
+                  [0, h],
+                ];
+            for (const [lx, ly] of corners) {
+              const rx = px + lx * cos - ly * sin;
+              const ry = py + lx * sin + ly * cos;
+              if (rx < minX) minX = rx;
+              if (ry < minY) minY = ry;
+              if (rx > maxX) maxX = rx;
+              if (ry > maxY) maxY = ry;
+            }
+          }
+        }
+
+        const sMinX = artLeft + minX * zoom;
+        const sMaxX = artLeft + maxX * zoom;
+        const sMinY = artTop + minY * zoom;
+        const sMaxY = artTop + maxY * zoom;
+
+        const barW = floatingBarSize.w;
+        const barH = floatingBarSize.h;
+        const edgePad = 8;
+        const topClear = showTransformControls && isSelectMode ? (isTouchViewport ? 48 : 42) : 14;
+        const bottomClear = showTransformControls && isSelectMode ? 18 : 14;
+        const bottomSafe = 56;
+
+        // Priority 1: Above rotated selection (clearing rotate handle)
+        const aboveTop = sMinY - topClear - barH;
+        const fitsAbove = aboveTop >= edgePad;
+        // Priority 2: Below rotated selection
+        const belowTop = sMaxY + bottomClear;
+        const fitsBelow = belowTop + barH <= frameH - bottomSafe;
+        // Priority 3: Empty viewport gutter above artboard (never covers full-bleed object at Fit zoom)
+        const aboveGutterTop = Math.min(sMinY - barH - 6, artTop - barH - 6);
+        const fitsAboveGutter = artTop >= barH + 6 && aboveGutterTop >= 4;
+        // Priority 4: Empty viewport gutter below artboard
+        const belowGutterTop = Math.max(sMaxY + 6, artBottom + 6);
+        const fitsBelowGutter = belowGutterTop + barH <= frameH - bottomSafe;
+
+        let top: number;
+        if (fitsAbove) {
+          top = aboveTop;
+        } else if (fitsBelow) {
+          top = belowTop;
+        } else if (fitsAboveGutter) {
+          top = aboveGutterTop;
+        } else if (fitsBelowGutter) {
+          top = belowGutterTop;
+        } else if (artTop >= barH + 6) {
+          top = Math.max(4, artTop - barH - 4);
+        } else {
+          top = edgePad;
+        }
+
+        top = Math.max(4, Math.min(frameH - barH - 4, top));
+
+        const rawCenterX = (sMinX + sMaxX) / 2;
+        const halfW = barW / 2;
+        const minLeft = Math.min(frameW / 2, halfW + edgePad);
+        const maxLeft = Math.max(frameW / 2, frameW - halfW - edgePad);
+        const left = Math.max(minLeft, Math.min(maxLeft, rawCenterX));
+
+        return { left, top };
+      },
+      [viewportMetrics, zoom, floatingBarSize, showTransformControls, isSelectMode, isTouchViewport]
+    );
+
     return (
-      <div className="relative flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
+      <div
+        ref={workspaceFrameRef}
+        className="relative flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden"
+      >
         <div
           ref={scrollContainerRef}
+          onScroll={measureViewport}
           onWheel={handleWheel}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {
@@ -4118,6 +4229,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             if (e.target === e.currentTarget && isSelectMode) {
               onSelectLayers([]);
               setEditingTextId(null);
+              onEditClipPhotoChange?.(null);
+              onEditFadeChange?.(null);
             }
           }}
         >
@@ -4131,12 +4244,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         )}
 
         <div
+          ref={artboardRef}
           className={`relative shrink-0 shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 transition-[box-shadow] duration-150 ${
             isPanMode
               ? isPanningDrag
                 ? 'cursor-grabbing'
                 : 'cursor-grab'
-              : toolMode === 'text' || isShapeDrawMode || toolMode === 'eyedropper' || isMaskMode
+              : toolMode === 'text' || isShapeDrawMode || toolMode === 'eyedropper'
                 ? 'cursor-crosshair'
                 : ''
           }`}
@@ -4217,47 +4331,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 });
                 return;
               }
-              if (isMaskMode && pos) {
-                e.evt.preventDefault();
-                e.cancelBubble = true;
-                const cx = pos.x / zoom;
-                const cy = pos.y / zoom;
-                // Prefer currently selected unlocked image, otherwise pick topmost unlocked image under cursor
-                let targetImg = layers.find(
-                  (l): l is ImageLayer =>
-                    selectedLayerIds.includes(l.id) && l.type === 'image' && l.visible && !l.locked
-                );
-                if (!targetImg) {
-                  targetImg = getLayersUnderCanvasPoint(layers, cx, cy).find(
-                    (l): l is ImageLayer => l.type === 'image'
-                  );
-                  if (targetImg) {
-                    onSelectLayers([targetImg.id]);
-                  }
-                }
-                if (!targetImg) {
-                  onToast?.('Select a photo layer first to use Mask selection');
-                  return;
-                }
-                const kind =
-                  selectSubTool === 'mask-ellipse'
-                    ? 'ellipse'
-                    : selectSubTool === 'mask-lasso'
-                      ? 'lasso'
-                      : 'rect';
-                setAreaMaskDraft({
-                  kind,
-                  targetLayerId: targetImg.id,
-                  points: [{ x: cx, y: cy }],
-                  feather: targetImg.cutoutMask?.feather ?? 1,
-                  active: true,
-                });
-                return;
-              }
               const clickedEmpty =
                 e.target === stage || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
                 setEditingTextId(null);
+                onEditClipPhotoChange?.(null);
+                onEditFadeChange?.(null);
                 if (pos && autoSelect) {
                   setMarquee({
                     active: true,
@@ -4290,6 +4369,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 e.target === e.target.getStage() || e.target.name() === 'canvas-bg';
               if (clickedEmpty) {
                 setEditingTextId(null);
+                onEditClipPhotoChange?.(null);
+                onEditFadeChange?.(null);
                 onSelectLayers([]);
               }
             }}
@@ -4327,24 +4408,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 );
                 return;
               }
-              if (isMaskMode && areaMaskDraft?.active) {
-                const cx = pos.x / zoom;
-                const cy = pos.y / zoom;
-                setAreaMaskDraft((prev) => {
-                  if (!prev || !prev.active) return prev;
-                  if (prev.kind === 'lasso') {
-                    const last = prev.points[prev.points.length - 1];
-                    if (last && Math.hypot(cx - last.x, cy - last.y) < 3 / zoom) return prev;
-                    return { ...prev, points: [...prev.points, { x: cx, y: cy }] };
-                  }
-                  return { ...prev, points: [prev.points[0], { x: cx, y: cy }] };
-                });
-                return;
-              }
               // Alt-hover distance measurement guides
               if (
                 isSelectMode &&
-                selectSubTool === 'move' &&
                 e.evt.altKey &&
                 !isDraggingLayerRef.current &&
                 !marquee?.active &&
@@ -4390,15 +4456,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               );
             }}
             onMouseUp={() => {
-              if (isMaskMode && areaMaskDraft?.active) {
-                setAreaMaskDraft((prev) => {
-                  if (!prev) return null;
-                  const valid =
-                    prev.kind === 'lasso' ? prev.points.length >= 3 : prev.points.length >= 2;
-                  return valid ? { ...prev, active: false } : null;
-                });
-                return;
-              }
               if (shapeDraft && onPlaceShapeAt) {
                 const geom = resolveShapeDraftGeometry(shapeDraft);
                 const dist = Math.hypot(
@@ -4480,7 +4537,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 const isTex = isTextureLayer(layer);
                 const isSelected = selectedLayerIds.includes(layer.id);
                 const canInteractWithLayer =
-                  isSelectMode && !isMaskMode && !isTex && (autoSelect || isSelected || selectedLayerIds.length === 0);
+                  isSelectMode && !isTex && (autoSelect || isSelected || selectedLayerIds.length === 0);
                 const commonProps = {
                   id: layer.id,
                   x: layer.x,
@@ -4493,7 +4550,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     !layer.locked &&
                     editingTextId !== layer.id,
                   onClick: (e: Konva.KonvaEventObject<MouseEvent>) => {
-                    if (!isSelectMode || isMaskMode) return;
+                    if (!isSelectMode) return;
                     e.cancelBubble = true;
                     const stage = e.target.getStage();
                     const pos = stage?.getPointerPosition();
@@ -4516,15 +4573,75 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       lastCycleRef.current = null;
                     }
 
+                    // Single-click on a clipped photo selects its mask base unless in inner photo edit mode
+                    if (
+                      layer.type === 'image' &&
+                      layer.clipMaskId &&
+                      editingClipPhotoId !== layer.id &&
+                      !e.evt.shiftKey
+                    ) {
+                      const maskTarget = findClipMaskTarget(layers, layer);
+                      if (maskTarget) {
+                        onEditFadeChange?.(null);
+                        onSelectLayers([maskTarget.id]);
+                        return;
+                      }
+                    }
+
+                    if (editingClipPhotoId && editingClipPhotoId !== layer.id) {
+                      onEditClipPhotoChange?.(null);
+                    }
+                    if (editingFadeLayerId && editingFadeLayerId !== layer.id) {
+                      onEditFadeChange?.(null);
+                    }
+
                     if (e.evt.shiftKey) {
                       onToggleSelectLayer(layer.id);
                     } else if (!selectedLayerIds.includes(layer.id)) {
                       onSelectLayers(expandGroupIds(layer.id));
                     }
                   },
+                  onDblClick:
+                    layer.type === 'image' && layer.clipMaskId
+                      ? (e: Konva.KonvaEventObject<MouseEvent>) => {
+                          e.cancelBubble = true;
+                          if (layer.locked) return;
+                          if (findClipMaskTarget(layers, layer)) {
+                            onEditFadeChange?.(null);
+                            onEditClipPhotoChange?.(layer.id);
+                            onSelectLayers([layer.id]);
+                          }
+                        }
+                      : undefined,
+                  onDblTap:
+                    layer.type === 'image' && layer.clipMaskId
+                      ? (e: Konva.KonvaEventObject<Event>) => {
+                          e.cancelBubble = true;
+                          if (layer.locked) return;
+                          if (findClipMaskTarget(layers, layer)) {
+                            onEditFadeChange?.(null);
+                            onEditClipPhotoChange?.(layer.id);
+                            onSelectLayers([layer.id]);
+                          }
+                        }
+                      : undefined,
                   onTap: (e: Konva.KonvaEventObject<Event>) => {
-                    if (isMaskMode) return;
                     e.cancelBubble = true;
+                    if (
+                      layer.type === 'image' &&
+                      layer.clipMaskId &&
+                      editingClipPhotoId !== layer.id
+                    ) {
+                      const maskTarget = findClipMaskTarget(layers, layer);
+                      if (maskTarget) {
+                        onEditFadeChange?.(null);
+                        onSelectLayers([maskTarget.id]);
+                        return;
+                      }
+                    }
+                    if (editingClipPhotoId && editingClipPhotoId !== layer.id) {
+                      onEditClipPhotoChange?.(null);
+                    }
                     onSelectLayers(expandGroupIds(layer.id));
                   },
                   onContextMenu: (e: Konva.KonvaEventObject<PointerEvent>) => {
@@ -4547,10 +4664,43 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     );
                     dragStartSnapshotRef.current = layers.map((l) => ({ ...l }));
                     const startPositions = new Map<string, { x: number; y: number }>();
-                    const activeIds = selectedLayerIds.includes(layer.id)
-                      ? selectedLayerIds
-                      : expandGroupIds(layer.id);
-                    for (const id of activeIds) {
+                    const activeSet = new Set<string>(
+                      selectedLayerIds.includes(layer.id)
+                        ? selectedLayerIds
+                        : expandGroupIds(layer.id)
+                    );
+                    // Expand linked clipping mask relationships unless editing inner photo directly
+                    const expandLinkedClip = (id: string) => {
+                      const item = layers.find((l) => l.id === id);
+                      if (!item) return;
+                      if (
+                        item.type === 'image' &&
+                        item.clipMaskId &&
+                        editingClipPhotoId !== item.id
+                      ) {
+                        const maskTarget = findClipMaskTarget(layers, item);
+                        if (maskTarget) {
+                          activeSet.add(maskTarget.id);
+                          for (const c of layers) {
+                            if (c.type === 'image' && c.clipMaskId === maskTarget.id) {
+                              activeSet.add(c.id);
+                            }
+                          }
+                        }
+                      } else if (item.type !== 'image') {
+                        for (const c of layers) {
+                          if (
+                            c.type === 'image' &&
+                            c.clipMaskId === item.id &&
+                            editingClipPhotoId !== c.id
+                          ) {
+                            activeSet.add(c.id);
+                          }
+                        }
+                      }
+                    };
+                    for (const id of Array.from(activeSet)) expandLinkedClip(id);
+                    for (const id of activeSet) {
                       const found = layers.find((l) => l.id === id);
                       if (found) startPositions.set(id, { x: found.x, y: found.y });
                     }
@@ -4563,9 +4713,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     let rawY =
                       layer.type === 'circle' ? node.y() - layer.height / 2 : node.y();
 
-                    const activeIds = selectedLayerIds.includes(layer.id)
-                      ? selectedLayerIds
-                      : expandGroupIds(layer.id);
+                    const activeIds = Array.from(multiDragStartPosRef.current.keys());
+                    const effectiveActiveIds =
+                      activeIds.length > 0
+                        ? activeIds
+                        : selectedLayerIds.includes(layer.id)
+                          ? selectedLayerIds
+                          : expandGroupIds(layer.id);
 
                     const origin = multiDragStartPosRef.current.get(layer.id);
                     const shiftLock = Boolean(e.evt && 'shiftKey' in e.evt && e.evt.shiftKey);
@@ -4585,7 +4739,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     let nextGaps: GapIndicator[] = [];
 
                     if (smartSnapEnabled && !bypassSnap) {
-                      const others = layers.filter((l) => !activeIds.includes(l.id) && !isTextureLayer(l));
+                      const others = layers.filter(
+                        (l) => !effectiveActiveIds.includes(l.id) && !isTextureLayer(l)
+                      );
                       const snapped = computeSmartSnap(
                         { x: rawX, y: rawY, width: layer.width, height: layer.height },
                         others,
@@ -4620,17 +4776,40 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     const dx = origin ? finalX - origin.x : 0;
                     const dy = origin ? finalY - origin.y : 0;
 
-                    if (activeIds.length > 1 && origin) {
-                      for (const sid of activeIds) {
+                    // Keep clipping mask geometry & linked clipped photos synchronized live during drag
+                    const isEditingThisClippedPhoto =
+                      layer.type === 'image' &&
+                      Boolean(layer.clipMaskId) &&
+                      editingClipPhotoId === layer.id;
+
+                    if (isEditingThisClippedPhoto) {
+                      const maskTarget = findClipMaskTarget(layers, layer);
+                      if (maskTarget && !usesVectorClipFunc(maskTarget)) {
+                        onUpdateLayerLocal(layer.id, { x: finalX, y: finalY });
+                      }
+                    } else if (effectiveActiveIds.length > 1 && origin) {
+                      const hasClipLink = effectiveActiveIds.some((sid) => {
+                        const l = layers.find((item) => item.id === sid);
+                        return Boolean(l && l.type === 'image' && l.clipMaskId);
+                      });
+                      if (hasClipLink) {
+                        onUpdateLayerLocal(layer.id, { x: finalX, y: finalY });
+                      }
+                      for (const sid of effectiveActiveIds) {
                         if (sid === layer.id) continue;
                         const sOrigin = multiDragStartPosRef.current.get(sid);
                         const sLayer = layers.find((l) => l.id === sid);
                         const sNode = nodeMapRef.current.get(sid);
-                        if (!sOrigin || !sLayer || !sNode) continue;
+                        if (!sOrigin || !sLayer) continue;
                         const sx = sOrigin.x + dx;
                         const sy = sOrigin.y + dy;
-                        sNode.x(sLayer.type === 'circle' ? sx + sLayer.width / 2 : sx);
-                        sNode.y(sLayer.type === 'circle' ? sy + sLayer.height / 2 : sy);
+                        if (sNode) {
+                          sNode.x(sLayer.type === 'circle' ? sx + sLayer.width / 2 : sx);
+                          sNode.y(sLayer.type === 'circle' ? sy + sLayer.height / 2 : sy);
+                        }
+                        if (hasClipLink) {
+                          onUpdateLayerLocal(sid, { x: sx, y: sy });
+                        }
                       }
                     }
                   },
@@ -4650,9 +4829,13 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         ? Math.round(node.y() - layer.height / 2)
                         : Math.round(node.y());
 
-                    const activeIds = selectedLayerIds.includes(layer.id)
-                      ? selectedLayerIds
-                      : expandGroupIds(layer.id);
+                    const activeIds = Array.from(multiDragStartPosRef.current.keys());
+                    const effectiveActiveIds =
+                      activeIds.length > 0
+                        ? activeIds
+                        : selectedLayerIds.includes(layer.id)
+                          ? selectedLayerIds
+                          : expandGroupIds(layer.id);
                     const origin = multiDragStartPosRef.current.get(layer.id);
 
                     const wasAltDrag = altDragActiveRef.current;
@@ -4662,7 +4845,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       const dx = finalX - origin.x;
                       const dy = finalY - origin.y;
                       // Snap dragged Konva nodes back to original position before cloning offset copy
-                      for (const sid of activeIds) {
+                      for (const sid of effectiveActiveIds) {
                         const sOrigin = multiDragStartPosRef.current.get(sid);
                         const sLayer = layers.find((l) => l.id === sid);
                         const sNode = nodeMapRef.current.get(sid);
@@ -4672,18 +4855,23 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       }
                       node.getLayer()?.batchDraw();
                       if (Math.hypot(dx, dy) >= 2) {
-                        onDuplicateAtOffset(activeIds, dx, dy, dragStartSnapshotRef.current || undefined);
+                        onDuplicateAtOffset(
+                          effectiveActiveIds,
+                          dx,
+                          dy,
+                          dragStartSnapshotRef.current || undefined
+                        );
                       }
                       dragStartSnapshotRef.current = null;
                       multiDragStartPosRef.current.clear();
                       return;
                     }
 
-                    if (activeIds.length > 1 && origin) {
+                    if (effectiveActiveIds.length > 1 && origin) {
                       const dx = finalX - origin.x;
                       const dy = finalY - origin.y;
                       const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = [];
-                      for (const sid of activeIds) {
+                      for (const sid of effectiveActiveIds) {
                         const sOrigin = multiDragStartPosRef.current.get(sid);
                         if (!sOrigin) continue;
                         updates.push({
@@ -4703,8 +4891,88 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     dragStartSnapshotRef.current = null;
                     multiDragStartPosRef.current.clear();
                   },
+                  onTransformStart: () => {
+                    dragStartSnapshotRef.current = layers.map((l) => ({ ...l }));
+                    activeTransformAnchorRef.current =
+                      transformerRef.current?.getActiveAnchor() || '';
+                    textTransformOriginRef.current =
+                      layer.type === 'text'
+                        ? {
+                            x: layer.x,
+                            y: layer.y,
+                            width: layer.width,
+                            height: layer.height,
+                            rotation: layer.rotation || 0,
+                          }
+                        : null;
+                  },
+                  onTransform: (e: Konva.KonvaEventObject<Event>) => {
+                    if (layer.type !== 'text') return;
+                    const anchor =
+                      activeTransformAnchorRef.current ||
+                      transformerRef.current?.getActiveAnchor() ||
+                      '';
+                    if (anchor !== 'middle-left' && anchor !== 'middle-right') return;
+                    const node = e.target;
+                    const scaleX = node.scaleX();
+                    if (Math.abs(scaleX - 1) < 0.002) return;
+                    const origin = textTransformOriginRef.current;
+                    const baseWidth = node.width() || layer.width;
+                    const nextWidth = Math.max(40, Math.round(baseWidth * Math.abs(scaleX)));
+
+                    node.scaleX(1);
+                    node.scaleY(1);
+
+                    const rotation = Math.round(node.rotation() * 10) / 10;
+                    let nextX = Math.round(node.x());
+                    let nextY = Math.round(node.y());
+                    if (origin && anchor === 'middle-left') {
+                      const rad = (origin.rotation * Math.PI) / 180;
+                      const rightX = origin.x + origin.width * Math.cos(rad);
+                      const rightY = origin.y + origin.width * Math.sin(rad);
+                      nextX = Math.round(rightX - nextWidth * Math.cos(rad));
+                      nextY = Math.round(rightY - nextWidth * Math.sin(rad));
+                      node.x(nextX);
+                      node.y(nextY);
+                    } else if (origin && anchor === 'middle-right') {
+                      nextX = Math.round(origin.x);
+                      nextY = Math.round(origin.y);
+                      node.x(nextX);
+                      node.y(nextY);
+                    }
+
+                    const previewLayer: TextLayer = {
+                      ...layer,
+                      width: nextWidth,
+                      autoFitBox: false,
+                    };
+                    const fitted = fitTextLayerBox(previewLayer, { preserveWrapWidth: true });
+
+                    node.width(nextWidth);
+                    node.height(fitted.height);
+                    transformerRef.current?.forceUpdate();
+
+                    onUpdateLayerLocal(layer.id, {
+                      x: nextX,
+                      y: nextY,
+                      width: nextWidth,
+                      height: fitted.height,
+                      autoFitBox: false,
+                      rotation,
+                    });
+                  },
                   onTransformEnd: (e: Konva.KonvaEventObject<Event>) => {
                     const node = e.target;
+                    const anchor =
+                      activeTransformAnchorRef.current ||
+                      transformerRef.current?.getActiveAnchor() ||
+                      '';
+                    const origin = textTransformOriginRef.current;
+                    const snapshot = dragStartSnapshotRef.current || undefined;
+                    activeTransformAnchorRef.current = '';
+                    textTransformOriginRef.current = null;
+                    dragStartSnapshotRef.current = null;
+
                     const scaleX = node.scaleX();
                     const scaleY = node.scaleY();
                     const rotation = Math.round(node.rotation() * 10) / 10;
@@ -4712,10 +4980,60 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     node.scaleX(1);
                     node.scaleY(1);
 
+                    // Helper: proportionally scale, reposition & rotate clipped photos linked to this mask
+                    const buildLinkedMaskUpdates = (
+                      nextX: number,
+                      nextY: number,
+                      nextW: number,
+                      nextH: number,
+                      nextRot: number
+                    ): Array<{ id: string; patch: Partial<CanvasLayer> }> => {
+                      const linked = layers.filter(
+                        (c): c is ImageLayer => c.type === 'image' && c.clipMaskId === layer.id
+                      );
+                      if (linked.length === 0) return [];
+                      const prevW = Math.max(1, layer.width);
+                      const prevH = Math.max(1, layer.height);
+                      const sx = nextW / prevW;
+                      const sy = nextH / prevH;
+                      const prevRot = layer.rotation || 0;
+                      const dRot = nextRot - prevRot;
+                      const pRad = (-prevRot * Math.PI) / 180;
+                      const nRad = (nextRot * Math.PI) / 180;
+                      return linked.map((img) => {
+                        const dx = img.x - layer.x;
+                        const dy = img.y - layer.y;
+                        const lx = dx * Math.cos(pRad) - dy * Math.sin(pRad);
+                        const ly = dx * Math.sin(pRad) + dy * Math.cos(pRad);
+                        const newIX = Math.round(
+                          nextX + lx * sx * Math.cos(nRad) - ly * sy * Math.sin(nRad)
+                        );
+                        const newIY = Math.round(
+                          nextY + lx * sx * Math.sin(nRad) + ly * sy * Math.cos(nRad)
+                        );
+                        return {
+                          id: img.id,
+                          patch: {
+                            x: newIX,
+                            y: newIY,
+                            width: Math.max(12, Math.round(img.width * sx)),
+                            height: Math.max(12, Math.round(img.height * sy)),
+                            rotation: Math.round(((img.rotation || 0) + dRot) * 10) / 10,
+                          },
+                        };
+                      });
+                    };
+
                     if (layer.type === 'text') {
-                      const verticalScaled = Math.abs(scaleY - 1) > 0.01;
-                      const horizontalOnly = !verticalScaled && Math.abs(scaleX - 1) > 0.01;
-                      const nextWidth = Math.max(40, Math.round(layer.width * scaleX));
+                      const isSideAnchor =
+                        anchor === 'middle-left' || anchor === 'middle-right';
+                      const verticalScaled = !isSideAnchor && Math.abs(scaleY - 1) > 0.01;
+                      const horizontalOnly =
+                        isSideAnchor || (!verticalScaled && Math.abs(scaleX - 1) > 0.01);
+                      const nextWidth = Math.max(
+                        40,
+                        Math.round(layer.width * (Math.abs(scaleX) > 0.01 ? Math.abs(scaleX) : 1))
+                      );
                       const nextFontSize = verticalScaled
                         ? Math.max(10, Math.round(layer.fontSize * Math.abs(scaleY)))
                         : layer.fontSize;
@@ -4733,26 +5051,75 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       const fitted = fitTextLayerBox(previewLayer, {
                         preserveWrapWidth: horizontalOnly || nextAutoFit === false,
                       });
-                      onCommitLayerUpdate(layer.id, {
+
+                      let finalX = Math.round(node.x());
+                      let finalY = Math.round(node.y());
+                      if (isSideAnchor && origin) {
+                        if (anchor === 'middle-left') {
+                          const rad = (origin.rotation * Math.PI) / 180;
+                          const rightX = origin.x + origin.width * Math.cos(rad);
+                          const rightY = origin.y + origin.width * Math.sin(rad);
+                          finalX = Math.round(rightX - nextWidth * Math.cos(rad));
+                          finalY = Math.round(rightY - nextWidth * Math.sin(rad));
+                        } else {
+                          finalX = Math.round(origin.x);
+                          finalY = Math.round(origin.y);
+                        }
+                      }
+
+                      const finalW = horizontalOnly ? nextWidth : fitted.width;
+                      const maskPatch: Partial<CanvasLayer> = {
                         ...effectScalePatch,
-                        x: Math.round(node.x()),
-                        y: Math.round(node.y()),
-                        width: horizontalOnly ? nextWidth : fitted.width,
+                        x: finalX,
+                        y: finalY,
+                        width: finalW,
                         height: fitted.height,
                         fontSize: nextFontSize,
                         autoFitBox: nextAutoFit,
                         rotation,
-                      });
+                      };
+                      const linkedUpdates = buildLinkedMaskUpdates(
+                        finalX,
+                        finalY,
+                        finalW,
+                        fitted.height,
+                        rotation
+                      );
+                      if (linkedUpdates.length > 0) {
+                        onCommitBatchUpdates(
+                          [{ id: layer.id, patch: maskPatch }, ...linkedUpdates],
+                          snapshot
+                        );
+                      } else {
+                        onCommitLayerUpdate(layer.id, maskPatch, snapshot);
+                      }
                     } else if (layer.type === 'circle' && !isFrostedGlassActive(layer)) {
                       const nextW = Math.max(12, Math.round(layer.width * scaleX));
                       const nextH = Math.max(12, Math.round(layer.height * scaleY));
-                      onCommitLayerUpdate(layer.id, {
-                        x: Math.round(node.x() - nextW / 2),
-                        y: Math.round(node.y() - nextH / 2),
+                      const finalX = Math.round(node.x() - nextW / 2);
+                      const finalY = Math.round(node.y() - nextH / 2);
+                      const maskPatch: Partial<CanvasLayer> = {
+                        x: finalX,
+                        y: finalY,
                         width: nextW,
                         height: nextH,
                         rotation,
-                      });
+                      };
+                      const linkedUpdates = buildLinkedMaskUpdates(
+                        finalX,
+                        finalY,
+                        nextW,
+                        nextH,
+                        rotation
+                      );
+                      if (linkedUpdates.length > 0) {
+                        onCommitBatchUpdates(
+                          [{ id: layer.id, patch: maskPatch }, ...linkedUpdates],
+                          snapshot
+                        );
+                      } else {
+                        onCommitLayerUpdate(layer.id, maskPatch, snapshot);
+                      }
                     } else if (layer.type === 'line') {
                       const nextW = Math.max(20, Math.round(layer.width * scaleX));
                       onCommitLayerUpdate(layer.id, {
@@ -4764,22 +5131,74 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     } else {
                       const nextW = Math.max(16, Math.round(layer.width * scaleX));
                       const nextH = Math.max(16, Math.round(layer.height * scaleY));
-                      onCommitLayerUpdate(layer.id, {
-                        x: Math.round(node.x()),
-                        y: Math.round(node.y()),
+                      const finalX = Math.round(node.x());
+                      const finalY = Math.round(node.y());
+                      const maskPatch: Partial<CanvasLayer> = {
+                        x: finalX,
+                        y: finalY,
                         width: nextW,
                         height: nextH,
                         rotation,
-                      });
+                      };
+                      const linkedUpdates = buildLinkedMaskUpdates(
+                        finalX,
+                        finalY,
+                        nextW,
+                        nextH,
+                        rotation
+                      );
+                      if (linkedUpdates.length > 0) {
+                        onCommitBatchUpdates(
+                          [{ id: layer.id, patch: maskPatch }, ...linkedUpdates],
+                          snapshot
+                        );
+                      } else {
+                        onCommitLayerUpdate(layer.id, maskPatch, snapshot);
+                      }
                     }
                   },
                 };
 
+                const linkedPhotos =
+                  layer.type !== 'image'
+                    ? layers.filter(
+                        (c): c is ImageLayer => c.type === 'image' && c.clipMaskId === layer.id
+                      )
+                    : [];
+
                 if (layer.type === 'image') {
+                  const clipMask = findClipMaskTarget(layers, layer);
+                  if (clipMask && usesVectorClipFunc(clipMask)) {
+                    return (
+                      <Group
+                        key={`clip-${layer.id}`}
+                        shadowEnabled={Boolean(layer.shadowEnabled)}
+                        shadowColor={layer.shadowColor || '#000000'}
+                        shadowBlur={layer.shadowBlur ?? 20}
+                        shadowOffsetX={layer.shadowOffsetX ?? 0}
+                        shadowOffsetY={layer.shadowOffsetY ?? 10}
+                        shadowOpacity={layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0}
+                        clipFunc={(ctx) =>
+                          traceShapeMaskInStageCoords(
+                            ctx as unknown as CanvasRenderingContext2D,
+                            clipMask
+                          )
+                        }
+                      >
+                        <FilteredImageNode
+                          layer={layer}
+                          clipMaskLayer={clipMask}
+                          commonProps={commonProps}
+                          onRegisterNode={registerNode}
+                        />
+                      </Group>
+                    );
+                  }
                   return (
                     <FilteredImageNode
                       key={layer.id}
                       layer={layer}
+                      clipMaskLayer={clipMask}
                       commonProps={commonProps}
                       onRegisterNode={registerNode}
                     />
@@ -4795,6 +5214,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       onRegisterNode={registerNode}
                       onDblClick={() => {
                         if (layer.locked) return;
+                        if (linkedPhotos.length > 0) {
+                          onEditFadeChange?.(null);
+                          onEditClipPhotoChange?.(linkedPhotos[0].id);
+                          onSelectLayers([linkedPhotos[0].id]);
+                          return;
+                        }
                         onSelectLayers([layer.id]);
                         beginTextEdit(layer);
                       }}
@@ -4815,15 +5240,19 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
                     nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
                     backdropTick={backdropTick}
-                    onDblClick={
-                      layer.type === 'path'
-                        ? () => {
-                            if (layer.locked) return;
-                            onSelectLayers([layer.id]);
-                            onEditPathChange?.(layer.id);
-                          }
-                        : undefined
-                    }
+                    onDblClick={() => {
+                      if (layer.locked) return;
+                      if (linkedPhotos.length > 0) {
+                        onEditFadeChange?.(null);
+                        onEditClipPhotoChange?.(linkedPhotos[0].id);
+                        onSelectLayers([linkedPhotos[0].id]);
+                        return;
+                      }
+                      if (layer.type === 'path') {
+                        onSelectLayers([layer.id]);
+                        onEditPathChange?.(layer.id);
+                      }
+                    }}
                   />
                 );
               })}
@@ -4902,7 +5331,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 anchorCornerRadius={isTouchViewport ? 4 : 2}
                 rotateAnchorOffset={isTouchViewport ? 30 : 24}
                 boundBoxFunc={(oldBox, newBox) => {
-                  if (newBox.width < 12 || newBox.height < 2) return oldBox;
+                  const minW = singleSelectedLayer?.type === 'text' ? 40 * zoom : 12;
+                  if (newBox.width < minW || newBox.height < 2) return oldBox;
                   return newBox;
                 }}
               />
@@ -4937,33 +5367,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             zoom={zoom}
           />
 
-          {/* Non-Destructive Rect / Ellipse / Lasso Area Cutout Overlay */}
-          {areaMaskDraft && (
-            <AreaMaskOverlay
-              draft={areaMaskDraft}
-              canvasWidth={canvas.width}
-              canvasHeight={canvas.height}
-              zoom={zoom}
-              busy={areaMaskBusy}
-              onFeatherChange={(feather) =>
-                setAreaMaskDraft((prev) => (prev ? { ...prev, feather } : prev))
-              }
-              onKeepInside={() => void handleApplyAreaMask('keep')}
-              onEraseInside={() => void handleApplyAreaMask('erase')}
-              onOpenRemoveBg={
-                onOpenRemoveBg
-                  ? () => {
-                      const targetId = areaMaskDraft.targetLayerId;
-                      void handleApplyAreaMask('keep').then(() => {
-                        onOpenRemoveBg(targetId);
-                      });
-                    }
-                  : undefined
-              }
-              onCancel={() => setAreaMaskDraft(null)}
-            />
-          )}
-
           {/* Interactive Blur Studio Overlay (Field Pins, Radial Center, Tilt-Shift Band) */}
           {blurOverlayLayer && onSelectBlurPin && onUpdateBlurConfig && onExitBlurOverlay && (
             <BlurStudioOverlay
@@ -4994,6 +5397,101 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   zoom={zoom}
                   onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
                   onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
+                />
+              );
+            })()}
+
+          {/* Illustrator-Style Curved Text Arc Handles & Guide */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !blurOverlayLayer &&
+            !dragReadout &&
+            selectedLayerIds.length === 1 &&
+            (() => {
+              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+              if (
+                !sel ||
+                sel.type !== 'text' ||
+                sel.locked ||
+                Math.abs(sel.curveAngle ?? 0) < 2
+              ) {
+                return null;
+              }
+              return (
+                <CurvedTextArcOverlay
+                  layer={sel}
+                  zoom={zoom}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
+                />
+              );
+            })()}
+
+          {/* Illustrator-Style Star & Badge Live Corner, Inner Radius & Points Stepper */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !blurOverlayLayer &&
+            !dragReadout &&
+            selectedLayerIds.length === 1 &&
+            (() => {
+              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+              if (!sel || (sel.type !== 'star' && sel.type !== 'badge') || sel.locked) return null;
+              return (
+                <StarLiveHandlesOverlay
+                  layer={sel}
+                  zoom={zoom}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
+                />
+              );
+            })()}
+
+          {/* Dashed Clipping Mask Frame Guide when editing a clipped photo */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !editingFadeLayerId &&
+            !blurOverlayLayer &&
+            selectedLayerIds.length === 1 &&
+            (() => {
+              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+              if (!sel || sel.type !== 'image' || !sel.clipMaskId) return null;
+              const mask = findClipMaskTarget(layers, sel);
+              if (!mask) return null;
+              return (
+                <ClipMaskGuideOverlay
+                  mask={mask}
+                  zoom={zoom}
+                  editingInside={editingClipPhotoId === sel.id}
+                />
+              );
+            })()}
+
+          {/* On-Canvas Photo Opacity Fade Gradient Handles Overlay */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !blurOverlayLayer &&
+            editingFadeLayerId &&
+            (() => {
+              const target = layers.find(
+                (l): l is ImageLayer =>
+                  l.id === editingFadeLayerId && l.type === 'image' && !l.locked
+              );
+              if (!target) return null;
+              return (
+                <OpacityFadeOverlay
+                  layer={target}
+                  zoom={zoom}
+                  onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
+                  onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
+                  onDone={() => onEditFadeChange?.(null)}
                 />
               );
             })()}
@@ -5057,315 +5555,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     onEditWarpChange?.(null);
                   }}
                 />
-              );
-            })()}
-
-          {/* Floating Mini Toolbar above selected single layer */}
-          {selectedLayerIds.length === 1 &&
-            !editingTextId &&
-            !editingPathLayerId &&
-            !editingWarpLayerId &&
-            toolMode !== 'pen' &&
-            !blurOverlayLayer &&
-            !dragReadout &&
-            (() => {
-              const sel = layers.find((l) => l.id === selectedLayerIds[0]);
-              if (!sel || isTextureLayer(sel)) return null;
-              const centerX = (sel.x + sel.width / 2) * zoom;
-              const rawTop = sel.y * zoom - 46;
-              const topPos = rawTop < 8 ? Math.min(displayH - 42, (sel.y + sel.height) * zoom + 12) : rawTop;
-              const clampedLeft = Math.max(120, Math.min(displayW - 120, centerX));
-              return (
-                <div
-                  style={{
-                    left: clampedLeft,
-                    top: Math.max(8, topPos),
-                    transform: 'translateX(-50%)',
-                  }}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-0.5 text-[#CBD5C8]"
-                >
-                  {sel.type === 'text' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextSize = Math.max(10, Math.round(sel.fontSize - 4));
-                          const ratio = nextSize / Math.max(1, sel.fontSize);
-                          onCommitLayerUpdate(sel.id, {
-                            ...buildScaledTextEffectsPatch(sel, ratio),
-                            fontSize: nextSize,
-                          });
-                        }}
-                        className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                        title="Decrease font size (scales effects)"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="text-[10px] font-mono tabular-nums px-1 text-[#A3E635] select-none">
-                        {Math.round(sel.fontSize)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextSize = Math.min(360, Math.round(sel.fontSize + 4));
-                          const ratio = nextSize / Math.max(1, sel.fontSize);
-                          onCommitLayerUpdate(sel.id, {
-                            ...buildScaledTextEffectsPatch(sel, ratio),
-                            fontSize: nextSize,
-                          });
-                        }}
-                        className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                        title="Increase font size (scales effects)"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      {onSaveAsEffect && (
-                        <>
-                          <div className="w-px h-4 bg-[#242C24] mx-0.5" />
-                          <button
-                            type="button"
-                            onClick={() => onSaveAsEffect(sel)}
-                            className="w-6 h-6 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
-                            title="Save as Text Effect preset"
-                            aria-label="Save as Text Effect preset"
-                          >
-                            <Sparkles className="w-3 h-3" />
-                          </button>
-                        </>
-                      )}
-                      {onEditWarpChange && !sel.locked && (
-                        <button
-                          type="button"
-                          onClick={() => onEditWarpChange(sel.id)}
-                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                          title="Warp, perspective & skew text on canvas"
-                        >
-                          <BoxSelect className="w-3 h-3" />
-                          Warp
-                        </button>
-                      )}
-                      {onOpenFilterGallery && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenFilterGallery(sel.id)}
-                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                          title="Open Filter Gallery"
-                        >
-                          <SlidersHorizontal className="w-3 h-3" />
-                          Filters
-                        </button>
-                      )}
-                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
-                    </>
-                  )}
-                  {sel.type === 'image' && (onSetImageAsBackground || onOpenFilterGallery || onOpenRemoveBg) && (
-                    <>
-                      {onOpenRemoveBg && !sel.locked && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenRemoveBg(sel.id)}
-                          className={`h-6 px-1.5 rounded inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer ${
-                            isCutoutMaskActive(sel.cutoutMask)
-                              ? 'bg-[#84CC16]/20 text-[#A3E635] hover:bg-[#84CC16]/30'
-                              : 'hover:bg-[#84CC16]/15 hover:text-[#A3E635]'
-                          }`}
-                          title="Remove background (non-destructive cutout studio)"
-                        >
-                          <Scissors className="w-3 h-3" />
-                          Remove BG
-                        </button>
-                      )}
-                      {onOpenFilterGallery && (
-                        <button
-                          type="button"
-                          onClick={() => onOpenFilterGallery(sel.id)}
-                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                          title="Open Filter Gallery"
-                        >
-                          <SlidersHorizontal className="w-3 h-3" />
-                          Filters
-                        </button>
-                      )}
-                      {onSetImageAsBackground && (
-                        <button
-                          type="button"
-                          onClick={() => onSetImageAsBackground(sel.id)}
-                          className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                          title="Fill canvas as locked bottom background"
-                        >
-                          <Wallpaper className="w-3 h-3" />
-                          BG
-                        </button>
-                      )}
-                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
-                    </>
-                  )}
-                  {sel.type === 'path' && !sel.locked && onEditPathChange && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onEditPathChange(sel.id)}
-                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
-                        title="Edit path anchor points and curves"
-                      >
-                        <PenTool className="w-3 h-3" />
-                        Edit Path
-                      </button>
-                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
-                    </>
-                  )}
-                  {canConvertShapeToPath(sel.type) && !sel.locked && onConvertShapeToPath && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => onConvertShapeToPath(sel.id)}
-                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer whitespace-nowrap"
-                        title="Convert shape to editable Bezier vector path"
-                      >
-                        <PenTool className="w-3 h-3" />
-                        Convert to Path
-                      </button>
-                      <div className="w-px h-4 bg-[#242C24] mx-0.5" />
-                    </>
-                  )}
-                  {onCopyStyle && (
-                    <button
-                      type="button"
-                      onClick={onCopyStyle}
-                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
-                      title="Copy Style (Ctrl+Shift+C)"
-                    >
-                      <Paintbrush className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onPasteStyle && (
-                    <button
-                      type="button"
-                      disabled={!hasCopiedStyle}
-                      onClick={onPasteStyle}
-                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] disabled:opacity-30 flex items-center justify-center cursor-pointer"
-                      title="Paste Style (Ctrl+Shift+V)"
-                    >
-                      <ClipboardPaste className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onBringToFront && (
-                    <button
-                      type="button"
-                      onClick={() => onBringToFront(sel.id)}
-                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                      title="Bring to Front"
-                    >
-                      <ArrowUpToLine className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onDuplicateLayer && (
-                    <button
-                      type="button"
-                      onClick={() => onDuplicateLayer(sel.id)}
-                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                      title="Duplicate (Ctrl+D)"
-                    >
-                      <Copy className="w-3 h-3" />
-                    </button>
-                  )}
-                  {onToggleLockLayer && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleLockLayer(sel.id)}
-                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
-                      title={sel.locked ? 'Unlock' : 'Lock layer'}
-                    >
-                      {sel.locked ? (
-                        <Lock className="w-3 h-3 text-[#F59E0B]" />
-                      ) : (
-                        <Unlock className="w-3 h-3" />
-                      )}
-                    </button>
-                  )}
-                  {onDeleteLayer && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteLayer(sel.id)}
-                      className="w-6 h-6 rounded hover:bg-[#2A1619] hover:text-[#FCA5A5] flex items-center justify-center cursor-pointer"
-                      title="Delete (Del)"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })()}
-
-          {/* Floating Mini Toolbar when exact 2 text layers are selected */}
-          {selectedLayerIds.length === 2 &&
-            !editingTextId &&
-            !blurOverlayLayer &&
-            !dragReadout &&
-            (onSaveFontPairing || onGroupSelected) &&
-            (() => {
-              const pair = layers.filter(
-                (l): l is TextLayer => selectedLayerIds.includes(l.id) && l.type === 'text'
-              );
-              if (pair.length !== 2) return null;
-              const minX = Math.min(pair[0].x, pair[1].x);
-              const minY = Math.min(pair[0].y, pair[1].y);
-              const maxX = Math.max(pair[0].x + pair[0].width, pair[1].x + pair[1].width);
-              const maxY = Math.max(pair[0].y + pair[0].height, pair[1].y + pair[1].height);
-              const centerX = ((minX + maxX) / 2) * zoom;
-              const rawTop = minY * zoom - 46;
-              const topPos = rawTop < 8 ? Math.min(displayH - 42, maxY * zoom + 12) : rawTop;
-              const clampedLeft = Math.max(120, Math.min(displayW - 120, centerX));
-              return (
-                <div
-                  style={{
-                    left: clampedLeft,
-                    top: Math.max(8, topPos),
-                    transform: 'translateX(-50%)',
-                  }}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-1 text-[#CBD5C8]"
-                >
-                  {onSaveFontPairing && (
-                    <button
-                      type="button"
-                      onClick={() => onSaveFontPairing([pair[0], pair[1]])}
-                      className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1.5 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
-                      title="Save selected 2 text layers as a Font Pairing preset"
-                    >
-                      <ALargeSmall className="w-3.5 h-3.5 text-[#A3E635]" />
-                      Save Pairing
-                    </button>
-                  )}
-                  {onSaveFontPairing && (onSaveGraphicPreset || onGroupSelected) && (
-                    <div className="w-px h-4 bg-[#242C24]" />
-                  )}
-                  {onSaveGraphicPreset && (
-                    <button
-                      type="button"
-                      onClick={onSaveGraphicPreset}
-                      className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
-                      title="Save selected layers as a reusable Graphic Preset"
-                    >
-                      Save Graphic
-                    </button>
-                  )}
-                  {onSaveGraphicPreset && onGroupSelected && (
-                    <div className="w-px h-4 bg-[#242C24]" />
-                  )}
-                  {onGroupSelected && (
-                    <button
-                      type="button"
-                      onClick={onGroupSelected}
-                      className="h-6 px-2 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
-                      title="Group selected layers (Ctrl+G)"
-                    >
-                      <GroupIcon className="w-3 h-3" />
-                      Group
-                    </button>
-                  )}
-                </div>
               );
             })()}
 
@@ -5509,6 +5698,441 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         </div>
         </div>
 
+        {/* Viewport-aware Non-Overlapping Floating Selection Mini Toolbar */}
+        {selectedLayerIds.length === 1 &&
+          !editingTextId &&
+          !editingPathLayerId &&
+          !editingWarpLayerId &&
+          !editingFadeLayerId &&
+          toolMode !== 'pen' &&
+          !blurOverlayLayer &&
+          !dragReadout &&
+          (() => {
+            const sel = layers.find((l) => l.id === selectedLayerIds[0]);
+            if (!sel || isTextureLayer(sel)) return null;
+            const pos = computeFloatingBarPos([sel]);
+            if (!pos) return null;
+            const linkedMaskPhotos =
+              sel.type !== 'image'
+                ? layers.filter(
+                    (c): c is ImageLayer => c.type === 'image' && c.clipMaskId === sel.id
+                  )
+                : [];
+            return (
+              <div
+                ref={floatingBarRef}
+                style={{
+                  left: pos.left,
+                  top: pos.top,
+                  transform: 'translateX(-50%)',
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-0.5 text-[#CBD5C8]"
+              >
+                {sel.type === 'text' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSize = Math.max(10, Math.round(sel.fontSize - 4));
+                        const ratio = nextSize / Math.max(1, sel.fontSize);
+                        onCommitLayerUpdate(sel.id, {
+                          ...buildScaledTextEffectsPatch(sel, ratio),
+                          fontSize: nextSize,
+                        });
+                      }}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                      title="Decrease font size (scales effects)"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="text-[10px] font-mono tabular-nums px-1 text-[#A3E635] select-none">
+                      {Math.round(sel.fontSize)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSize = Math.min(360, Math.round(sel.fontSize + 4));
+                        const ratio = nextSize / Math.max(1, sel.fontSize);
+                        onCommitLayerUpdate(sel.id, {
+                          ...buildScaledTextEffectsPatch(sel, ratio),
+                          fontSize: nextSize,
+                        });
+                      }}
+                      className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                      title="Increase font size (scales effects)"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                    {onSaveAsEffect && (
+                      <>
+                        <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => onSaveAsEffect(sel)}
+                          className="w-6 h-6 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
+                          title="Save as Text Effect preset"
+                          aria-label="Save as Text Effect preset"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                    {onEditWarpChange && !sel.locked && (
+                      <button
+                        type="button"
+                        onClick={() => onEditWarpChange(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                        title="Warp, perspective & skew text on canvas"
+                      >
+                        <BoxSelect className="w-3 h-3" />
+                        Warp
+                      </button>
+                    )}
+                    {onOpenFilterGallery && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFilterGallery(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                        title="Open Filter Gallery"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        Filters
+                      </button>
+                    )}
+                    {linkedMaskPhotos.length > 0 && !sel.locked && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => beginTextEdit(sel)}
+                          className="h-6 px-1.5 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Edit mask text"
+                        >
+                          <Type className="w-3 h-3" />
+                          Text
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEditFadeChange?.(null);
+                            onEditClipPhotoChange?.(linkedMaskPhotos[0].id);
+                            onSelectLayers([linkedMaskPhotos[0].id]);
+                          }}
+                          className="h-6 px-1.5 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer whitespace-nowrap"
+                          title="Edit photo inside mask (or double-click)"
+                        >
+                          <ImageIcon className="w-3 h-3" />
+                          Edit Photo
+                        </button>
+                      </>
+                    )}
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {sel.type !== 'text' && sel.type !== 'image' && linkedMaskPhotos.length > 0 && !sel.locked && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onEditFadeChange?.(null);
+                        onEditClipPhotoChange?.(linkedMaskPhotos[0].id);
+                        onSelectLayers([linkedMaskPhotos[0].id]);
+                      }}
+                      className="h-6 px-1.5 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer whitespace-nowrap"
+                      title="Edit photo inside mask (or double-click)"
+                    >
+                      <ImageIcon className="w-3 h-3" />
+                      Edit Photo
+                    </button>
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {sel.type === 'image' && (
+                  <>
+                    {!sel.locked && onEditFadeChange && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cur = normalizeOpacityFade(sel.opacityFade);
+                          if (!cur.enabled) {
+                            onCommitLayerUpdate(sel.id, {
+                              opacityFade: { ...DEFAULT_OPACITY_FADE, ...cur, enabled: true },
+                            });
+                          }
+                          onEditClipPhotoChange?.(null);
+                          onEditFadeChange(sel.id);
+                        }}
+                        className={`h-6 px-1.5 rounded inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer ${
+                          isOpacityFadeActive(sel.opacityFade)
+                            ? 'bg-[#84CC16]/20 text-[#A3E635] hover:bg-[#84CC16]/30'
+                            : 'hover:bg-[#84CC16]/15 hover:text-[#A3E635]'
+                        }`}
+                        title="Edit opacity fade gradient handles on canvas"
+                      >
+                        <Contrast className="w-3 h-3" />
+                        Fade
+                      </button>
+                    )}
+                    {onOpenRemoveBg && !sel.locked && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenRemoveBg(sel.id)}
+                        className={`h-6 px-1.5 rounded inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer ${
+                          isCutoutMaskActive(sel.cutoutMask)
+                            ? 'bg-[#84CC16]/20 text-[#A3E635] hover:bg-[#84CC16]/30'
+                            : 'hover:bg-[#84CC16]/15 hover:text-[#A3E635]'
+                        }`}
+                        title="Remove background (non-destructive cutout studio)"
+                      >
+                        <Scissors className="w-3 h-3" />
+                        Remove BG
+                      </button>
+                    )}
+                    {onOpenFilterGallery && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFilterGallery(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                        title="Open Filter Gallery"
+                      >
+                        <SlidersHorizontal className="w-3 h-3" />
+                        Filters
+                      </button>
+                    )}
+                    {sel.clipMaskId && findClipMaskTarget(layers, sel) && (
+                      <>
+                        {onFitPhotoToMask && (
+                          <button
+                            type="button"
+                            onClick={() => onFitPhotoToMask(sel.id)}
+                            className="h-6 px-1.5 rounded bg-[#84CC16]/15 hover:bg-[#84CC16]/25 text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                            title="Scale & center photo to cover clipping mask"
+                          >
+                            <Maximize className="w-3 h-3" />
+                            Fit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onEditClipPhotoChange?.(null);
+                            onSelectLayers([sel.clipMaskId!]);
+                          }}
+                          className="h-6 px-1.5 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                          title="Finish editing photo & select mask"
+                        >
+                          <Link2 className="w-3 h-3" />
+                          Done
+                        </button>
+                        {onReleaseClippingMask && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onEditClipPhotoChange?.(null);
+                              onReleaseClippingMask(sel.id);
+                            }}
+                            className="h-6 px-1.5 rounded hover:bg-[#2A1619] hover:text-[#FCA5A5] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                            title="Release clipping mask"
+                          >
+                            <Unlink2 className="w-3 h-3" />
+                            Unclip
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {onSetImageAsBackground && !sel.clipMaskId && (
+                      <button
+                        type="button"
+                        onClick={() => onSetImageAsBackground(sel.id)}
+                        className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                        title="Fill canvas as repositionable background"
+                      >
+                        <Wallpaper className="w-3 h-3" />
+                        BG
+                      </button>
+                    )}
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {sel.type === 'path' && !sel.locked && onEditPathChange && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onEditPathChange(sel.id)}
+                      className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer"
+                      title="Edit path anchor points and curves"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      Edit Path
+                    </button>
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {canConvertShapeToPath(sel.type) && !sel.locked && onConvertShapeToPath && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onConvertShapeToPath(sel.id)}
+                      className="h-6 px-1.5 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer whitespace-nowrap"
+                      title="Convert shape to editable Bezier vector path"
+                    >
+                      <PenTool className="w-3 h-3" />
+                      Convert to Path
+                    </button>
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {onCopyStyle && (
+                  <button
+                    type="button"
+                    onClick={onCopyStyle}
+                    className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
+                    title="Copy Style (Ctrl+Shift+C)"
+                  >
+                    <Paintbrush className="w-3 h-3" />
+                  </button>
+                )}
+                {onPasteStyle && (
+                  <button
+                    type="button"
+                    disabled={!hasCopiedStyle}
+                    onClick={onPasteStyle}
+                    className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#A3E635] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                    title="Paste Style (Ctrl+Shift+V)"
+                  >
+                    <ClipboardPaste className="w-3 h-3" />
+                  </button>
+                )}
+                {onBringToFront && (
+                  <button
+                    type="button"
+                    onClick={() => onBringToFront(sel.id)}
+                    className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                    title="Bring to Front"
+                  >
+                    <ArrowUpToLine className="w-3 h-3" />
+                  </button>
+                )}
+                {onDuplicateLayer && (
+                  <button
+                    type="button"
+                    onClick={() => onDuplicateLayer(sel.id)}
+                    className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                    title="Duplicate (Ctrl+D)"
+                  >
+                    <Copy className="w-3 h-3" />
+                  </button>
+                )}
+                {onToggleLockLayer && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleLockLayer(sel.id)}
+                    className="w-6 h-6 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] flex items-center justify-center cursor-pointer"
+                    title={sel.locked ? 'Unlock' : 'Lock layer'}
+                  >
+                    {sel.locked ? (
+                      <Lock className="w-3 h-3 text-[#F59E0B]" />
+                    ) : (
+                      <Unlock className="w-3 h-3" />
+                    )}
+                  </button>
+                )}
+                {onDeleteLayer && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLayer(sel.id)}
+                    className="w-6 h-6 rounded hover:bg-[#2A1619] hover:text-[#FCA5A5] flex items-center justify-center cursor-pointer"
+                    title="Delete (Del)"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+        {/* Viewport-aware Floating Mini Toolbar when 2 layers are selected (Clip Mask or Text Pairing) */}
+        {selectedLayerIds.length === 2 &&
+          !editingTextId &&
+          !blurOverlayLayer &&
+          !dragReadout &&
+          (() => {
+            const pairLayers = layers.filter((l) => selectedLayerIds.includes(l.id));
+            if (pairLayers.length !== 2) return null;
+            const clipPair = getClipMaskPairFromSelection(pairLayers);
+            const textPair = pairLayers.filter((l): l is TextLayer => l.type === 'text');
+            const isTextPairing = textPair.length === 2;
+            const canClip = Boolean(clipPair && onCreateClippingMask);
+            if (!canClip && (!isTextPairing || (!onSaveFontPairing && !onGroupSelected))) {
+              return null;
+            }
+            const pos = computeFloatingBarPos(pairLayers);
+            if (!pos) return null;
+            return (
+              <div
+                ref={floatingBarRef}
+                style={{
+                  left: pos.left,
+                  top: pos.top,
+                  transform: 'translateX(-50%)',
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="hidden sm:flex absolute z-30 h-8 px-1.5 rounded-lg bg-[#131713]/95 backdrop-blur-md border border-[#2D382B] shadow-[0_12px_32px_rgba(0,0,0,0.65)] items-center gap-1 text-[#CBD5C8]"
+              >
+                {canClip && clipPair && onCreateClippingMask && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateClippingMask(clipPair.image.id, clipPair.mask.id)}
+                    className="h-6 px-2.5 rounded bg-[#84CC16] hover:bg-[#93DB26] text-[#0A0D07] inline-flex items-center gap-1.5 text-[10.5px] font-semibold cursor-pointer whitespace-nowrap transition-colors"
+                    title="Clip photo inside selected shape or text (Ctrl+Alt+G)"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Clip Mask
+                  </button>
+                )}
+                {isTextPairing && onSaveFontPairing && (
+                  <button
+                    type="button"
+                    onClick={() => onSaveFontPairing([textPair[0], textPair[1]])}
+                    className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1.5 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                    title="Save selected 2 text layers as a Font Pairing preset"
+                  >
+                    <ALargeSmall className="w-3.5 h-3.5 text-[#A3E635]" />
+                    Save Pairing
+                  </button>
+                )}
+                {((canClip && (onSaveGraphicPreset || onGroupSelected)) ||
+                  (isTextPairing && onSaveFontPairing && (onSaveGraphicPreset || onGroupSelected))) && (
+                  <div className="w-px h-4 bg-[#242C24]" />
+                )}
+                {onSaveGraphicPreset && (
+                  <button
+                    type="button"
+                    onClick={onSaveGraphicPreset}
+                    className="h-6 px-2 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                    title="Save selected layers as a reusable Graphic Preset"
+                  >
+                    Save Graphic
+                  </button>
+                )}
+                {onSaveGraphicPreset && onGroupSelected && (
+                  <div className="w-px h-4 bg-[#242C24]" />
+                )}
+                {onGroupSelected && (
+                  <button
+                    type="button"
+                    onClick={onGroupSelected}
+                    className="h-6 px-2 rounded hover:bg-[#1E251E] hover:text-[#F3F6F1] inline-flex items-center gap-1 text-[10.5px] font-medium cursor-pointer whitespace-nowrap transition-colors"
+                    title="Group selected layers (Ctrl+G)"
+                  >
+                    <GroupIcon className="w-3 h-3" />
+                    Group
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
         {/* Live Pixel Eyedropper Floating Loupe */}
         {toolMode === 'eyedropper' && eyeLoupe && (
           <div
@@ -5538,12 +6162,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               <SelectToolFlyout
                 open={selectFlyoutOpen}
                 onClose={() => setSelectFlyoutOpen(false)}
-                subTool={selectSubTool}
-                onSubToolChange={(t) => {
-                  setSelectSubTool(t);
-                  setAreaMaskDraft(null);
-                  onToolModeChange('select');
-                }}
                 autoSelect={autoSelect}
                 onAutoSelectChange={setAutoSelect}
                 autoSelectMode={autoSelectMode}
@@ -5594,14 +6212,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               />
               {(() => {
                 const active = !spacePanning && toolMode === 'select';
-                const ActiveIcon =
-                  selectSubTool === 'mask-rect'
-                    ? BoxSelect
-                    : selectSubTool === 'mask-ellipse'
-                      ? CircleIcon
-                      : selectSubTool === 'mask-lasso'
-                        ? Lasso
-                        : MousePointer2;
                 return (
                   <div
                     className={`h-7 rounded-lg inline-flex items-center transition-colors ${
@@ -5626,10 +6236,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       }}
                       data-select-flyout-trigger="true"
                       className="h-7 pl-1.5 pr-1 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
-                      title="Selection & Move tool (V) — click again for Photoshop options"
-                      aria-label="Selection tool (V)"
+                      title="Move & Select tool (V) — click again for options"
+                      aria-label="Move tool (V)"
                     >
-                      <ActiveIcon className="w-3.5 h-3.5" />
+                      <MousePointer2 className="w-3.5 h-3.5" />
                       <span className="font-mono text-[9.5px] opacity-85">V</span>
                     </button>
                     <button
@@ -5639,8 +6249,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         onToolModeChange('select');
                         setSelectFlyoutOpen((prev) => !prev);
                       }}
-                      title="Open Select tool options"
-                      aria-label="Open Select tool options"
+                      title="Open Move tool options"
+                      aria-label="Open Move tool options"
                       className="h-7 pr-1 pl-0.5 inline-flex items-center opacity-75 hover:opacity-100 cursor-pointer"
                     >
                       <ChevronUp
@@ -5687,25 +6297,21 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                 </button>
               );
             })}
-            {(toolMode !== 'select' || spacePanning || isMaskMode || !autoSelect) && (
+            {(toolMode !== 'select' || spacePanning || !autoSelect) && (
               <span className="pl-2 pr-1.5 text-[10px] text-[#A3E635] border-l border-[#242C24] ml-0.5 whitespace-nowrap">
                 {spacePanning || toolMode === 'hand'
                   ? 'Drag to pan'
-                  : isMaskMode
-                    ? selectSubTool === 'mask-lasso'
-                      ? 'Draw freehand photo mask'
-                      : 'Drag on photo to mask'
-                    : toolMode === 'select' && !autoSelect
-                      ? 'Auto-Select off'
-                      : toolMode === 'text'
-                        ? 'Click to place text'
-                        : toolMode === 'pen'
-                          ? 'Click points · Drag to curve'
-                          : toolMode === 'eyedropper'
-                            ? eyeUnavailable
-                              ? 'Cross-origin image blocked'
-                              : 'Sample pixel color'
-                            : 'Click or drag · Shift snaps'}
+                  : toolMode === 'select' && !autoSelect
+                    ? 'Auto-Select off'
+                    : toolMode === 'text'
+                      ? 'Click to place text'
+                      : toolMode === 'pen'
+                        ? 'Click points · Drag to curve'
+                        : toolMode === 'eyedropper'
+                          ? eyeUnavailable
+                            ? 'Cross-origin image blocked'
+                            : 'Sample pixel color'
+                          : 'Click or drag · Shift snaps'}
               </span>
             )}
           </div>

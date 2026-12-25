@@ -307,22 +307,27 @@ export function fitTextLayerBox(
     const arcRad = (Math.abs(clampedDeg) * Math.PI) / 180;
     const minFullCircleR = (line.width + (layer.letterSpacing || 0) + layer.fontSize * 0.45) / (Math.PI * 2);
     const rawR = line.width / Math.max(0.05, arcRad);
-    const radius =
+    const autoRadius =
       Math.abs(clampedDeg) >= 340
         ? Math.max(layer.fontSize * 1.1, minFullCircleR)
         : Math.max(layer.fontSize * 0.9, rawR);
-    const effectiveArcRad =
-      Math.abs(clampedDeg) >= 340
+    const hasManualR = Boolean(layer.curveRadius && layer.curveRadius > 10);
+    const radius = hasManualR
+      ? Math.max(layer.fontSize * 0.9, Math.min(2000, layer.curveRadius!))
+      : autoRadius;
+    const effectiveArcRad = hasManualR
+      ? Math.min(Math.PI * 2, line.width / Math.max(1, radius))
+      : Math.abs(clampedDeg) >= 340
         ? (line.width / Math.max(1, radius)) * (Math.abs(clampedDeg) / 360)
         : arcRad;
 
     const halfSpan = Math.min(Math.PI / 2, effectiveArcRad / 2);
     const arcWidth =
-      Math.abs(clampedDeg) >= 180
+      Math.abs(clampedDeg) >= 180 || hasManualR
         ? (radius + layer.fontSize * 0.85) * 2
         : 2 * Math.sin(halfSpan) * (radius + layer.fontSize * 0.65) + layer.fontSize * 0.8;
     const arcHeight =
-      Math.abs(clampedDeg) >= 200
+      Math.abs(clampedDeg) >= 200 || hasManualR
         ? (radius + layer.fontSize * 0.85) * 2
         : radius * (1 - Math.cos(Math.min(Math.PI, effectiveArcRad / 2))) + layer.fontSize * 1.6;
 

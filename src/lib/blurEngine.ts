@@ -201,7 +201,9 @@ function makeGaussianCanvas(
   const out = makeCanvas(w, h);
   const ctx = out.getContext('2d');
   if (!ctx) return out;
-  if (radius <= 0.2) {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (radius <= 0.15) {
     ctx.drawImage(source, 0, 0);
     return out;
   }
@@ -210,25 +212,28 @@ function makeGaussianCanvas(
   if (preserveAlpha) {
     if (supportsFilter) {
       ctx.save();
-      ctx.filter = `blur(${radius.toFixed(1)}px)`;
+      ctx.filter = `blur(${radius.toFixed(2)}px)`;
       ctx.drawImage(source, 0, 0);
       ctx.restore();
       return out;
     }
-    const steps = Math.max(1, Math.min(4, Math.round(radius / 5)));
-    const factor = Math.max(0.12, 1 / (1 + radius * 0.16));
+    // Smooth iterative tent/box approximation fallback for engines without ctx.filter
+    const passes = Math.max(3, Math.min(6, Math.ceil(radius / 4)));
     let cur: HTMLCanvasElement = source;
-    for (let i = 0; i < steps; i++) {
-      const down = makeCanvas(Math.max(4, w * factor), Math.max(4, h * factor));
+    for (let i = 0; i < passes; i++) {
+      const stepFactor = Math.max(0.28, 1 / (1 + (radius / passes) * 0.24));
+      const down = makeCanvas(Math.max(8, w * stepFactor), Math.max(8, h * stepFactor));
       const dCtx = down.getContext('2d');
       if (dCtx) {
         dCtx.imageSmoothingEnabled = true;
+        dCtx.imageSmoothingQuality = 'high';
         dCtx.drawImage(cur, 0, 0, down.width, down.height);
       }
       const up = makeCanvas(w, h);
       const uCtx = up.getContext('2d');
       if (uCtx) {
         uCtx.imageSmoothingEnabled = true;
+        uCtx.imageSmoothingQuality = 'high';
         uCtx.drawImage(down, 0, 0, w, h);
       }
       cur = up;
@@ -237,13 +242,15 @@ function makeGaussianCanvas(
     return out;
   }
 
-  const pad = Math.ceil(radius * 2);
+  const pad = Math.ceil(radius * 2.2);
   const padded = makeCanvas(w + pad * 2, h + pad * 2);
   const pCtx = padded.getContext('2d');
   if (!pCtx) {
     ctx.drawImage(source, 0, 0);
     return out;
   }
+  pCtx.imageSmoothingEnabled = true;
+  pCtx.imageSmoothingQuality = 'high';
 
   // Fill corners/edges by clamping source border pixels
   pCtx.drawImage(source, pad, pad);
@@ -259,27 +266,29 @@ function makeGaussianCanvas(
 
   if (supportsFilter) {
     ctx.save();
-    ctx.filter = `blur(${radius.toFixed(1)}px)`;
+    ctx.filter = `blur(${radius.toFixed(2)}px)`;
     ctx.drawImage(padded, -pad, -pad);
     ctx.restore();
     return out;
   }
 
-  // Fallback for rare engines without ctx.filter: iterative down/up sample blur
-  const steps = Math.max(1, Math.min(4, Math.round(radius / 5)));
-  const factor = Math.max(0.12, 1 / (1 + radius * 0.16));
+  // Smooth iterative fallback for rare engines without ctx.filter
+  const passes = Math.max(3, Math.min(6, Math.ceil(radius / 4)));
   let cur: HTMLCanvasElement = source;
-  for (let i = 0; i < steps; i++) {
-    const down = makeCanvas(Math.max(4, w * factor), Math.max(4, h * factor));
+  for (let i = 0; i < passes; i++) {
+    const stepFactor = Math.max(0.28, 1 / (1 + (radius / passes) * 0.24));
+    const down = makeCanvas(Math.max(8, w * stepFactor), Math.max(8, h * stepFactor));
     const dCtx = down.getContext('2d');
     if (dCtx) {
       dCtx.imageSmoothingEnabled = true;
+      dCtx.imageSmoothingQuality = 'high';
       dCtx.drawImage(cur, 0, 0, down.width, down.height);
     }
     const up = makeCanvas(w, h);
     const uCtx = up.getContext('2d');
     if (uCtx) {
       uCtx.imageSmoothingEnabled = true;
+      uCtx.imageSmoothingQuality = 'high';
       uCtx.drawImage(down, 0, 0, w, h);
     }
     cur = up;
@@ -302,7 +311,8 @@ function renderFieldBlur(
   if (pins.length === 0) return base;
   const origW = base.width;
   const origH = base.height;
-  const workMaxSide = 520;
+  // Higher working grid for transparent text layers keeps sharp in-focus glyphs crisp while blurring smoothly
+  const workMaxSide = preserveAlpha ? 920 : 680;
   const workScale = Math.min(1, workMaxSide / Math.max(1, origW, origH));
   const w = Math.max(1, Math.round(origW * workScale));
   const h = Math.max(1, Math.round(origH * workScale));
@@ -324,13 +334,15 @@ function renderFieldBlur(
   const bh = (bounds ? bounds.height : origH) * workScale;
   const minDim = Math.min(bw, bh);
   const maxBlur = Math.max(...pins.map((p) => p.blur * effScale), 0);
-  if (maxBlur <= 0.3) return base;
+  if (maxBlur <= 0.25) return base;
 
-  // Quantize blur stack into progressive Gaussian levels for smooth bokeh interpolation
-  const levelCount = maxBlur > 18 ? 4 : maxBlur > 8 ? 3 : 2;
+  // Higher progressive depth stack with quadratic distribution for silky transitions near focus
+  const levelCount = maxBlur > 28 ? 6 : maxBlur > 14 ? 5 : maxBlur > 6 ? 4 : 3;
   const levelRadii: number[] = [0];
   for (let i = 1; i <= levelCount; i++) {
-    levelRadii.push((maxBlur * i) / levelCount);
+    const f = i / levelCount;
+    // Slight ease-in allocates finer steps near low blur (eliminates visible ring banding)
+    levelRadii.push(maxBlur * (0.35 * f + 0.65 * f * f));
   }
   const levelCanvases = levelRadii.map((r) =>
     r <= 0.2 ? workBase : makeGaussianCanvas(workBase, r, preserveAlpha)
@@ -339,19 +351,17 @@ function renderFieldBlur(
     (c) => c.getContext('2d')?.getImageData(0, 0, w, h).data || null
   );
 
-  // Render at working pixel grid for speed, then draw cleanly back at full composite resolution
   const workOut = makeCanvas(w, h);
   const workOutCtx = workOut.getContext('2d');
   if (!workOutCtx) return base;
   const outImg = workOutCtx.createImageData(w, h);
   const outPx = outImg.data;
 
-  // Precompute pin coordinates in pixels (anchored to text/layer box; outer pins <0 or >1 supported)
   const pxPins = pins.map((p) => ({
     x: bx + p.nx * bw,
     y: by + p.ny * bh,
     blur: Math.max(0, p.blur * effScale),
-    falloff: Math.max(16, (p.falloff || 0.35) * minDim),
+    falloff: Math.max(18, (p.falloff || 0.35) * minDim),
   }));
 
   const maxLevelIdx = levelRadii.length - 1;
@@ -373,18 +383,25 @@ function renderFieldBlur(
           const dx = x - pin.x;
           const dy = y - pin.y;
           const dNorm = Math.sqrt(dx * dx + dy * dy) / pin.falloff;
-          // Smooth inverse-distance weight that strongly locks focus near each pin
-          const weight = 1 / (Math.pow(dNorm, 2.4) + 0.02);
+          const weight = 1 / (Math.pow(dNorm, 2.2) + 0.025);
           sumW += weight;
           sumBlur += weight * pin.blur;
         }
         targetBlur = sumW > 0 ? sumBlur / sumW : 0;
       }
 
-      const pos = (targetBlur / Math.max(0.001, maxBlur)) * maxLevelIdx;
-      const idx0 = Math.max(0, Math.min(maxLevelIdx, Math.floor(pos)));
-      const idx1 = Math.max(0, Math.min(maxLevelIdx, idx0 + 1));
-      const t = Math.max(0, Math.min(1, pos - idx0));
+      // Locate enclosing radius bucket (matches non-linear ease-in radii)
+      let idx0 = 0;
+      while (idx0 < maxLevelIdx - 1 && levelRadii[idx0 + 1] < targetBlur) {
+        idx0++;
+      }
+      const idx1 = Math.min(maxLevelIdx, idx0 + 1);
+      const r0 = levelRadii[idx0];
+      const r1 = levelRadii[idx1];
+      const rawT = r1 > r0 ? Math.max(0, Math.min(1, (targetBlur - r0) / (r1 - r0))) : 0;
+      // Smoothstep curve softens transitions between blur depth layers
+      const t = rawT * rawT * (3 - 2 * rawT);
+
       const d0 = levelData[idx0] || baseData;
       const d1 = levelData[idx1] || d0;
 
@@ -421,6 +438,10 @@ function renderFieldBlur(
   return fullOut;
 }
 
+/**
+ * Smooth directional Motion Blur using progressive log-stepped convolution passes
+ * (each pass doubles streak density → 3³..5⁴ effective samples with zero ghost stepping on crisp text).
+ */
 function renderMotionBlur(
   base: HTMLCanvasElement,
   distance: number,
@@ -429,40 +450,71 @@ function renderMotionBlur(
 ): HTMLCanvasElement {
   const w = base.width;
   const h = base.height;
-  const out = makeCanvas(w, h);
-  const ctx = out.getContext('2d');
-  if (!ctx) return base;
+  if (distance <= 0.3) return base;
 
   const rad = (angleDeg * Math.PI) / 180;
-  const dx = Math.cos(rad) * distance;
-  const dy = Math.sin(rad) * distance;
-  const samples = Math.max(9, Math.min(25, Math.round(distance * 0.9) | 1));
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
 
-  if (preserveAlpha) {
-    // Accumulate samples equally with transparent edges so blurred text fades smoothly
-    const alphaPerSample = Math.min(1, 1.35 / samples);
-    for (let i = 0; i < samples; i++) {
-      const t = i / (samples - 1) - 0.5;
-      // Gaussian-like weighting peaks at center for richer readable motion trails
-      const falloff = Math.exp(-(t * t) * 4.5);
-      ctx.globalAlpha = Math.max(0.03, alphaPerSample * falloff);
-      ctx.drawImage(base, t * dx, t * dy);
+  // Decompose into 3–4 progressive passes whose offsets geometrically cover `distance`
+  // For example: 3 passes of 3 taps each = 27 smooth continuous taps; 4 passes = 81 taps!
+  const passes = distance > 30 ? 4 : 3;
+  const baseHalf = distance * 0.5;
+  const stepWeights =
+    passes === 4
+      ? [0.0625, 0.125, 0.25, 0.5625]
+      : [0.14, 0.29, 0.57];
+
+  let cur: HTMLCanvasElement = base;
+  for (let p = 0; p < passes; p++) {
+    const next = makeCanvas(w, h);
+    const nCtx = next.getContext('2d');
+    if (!nCtx) return cur;
+    nCtx.imageSmoothingEnabled = true;
+    nCtx.imageSmoothingQuality = 'high';
+
+    const span = baseHalf * stepWeights[p] * 1.15;
+    const dx = ux * span;
+    const dy = uy * span;
+
+    // 3-tap symmetric kernel with soft tent weights (0.25, 0.50, 0.25) -> converges to Gaussian streak
+    const taps: Array<{ t: number; alpha: number }> = [
+      { t: -1, alpha: 0.28 },
+      { t: 0, alpha: 0.44 },
+      { t: 1, alpha: 0.28 },
+    ];
+    if (preserveAlpha) {
+      // Accumulate offscreen via additive weighted premultiplied-safe composite
+      for (const tap of taps) {
+        nCtx.save();
+        nCtx.globalAlpha = tap.alpha;
+        nCtx.globalCompositeOperation = 'lighter';
+        nCtx.drawImage(cur, tap.t * dx, tap.t * dy);
+        nCtx.restore();
+      }
+    } else {
+      // Exact symmetric opaque 0.25 / 0.50 / 0.25 kernel via sequential source-over
+      nCtx.drawImage(cur, 0, 0);
+      nCtx.globalAlpha = 1 / 3;
+      nCtx.drawImage(cur, -dx, -dy);
+      nCtx.globalAlpha = 0.25;
+      nCtx.drawImage(cur, dx, dy);
+      nCtx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
-    return out;
+    cur = next;
   }
 
-  // Fill background first so edge alpha stays 1
-  ctx.drawImage(base, 0, 0);
-  ctx.globalAlpha = 1 / samples;
-  for (let i = 0; i < samples; i++) {
-    const t = i / (samples - 1) - 0.5;
-    ctx.drawImage(base, t * dx, t * dy);
+  // Final micro-Gaussian polish prevents any sub-pixel stair-stepping at steep angles on text
+  if (preserveAlpha && distance > 4) {
+    return makeGaussianCanvas(cur, Math.min(2.2, distance * 0.045), true);
   }
-  ctx.globalAlpha = 1;
-  return out;
+  return cur;
 }
 
+/**
+ * Smooth Radial Blur (Zoom / Spin) using progressive multi-pass doubling
+ * so sharp vector text blurs smoothly without visible discrete ghost copies.
+ */
 function renderRadialBlur(
   base: HTMLCanvasElement,
   amount: number,
@@ -474,49 +526,110 @@ function renderRadialBlur(
 ): HTMLCanvasElement {
   const w = base.width;
   const h = base.height;
-  const out = makeCanvas(w, h);
-  const ctx = out.getContext('2d');
-  if (!ctx) return base;
+  if (amount <= 0.3) return base;
 
   const cx = bounds ? bounds.x + centerX * bounds.width : centerX * w;
   const cy = bounds ? bounds.y + centerY * bounds.height : centerY * h;
-  const samples = 14;
-  if (!preserveAlpha) {
-    ctx.drawImage(base, 0, 0);
-  }
 
+  const passes = amount > 24 ? 4 : 3;
+  const weights = passes === 4 ? [0.06, 0.12, 0.26, 0.56] : [0.14, 0.29, 0.57];
+
+  let cur: HTMLCanvasElement = base;
   if (style === 'zoom') {
     const maxScaleDelta = Math.min(0.45, amount * 0.0085);
-    const startIdx = preserveAlpha ? 0 : 1;
-    const count = samples - startIdx + 1;
-    for (let i = startIdx; i <= samples; i++) {
-      const f = i / samples;
-      const s = 1 + f * maxScaleDelta;
-      ctx.save();
-      ctx.globalAlpha = preserveAlpha
-        ? Math.min(1, (1.4 / count) * (1.2 - f * 0.65))
-        : (1 / (samples + 1)) * (1.15 - f * 0.35);
-      ctx.translate(cx, cy);
-      ctx.scale(s, s);
-      ctx.translate(-cx, -cy);
-      ctx.drawImage(base, 0, 0);
-      ctx.restore();
+    for (let p = 0; p < passes; p++) {
+      const next = makeCanvas(w, h);
+      const nCtx = next.getContext('2d');
+      if (!nCtx) return cur;
+      nCtx.imageSmoothingEnabled = true;
+      nCtx.imageSmoothingQuality = 'high';
+
+      const stepDelta = maxScaleDelta * weights[p] * 1.1;
+      if (preserveAlpha) {
+        const taps = [
+          { s: 1 - stepDelta * 0.45, alpha: 0.28 },
+          { s: 1, alpha: 0.44 },
+          { s: 1 + stepDelta * 0.55, alpha: 0.28 },
+        ];
+        for (const tap of taps) {
+          nCtx.save();
+          nCtx.globalAlpha = tap.alpha;
+          nCtx.globalCompositeOperation = 'lighter';
+          nCtx.translate(cx, cy);
+          nCtx.scale(Math.max(0.5, tap.s), Math.max(0.5, tap.s));
+          nCtx.translate(-cx, -cy);
+          nCtx.drawImage(cur, 0, 0);
+          nCtx.restore();
+        }
+      } else {
+        const taps = [
+          { s: 1, alpha: 1 },
+          { s: 1 - stepDelta * 0.45, alpha: 1 / 3 },
+          { s: 1 + stepDelta * 0.55, alpha: 0.25 },
+        ];
+        for (const tap of taps) {
+          nCtx.save();
+          nCtx.globalAlpha = tap.alpha;
+          nCtx.translate(cx, cy);
+          nCtx.scale(Math.max(0.5, tap.s), Math.max(0.5, tap.s));
+          nCtx.translate(-cx, -cy);
+          nCtx.drawImage(cur, 0, 0);
+          nCtx.restore();
+        }
+      }
+      cur = next;
     }
   } else {
-    const maxAngle = (Math.min(28, amount * 0.65) * Math.PI) / 180;
-    for (let i = 0; i < samples; i++) {
-      const t = i / (samples - 1) - 0.5;
-      ctx.save();
-      ctx.globalAlpha = preserveAlpha ? Math.min(1, 1.35 / samples) : 1 / samples;
-      ctx.translate(cx, cy);
-      ctx.rotate(t * maxAngle);
-      ctx.translate(-cx, -cy);
-      ctx.drawImage(base, 0, 0);
-      ctx.restore();
+    const maxAngle = (Math.min(30, amount * 0.7) * Math.PI) / 180;
+    for (let p = 0; p < passes; p++) {
+      const next = makeCanvas(w, h);
+      const nCtx = next.getContext('2d');
+      if (!nCtx) return cur;
+      nCtx.imageSmoothingEnabled = true;
+      nCtx.imageSmoothingQuality = 'high';
+
+      const stepAngle = maxAngle * weights[p] * 1.05;
+      if (preserveAlpha) {
+        const taps = [
+          { a: -stepAngle, alpha: 0.28 },
+          { a: 0, alpha: 0.44 },
+          { a: stepAngle, alpha: 0.28 },
+        ];
+        for (const tap of taps) {
+          nCtx.save();
+          nCtx.globalAlpha = tap.alpha;
+          nCtx.globalCompositeOperation = 'lighter';
+          nCtx.translate(cx, cy);
+          nCtx.rotate(tap.a);
+          nCtx.translate(-cx, -cy);
+          nCtx.drawImage(cur, 0, 0);
+          nCtx.restore();
+        }
+      } else {
+        const taps = [
+          { a: 0, alpha: 1 },
+          { a: -stepAngle, alpha: 1 / 3 },
+          { a: stepAngle, alpha: 0.25 },
+        ];
+        for (const tap of taps) {
+          nCtx.save();
+          nCtx.globalAlpha = tap.alpha;
+          nCtx.translate(cx, cy);
+          nCtx.rotate(tap.a);
+          nCtx.translate(-cx, -cy);
+          nCtx.drawImage(cur, 0, 0);
+          nCtx.restore();
+        }
+      }
+      cur = next;
     }
   }
-  ctx.globalAlpha = 1;
-  return out;
+
+  // Final delicate Gaussian anti-alias pass merges any remaining sharp edge steps on high sliders
+  if (preserveAlpha && amount > 4) {
+    return makeGaussianCanvas(cur, Math.min(2.0, amount * 0.04), true);
+  }
+  return cur;
 }
 
 function renderTiltShiftBlur(
@@ -602,7 +715,7 @@ export function renderBlurStudioCanvas(
 ): HTMLCanvasElement {
   const activeStack = getActiveBlurStack(config);
   const hasField = activeStack.some((i) => i.mode === 'field');
-  const maxSide = highQuality ? 1400 : hasField ? 480 : 760;
+  const maxSide = highQuality ? 1800 : hasField ? 680 : 1024;
   const ratio = Math.min(1, maxSide / Math.max(1, targetW, targetH));
   const workW = Math.max(24, Math.round(targetW * ratio));
   const workH = Math.max(24, Math.round(targetH * ratio));

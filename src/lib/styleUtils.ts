@@ -193,7 +193,10 @@ export function buildStylePatchForLayer(
   if (style.fillGradient !== undefined) patch.fillGradient = { ...style.fillGradient };
   if (style.stroke !== undefined) patch.stroke = style.stroke;
   if (style.strokeWidth !== undefined) patch.strokeWidth = style.strokeWidth;
-  if (style.cornerRadius !== undefined && target.type === 'rect') {
+  if (
+    style.cornerRadius !== undefined &&
+    (target.type === 'rect' || target.type === 'star' || target.type === 'badge')
+  ) {
     patch.cornerRadius = style.cornerRadius;
   }
   return patch as Partial<CanvasLayer>;

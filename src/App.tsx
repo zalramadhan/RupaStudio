@@ -120,6 +120,12 @@ import {
   type NormalizedPathResult,
 } from './lib/vectorPath';
 import {
+  computeCoverPlacementForMask,
+  findClipMaskTarget,
+  getClipMaskPairFromSelection,
+  isValidClipMaskTarget,
+} from './lib/clippingMask';
+import {
   applyPathfinderOperation,
   canRunPathfinder,
   type PathfinderOperation,
@@ -278,6 +284,7 @@ const TEXT_AUTOFIT_KEYS = new Set([
   'textScaleX',
   'textScaleY',
   'curveAngle',
+  'curveRadius',
   'strokeWidth',
 ]);
 
@@ -373,6 +380,8 @@ export default function App() {
   const [editTextRequestId, setEditTextRequestId] = useState<string | null>(null);
   const [editingPathLayerId, setEditingPathLayerId] = useState<string | null>(null);
   const [editingWarpLayerId, setEditingWarpLayerId] = useState<string | null>(null);
+  const [editingFadeLayerId, setEditingFadeLayerId] = useState<string | null>(null);
+  const [editingClipPhotoId, setEditingClipPhotoId] = useState<string | null>(null);
   const [filterGalleryLayerId, setFilterGalleryLayerId] = useState<string | null>(null);
   const [removeBgLayerId, setRemoveBgLayerId] = useState<string | null>(null);
   const [smartSnapEnabled, setSmartSnapEnabled] = useState(true);
@@ -1072,6 +1081,8 @@ export default function App() {
     setSelectedLayerIds(ids);
     setEditingPathLayerId((prev) => (prev && ids.includes(prev) ? prev : null));
     setEditingWarpLayerId((prev) => (prev && ids.includes(prev) ? prev : null));
+    setEditingFadeLayerId((prev) => (prev && ids.includes(prev) ? prev : null));
+    setEditingClipPhotoId((prev) => (prev && ids.includes(prev) ? prev : null));
   }, []);
 
   const handleToggleSelectLayer = useCallback((id: string) => {
@@ -1315,7 +1326,13 @@ export default function App() {
   const handleDeleteLayer = useCallback(
     (id: string) => {
       pushUndo();
-      setActiveLayers((prev) => prev.filter((l) => l.id !== id));
+      setActiveLayers((prev) =>
+        prev
+          .filter((l) => l.id !== id)
+          .map((l) =>
+            l.type === 'image' && l.clipMaskId === id ? { ...l, clipMaskId: undefined } : l
+          )
+      );
       setSelectedLayerIds((prev) => prev.filter((sid) => sid !== id));
     },
     [pushUndo, setActiveLayers]
@@ -1325,7 +1342,15 @@ export default function App() {
     if (selectedLayerIds.length === 0) return;
     pushUndo();
     const idSet = new Set(selectedLayerIds);
-    setActiveLayers((prev) => prev.filter((l) => !idSet.has(l.id)));
+    setActiveLayers((prev) =>
+      prev
+        .filter((l) => !idSet.has(l.id))
+        .map((l) =>
+          l.type === 'image' && l.clipMaskId && idSet.has(l.clipMaskId)
+            ? { ...l, clipMaskId: undefined }
+            : l
+        )
+    );
     handleSelectLayers([]);
   }, [handleSelectLayers, pushUndo, selectedLayerIds, setActiveLayers]);
 
@@ -3493,7 +3518,7 @@ export default function App() {
     [canvas.width, canvas.height, handleCommitLayerUpdate]
   );
 
-  // Convert an image layer into a full-canvas locked bottom background layer
+  // Convert an image layer into an aspect-fill bottom background layer kept unlocked so users can reposition/resize freely
   const handleSetImageAsBackground = useCallback(
     (id: string) => {
       const target = layersRef.current.find(
@@ -3501,13 +3526,20 @@ export default function App() {
       );
       if (!target) return;
       pushUndo();
+      const natW = Math.max(1, target.naturalWidth || target.width);
+      const natH = Math.max(1, target.naturalHeight || target.height);
+      const coverScale = Math.max(canvas.width / natW, canvas.height / natH);
+      const coverW = Math.round(natW * coverScale);
+      const coverH = Math.round(natH * coverScale);
+      const coverX = Math.round((canvas.width - coverW) / 2);
+      const coverY = Math.round((canvas.height - coverH) / 2);
       const updatedBg: ImageLayer = {
         ...target,
         name: 'Background',
-        x: 0,
-        y: 0,
-        width: canvas.width,
-        height: canvas.height,
+        x: coverX,
+        y: coverY,
+        width: coverW,
+        height: coverH,
         rotation: 0,
         cornerRadius: 0,
         frameShape: 'none',
@@ -3515,15 +3547,91 @@ export default function App() {
         cropX: 0,
         cropY: 0,
         visible: true,
-        locked: true,
+        locked: false,
       };
       setActiveLayers((prev) => [updatedBg, ...prev.filter((l) => l.id !== id)]);
-      setSelectedLayerIds([]);
+      setSelectedLayerIds([id]);
       setBlurOverlayLayerId(null);
       setActiveBlurStackItemId(null);
-      showToast('Set photo as background (locked)');
+      showToast('Set as background — drag or resize to frame, then lock when ready');
     },
     [canvas.height, canvas.width, pushUndo, setActiveLayers, showToast]
+  );
+
+  // Non-destructive Photoshop/Illustrator-style Clipping Masks
+  const handleCreateClippingMask = useCallback(
+    (imageId: string, maskId: string) => {
+      const current = layersRef.current;
+      const image = current.find((l): l is ImageLayer => l.id === imageId && l.type === 'image');
+      const mask = current.find((l) => l.id === maskId);
+      if (!image || !mask || !isValidClipMaskTarget(mask)) return;
+      pushUndo();
+      const cover = computeCoverPlacementForMask(image, mask);
+      const updatedImage: ImageLayer = {
+        ...image,
+        clipMaskId: mask.id,
+        frameShape: 'none',
+        cornerRadius: 0,
+        locked: false,
+        x: cover.x,
+        y: cover.y,
+        width: cover.width,
+        height: cover.height,
+        rotation: cover.rotation,
+      };
+      // Place clipped image directly above its mask base in the layer stack (Photoshop convention)
+      setActiveLayers((prev) => {
+        const withoutImg = prev.filter((l) => l.id !== image.id);
+        const maskIdx = withoutImg.findIndex((l) => l.id === mask.id);
+        if (maskIdx === -1) return prev;
+        const next = [...withoutImg];
+        next.splice(maskIdx + 1, 0, updatedImage);
+        return next;
+      });
+      setSelectedLayerIds([image.id]);
+      setBlurOverlayLayerId(null);
+      setActiveBlurStackItemId(null);
+      showToast(`Clipped to ${mask.name || mask.type} — drag photo to reframe`);
+    },
+    [pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleReleaseClippingMask = useCallback(
+    (imageId: string) => {
+      const target = layersRef.current.find(
+        (l): l is ImageLayer => l.id === imageId && l.type === 'image' && Boolean(l.clipMaskId)
+      );
+      if (!target) return;
+      pushUndo();
+      setActiveLayers((prev) =>
+        prev.map((l) =>
+          l.id === imageId && l.type === 'image' ? { ...l, clipMaskId: undefined } : l
+        )
+      );
+      showToast('Clipping mask released');
+    },
+    [pushUndo, setActiveLayers, showToast]
+  );
+
+  const handleFitPhotoToMask = useCallback(
+    (imageId: string) => {
+      const current = layersRef.current;
+      const image = current.find((l): l is ImageLayer => l.id === imageId && l.type === 'image');
+      if (!image) return;
+      const mask = findClipMaskTarget(current, image);
+      if (!mask) return;
+      pushUndo();
+      const cover = computeCoverPlacementForMask(image, mask);
+      setActiveLayers((prev) =>
+        prev.map((l) =>
+          l.id === imageId && l.type === 'image'
+            ? { ...l, x: cover.x, y: cover.y, width: cover.width, height: cover.height, rotation: cover.rotation }
+            : l
+        )
+      );
+      showToast('Photo fitted to clipping mask');
+    },
+    [pushUndo, setActiveLayers, showToast]
   );
 
   // Trigger download helper
@@ -3860,6 +3968,30 @@ export default function App() {
         else setLeftPanelVisible((prev) => !prev);
         return;
       }
+      if (mod && e.altKey && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        const current = layersRef.current;
+        const selected = current.filter((l) => selectedLayerIds.includes(l.id));
+        const pair = getClipMaskPairFromSelection(selected);
+        if (pair) {
+          handleCreateClippingMask(pair.image.id, pair.mask.id);
+          return;
+        }
+        if (selected.length === 1 && selected[0].type === 'image') {
+          const img = selected[0];
+          if (img.clipMaskId) {
+            handleReleaseClippingMask(img.id);
+            return;
+          }
+          const idx = current.findIndex((l) => l.id === img.id);
+          const below =
+            idx > 0
+              ? [...current.slice(0, idx)].reverse().find((l) => isValidClipMaskTarget(l))
+              : undefined;
+          if (below) handleCreateClippingMask(img.id, below.id);
+        }
+        return;
+      }
       if (e.key === 'Enter' && selectedLayerIds.length === 1) {
         const targetLayer = layersRef.current.find((l) => l.id === selectedLayerIds[0]);
         if (targetLayer && targetLayer.type === 'text' && !targetLayer.locked) {
@@ -3907,6 +4039,8 @@ export default function App() {
           setActiveBlurStackItemId(null);
           setEditingPathLayerId(null);
           setEditingWarpLayerId(null);
+          setEditingFadeLayerId(null);
+          setEditingClipPhotoId(null);
           setToolMode(nextTool);
           return;
         }
@@ -3914,6 +4048,20 @@ export default function App() {
       if (e.key === 'Escape') {
         if (editingPathLayerId || editingWarpLayerId || filterGalleryLayerId || removeBgLayerId || toolMode === 'pen') {
           // Handled cleanly by active overlay/modal
+          return;
+        }
+        if (editingFadeLayerId) {
+          setEditingFadeLayerId(null);
+          return;
+        }
+        if (editingClipPhotoId) {
+          const editedImg = layersRef.current.find((l) => l.id === editingClipPhotoId);
+          setEditingClipPhotoId(null);
+          if (editedImg && editedImg.type === 'image' && editedImg.clipMaskId) {
+            handleSelectLayers([editedImg.clipMaskId]);
+          } else {
+            handleSelectLayers([]);
+          }
           return;
         }
         if (toolMode !== 'select') {
@@ -3975,12 +4123,16 @@ export default function App() {
     handleUndo,
     showToast,
     handleUngroupSelected,
+    handleCreateClippingMask,
+    handleReleaseClippingMask,
     handleUpdateLayerLocal,
     leftPanelVisible,
     rightPanelVisible,
     selectedLayerIds,
     editingPathLayerId,
     editingWarpLayerId,
+    editingFadeLayerId,
+    editingClipPhotoId,
     filterGalleryLayerId,
     removeBgLayerId,
     toolMode,
@@ -4544,12 +4696,17 @@ export default function App() {
             onToolModeChange={(nextMode) => {
               setEditingPathLayerId(null);
               setEditingWarpLayerId(null);
+              setEditingFadeLayerId(null);
+              setEditingClipPhotoId(null);
               setToolMode(nextMode);
             }}
             onPlaceTextAt={handlePlaceTextAt}
             onPlaceShapeAt={handlePlaceShapeAt}
             onPickColor={handleEyedropperPick}
             onSetImageAsBackground={handleSetImageAsBackground}
+            onCreateClippingMask={handleCreateClippingMask}
+            onReleaseClippingMask={handleReleaseClippingMask}
+            onFitPhotoToMask={handleFitPhotoToMask}
             editingPathLayerId={editingPathLayerId}
             onEditPathChange={setEditingPathLayerId}
             onCreatePathLayer={handleCreatePathLayer}
@@ -4558,6 +4715,10 @@ export default function App() {
             onToggleSmartSnap={() => setSmartSnapEnabled((prev) => !prev)}
             editingWarpLayerId={editingWarpLayerId}
             onEditWarpChange={setEditingWarpLayerId}
+            editingFadeLayerId={editingFadeLayerId}
+            onEditFadeChange={setEditingFadeLayerId}
+            editingClipPhotoId={editingClipPhotoId}
+            onEditClipPhotoChange={setEditingClipPhotoId}
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
             onDuplicateAtOffset={handleDuplicateAtOffset}
@@ -4645,6 +4806,9 @@ export default function App() {
             onSendToBack={handleSendToBack}
             onFitImageToCanvas={handleFitImageToCanvas}
             onSetImageAsBackground={handleSetImageAsBackground}
+            onCreateClippingMask={handleCreateClippingMask}
+            onReleaseClippingMask={handleReleaseClippingMask}
+            onFitPhotoToMask={handleFitPhotoToMask}
             onReplaceImage={handleTriggerReplaceImage}
             editingPathLayerId={editingPathLayerId}
             onEditPathChange={setEditingPathLayerId}
@@ -4652,6 +4816,16 @@ export default function App() {
             onPathfinderOp={handlePathfinderOp}
             editingWarpLayerId={editingWarpLayerId}
             onEditWarpChange={setEditingWarpLayerId}
+            editingFadeLayerId={editingFadeLayerId}
+            onEditFadeChange={(id) => {
+              setEditingClipPhotoId(null);
+              setEditingFadeLayerId(id);
+            }}
+            onEditClipPhoto={(imageId) => {
+              setEditingFadeLayerId(null);
+              setEditingClipPhotoId(imageId);
+              setSelectedLayerIds([imageId]);
+            }}
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
             onBatchOpacity={handleBatchOpacity}
@@ -4838,6 +5012,9 @@ export default function App() {
                   onSendToBack={handleSendToBack}
                   onFitImageToCanvas={handleFitImageToCanvas}
                   onSetImageAsBackground={handleSetImageAsBackground}
+                  onCreateClippingMask={handleCreateClippingMask}
+                  onReleaseClippingMask={handleReleaseClippingMask}
+                  onFitPhotoToMask={handleFitPhotoToMask}
             onReplaceImage={handleTriggerReplaceImage}
                   editingPathLayerId={editingPathLayerId}
                   onEditPathChange={setEditingPathLayerId}
@@ -4845,6 +5022,16 @@ export default function App() {
                   onPathfinderOp={handlePathfinderOp}
                   editingWarpLayerId={editingWarpLayerId}
                   onEditWarpChange={setEditingWarpLayerId}
+                  editingFadeLayerId={editingFadeLayerId}
+                  onEditFadeChange={(id) => {
+                    setEditingClipPhotoId(null);
+                    setEditingFadeLayerId(id);
+                  }}
+                  onEditClipPhoto={(imageId) => {
+                    setEditingFadeLayerId(null);
+                    setEditingClipPhotoId(imageId);
+                    setSelectedLayerIds([imageId]);
+                  }}
                   onOpenFilterGallery={setFilterGalleryLayerId}
                   onOpenRemoveBg={setRemoveBgLayerId}
                   onBatchOpacity={handleBatchOpacity}
@@ -5136,6 +5323,26 @@ export default function App() {
             ? () => handleSetImageAsBackground(selectedLayers[0].id)
             : undefined
         }
+        onCreateClippingMask={(() => {
+          const pair = getClipMaskPairFromSelection(selectedLayers);
+          if (pair) return () => handleCreateClippingMask(pair.image.id, pair.mask.id);
+          if (selectedLayers.length === 1 && selectedLayers[0]?.type === 'image' && !selectedLayers[0].clipMaskId) {
+            const idx = layers.findIndex((l) => l.id === selectedLayers[0].id);
+            const below =
+              idx > 0
+                ? [...layers.slice(0, idx)].reverse().find((l) => isValidClipMaskTarget(l))
+                : undefined;
+            if (below) return () => handleCreateClippingMask(selectedLayers[0].id, below.id);
+          }
+          return undefined;
+        })()}
+        onReleaseClippingMask={
+          selectedLayers.length === 1 &&
+          selectedLayers[0]?.type === 'image' &&
+          Boolean(selectedLayers[0].clipMaskId)
+            ? () => handleReleaseClippingMask(selectedLayers[0].id)
+            : undefined
+        }
         onDelete={handleDeleteSelected}
       />
 
@@ -5167,6 +5374,9 @@ export default function App() {
             { id: 'align-center', label: 'Center Horizontally & Vertically', group: 'Layout', disabled: selectedLayers.length === 0, onRun: () => { const hMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-h'); const vMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-v'); const merged = new Map<string, Partial<CanvasLayer>>(); hMap.forEach((p, id) => merged.set(id, { ...p })); vMap.forEach((p, id) => merged.set(id, { ...(merged.get(id) ?? {}), ...p })); if (merged.size > 0) { const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = []; merged.forEach((patch, id) => updates.push({ id, patch })); handleCommitBatchUpdates(updates); } } },
             { id: 'fit-text', label: 'Fit Text Box to Content', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'text', onRun: () => { if (selectedLayers[0]) handleFitTextBox(selectedLayers[0].id); } },
             { id: 'set-photo-bg', label: 'Set Photo as Background', group: 'Layout', disabled: selectedLayers.length !== 1 || selectedLayers[0]?.type !== 'image', onRun: () => { if (selectedLayers[0]) handleSetImageAsBackground(selectedLayers[0].id); } },
+            { id: 'create-clip-mask', label: 'Create Clipping Mask (Photo in Shape/Text)', group: 'Edit', shortcut: 'Ctrl+Alt+G', disabled: !getClipMaskPairFromSelection(selectedLayers) && !(selectedLayers.length === 1 && selectedLayers[0]?.type === 'image' && !selectedLayers[0].clipMaskId && layers.slice(0, layers.findIndex((l) => l.id === selectedLayers[0].id)).some((l) => isValidClipMaskTarget(l))), onRun: () => { const pair = getClipMaskPairFromSelection(selectedLayers); if (pair) { handleCreateClippingMask(pair.image.id, pair.mask.id); return; } if (selectedLayers.length === 1 && selectedLayers[0]?.type === 'image') { const idx = layers.findIndex((l) => l.id === selectedLayers[0].id); const below = idx > 0 ? [...layers.slice(0, idx)].reverse().find((l) => isValidClipMaskTarget(l)) : undefined; if (below) handleCreateClippingMask(selectedLayers[0].id, below.id); } } },
+            { id: 'release-clip-mask', label: 'Release Clipping Mask', group: 'Edit', shortcut: 'Ctrl+Alt+G', disabled: !(selectedLayers.length === 1 && selectedLayers[0]?.type === 'image' && Boolean(selectedLayers[0].clipMaskId)), onRun: () => { if (selectedLayers[0]) handleReleaseClippingMask(selectedLayers[0].id); } },
+            { id: 'fit-photo-mask', label: 'Fit Photo to Clipping Mask', group: 'Layout', disabled: !(selectedLayers.length === 1 && selectedLayers[0]?.type === 'image' && Boolean(selectedLayers[0].clipMaskId)), onRun: () => { if (selectedLayers[0]) handleFitPhotoToMask(selectedLayers[0].id); } },
             { id: 'undo', label: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', disabled: undoStack.length === 0, onRun: handleUndo },
             { id: 'redo', label: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', disabled: redoStack.length === 0, onRun: handleRedo },
             { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },

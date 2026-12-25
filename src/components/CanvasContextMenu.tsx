@@ -7,11 +7,13 @@ import {
   ClipboardPaste,
   Copy,
   Group,
+  Link2,
   Lock,
   Paintbrush,
   Scissors,
   Trash2,
   Ungroup,
+  Unlink2,
   Unlock,
   Wallpaper,
 } from 'lucide-react';
@@ -45,6 +47,8 @@ interface CanvasContextMenuProps {
   onSendToBack: () => void;
   onToggleLock: () => void;
   onSetAsBackground?: () => void;
+  onCreateClippingMask?: () => void;
+  onReleaseClippingMask?: () => void;
   onDelete: () => void;
 }
 
@@ -71,6 +75,8 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onSendToBack,
   onToggleLock,
   onSetAsBackground,
+  onCreateClippingMask,
+  onReleaseClippingMask,
   onDelete,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -162,7 +168,23 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
               onClick={() => run(onUngroup)}
             />
           )}
-          {(canGroup || canUngroup) && <Divider />}
+          {onCreateClippingMask && (
+            <MenuItem
+              icon={Link2}
+              label="Create Clipping Mask"
+              hint="Ctrl+Alt+G"
+              onClick={() => run(onCreateClippingMask)}
+            />
+          )}
+          {onReleaseClippingMask && (
+            <MenuItem
+              icon={Unlink2}
+              label="Release Clipping Mask"
+              hint="Ctrl+Alt+G"
+              onClick={() => run(onReleaseClippingMask)}
+            />
+          )}
+          {(canGroup || canUngroup || onCreateClippingMask || onReleaseClippingMask) && <Divider />}
           {selectedCount === 1 && (
             <>
               <MenuItem icon={ArrowUpToLine} label="Bring to Front" onClick={() => run(onBringToFront)} />

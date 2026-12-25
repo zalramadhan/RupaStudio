@@ -7,6 +7,7 @@ import {
   Check,
   Circle,
   Copy,
+  CornerDownRight,
   Eye,
   EyeOff,
   GripVertical,
@@ -22,10 +23,12 @@ import {
   Trash2,
   Type,
   Ungroup,
+  Unlink2,
   Unlock,
 } from 'lucide-react';
 import type { CanvasLayer } from '../types/editor';
 import { isTextureLayer } from '../lib/texturePresets';
+import { findClipMaskTarget } from '../lib/clippingMask';
 
 export interface LayerStackPanelProps {
   layers: CanvasLayer[];
@@ -41,6 +44,7 @@ export interface LayerStackPanelProps {
   onDeleteLayer: (id: string) => void;
   onGroupSelected: () => void;
   onUngroupSelected: () => void;
+  onReleaseClippingMask?: (imageId: string) => void;
 }
 
 export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
@@ -57,6 +61,7 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
   onDeleteLayer,
   onGroupSelected,
   onUngroupSelected,
+  onReleaseClippingMask,
 }) => {
   const [dragTopIdx, setDragTopIdx] = useState<number | null>(null);
   const [dropTopIdx, setDropTopIdx] = useState<number | null>(null);
@@ -115,6 +120,8 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
         const isRenaming = renamingId === layer.id;
         const displayLabel =
           layer.name || (layer.type === 'text' ? layer.text.replace(/\n/g, ' ') : layer.type);
+        const clipMask = layer.type === 'image' ? findClipMaskTarget(layers, layer) : null;
+        const isMaskUsed = layers.some((l) => l.type === 'image' && l.clipMaskId === layer.id);
 
         return (
           <div
@@ -149,6 +156,8 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
             }}
             onClick={(e) => onSelectLayer(layer.id, e.shiftKey || e.metaKey || e.ctrlKey)}
             className={`group rounded-lg px-2 py-2 border flex items-center gap-1.5 transition-colors cursor-pointer ${
+              clipMask ? 'ml-3.5' : ''
+            } ${
               isSelected
                 ? 'bg-[#84CC16]/15 border-[#84CC16]'
                 : 'bg-[#101310] border-[#242C24] hover:border-[#313B31]'
@@ -156,6 +165,12 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
               isDropTarget ? 'ring-2 ring-[#A3E635]' : ''
             }`}
           >
+            {clipMask && (
+              <CornerDownRight
+                className="w-3 h-3 text-[#A3E635]/80 shrink-0 -ml-0.5"
+                aria-label="Clipped to mask below"
+              />
+            )}
             <span
               className="text-[#4C594B] hover:text-[#98A695] shrink-0 cursor-grab"
               title="Drag to reorder"
@@ -229,6 +244,16 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
                       />
                     )}
                   </div>
+                  {clipMask && (
+                    <div className="text-[9.5px] text-[#A3E635]/85 leading-tight truncate">
+                      Masked by {clipMask.name || clipMask.type}
+                    </div>
+                  )}
+                  {isMaskUsed && !clipMask && (
+                    <div className="text-[9.5px] text-[#98A695] leading-tight truncate">
+                      Clipping mask base
+                    </div>
+                  )}
                   {isTextureLayer(layer) && (
                     <div className="text-[9.5px] text-[#637061] leading-tight truncate">
                       Texture · Layers only
@@ -240,6 +265,21 @@ export const LayerStackPanel: React.FC<LayerStackPanelProps> = ({
 
             {!isRenaming && (
               <div className="flex items-center gap-0.5 shrink-0">
+                {clipMask && onReleaseClippingMask && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onReleaseClippingMask(layer.id);
+                    }}
+                    className={`p-1 text-[#A3E635]/80 hover:text-[#FCA5A5] cursor-pointer ${
+                      compact || isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                    }`}
+                    title="Release clipping mask"
+                  >
+                    <Unlink2 className="w-3 h-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={(e) => {

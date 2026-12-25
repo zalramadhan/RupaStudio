@@ -122,6 +122,9 @@ export interface TextLayer extends BaseLayer {
   stroke: string;
   strokeWidth: number;
   curveAngle?: number; // -360 to 360 degrees
+  curveRadius?: number; // optional manual radius override in px (0/undefined = auto)
+  curveOffset?: number; // -100 to 100 (% shift along the arc path)
+  curveFlip?: boolean; // flip text to inner/opposite side of arc
   wordSpacing?: number; // -10 to 40 px
   textDecoration?: 'none' | 'underline' | 'line-through';
   kerning?: 'auto' | 'optical' | 'none';
@@ -416,6 +419,32 @@ export interface CutoutMaskConfig {
   invert: boolean;
 }
 
+export interface PhotoOpacityFadeConfig {
+  enabled: boolean;
+  mode: 'linear' | 'radial';
+  /** Normalized layer coords (0..1) for solid (100% opaque) anchor */
+  startX: number;
+  startY: number;
+  /** Normalized layer coords (0..1) for faded (0% transparent) anchor */
+  endX: number;
+  endY: number;
+  /** Fade transition softness / feather (0..1) */
+  softness: number;
+  /** Invert opaque/transparent sides */
+  invert?: boolean;
+}
+
+export interface PhotoGradientFilterConfig {
+  enabled: boolean;
+  presetId?: string;
+  mode: 'linear' | 'radial';
+  from: string;
+  to: string;
+  angle: number; // 0..360 deg (linear mode)
+  opacity: number; // 0..1 overlay intensity
+  blendMode: BlendMode;
+}
+
 export interface ImageLayer extends BaseLayer {
   type: 'image';
   assetId?: string;
@@ -440,6 +469,12 @@ export interface ImageLayer extends BaseLayer {
   filterPreset?: PhotoFilterPresetId;
   filterGallery?: FilterGalleryConfig;
   cutoutMask?: CutoutMaskConfig;
+  /** Non-destructive linear or radial opacity fade mask (gradient tool). */
+  opacityFade?: PhotoOpacityFadeConfig;
+  /** Non-destructive linear or radial color gradient overlay filter. */
+  gradientFilter?: PhotoGradientFilterConfig;
+  /** Optional ID of a shape or text layer used as a non-destructive clipping mask. */
+  clipMaskId?: string;
   isTexture?: boolean;
 }
 
@@ -481,6 +516,8 @@ export interface ShapeLayer extends BaseLayer {
   pathNodes?: VectorPathNode[];
   pathClosed?: boolean;
   pathSubPaths?: Array<{ nodes: VectorPathNode[]; closed: boolean }>;
+  starPoints?: number; // 3 to 24 points (default 5)
+  starInnerRatio?: number; // 0 to 0.95 (default 0.44 for star, 0.82 for badge)
   grainEffect?: GrainEffect;
   frostedGlass?: FrostedGlassConfig;
 }

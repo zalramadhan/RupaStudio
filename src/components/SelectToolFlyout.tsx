@@ -1,8 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  BoxSelect,
-  Circle,
-  Lasso,
   MousePointer2,
   Scan,
   Type,
@@ -12,13 +9,11 @@ import {
   XCircle,
   Repeat2,
 } from 'lucide-react';
-import type { AutoSelectMode, SelectSubTool } from '../lib/selectTools';
+import type { AutoSelectMode } from '../lib/selectTools';
 
 interface SelectToolFlyoutProps {
   open: boolean;
   onClose: () => void;
-  subTool: SelectSubTool;
-  onSubToolChange: (tool: SelectSubTool) => void;
   autoSelect: boolean;
   onAutoSelectChange: (enabled: boolean) => void;
   autoSelectMode: AutoSelectMode;
@@ -36,23 +31,9 @@ interface SelectToolFlyoutProps {
   onSelectSameFont: () => void;
 }
 
-const SUB_TOOLS: Array<{
-  id: SelectSubTool;
-  label: string;
-  hint: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'move', label: 'Move', hint: 'V', Icon: MousePointer2 },
-  { id: 'mask-rect', label: 'Rect Mask', hint: 'Photo', Icon: BoxSelect },
-  { id: 'mask-ellipse', label: 'Ellipse', hint: 'Photo', Icon: Circle },
-  { id: 'mask-lasso', label: 'Lasso', hint: 'Free', Icon: Lasso },
-];
-
 export const SelectToolFlyout: React.FC<SelectToolFlyoutProps> = ({
   open,
   onClose,
-  subTool,
-  onSubToolChange,
   autoSelect,
   onAutoSelectChange,
   autoSelectMode,
@@ -93,45 +74,17 @@ export const SelectToolFlyout: React.FC<SelectToolFlyoutProps> = ({
       aria-label="Select tool options"
       className="absolute bottom-11 left-0 z-30 w-[268px] rounded-xl bg-[#131713]/96 backdrop-blur-md border border-[#242C24] shadow-[0_20px_48px_rgba(0,0,0,0.75)] p-3 space-y-3"
     >
-      {/* Mode Grid */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[10.5px] font-medium text-[#98A695]">
-          <span>Select Mode</span>
-          <span className="font-mono text-[10px] text-[#637061]">V</span>
-        </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {SUB_TOOLS.map(({ id, label, hint, Icon }) => {
-            const active = subTool === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  onSubToolChange(id);
-                  if (id !== 'move') onClose();
-                }}
-                className={`h-8 px-2 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'border-[#84CC16] bg-[#84CC16]/15 text-[#A3E635]'
-                    : 'border-[#242C24] bg-[#090B09] text-[#CBD5C8] hover:border-[#313B31] hover:text-[#F3F6F1]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{label}</span>
-                </span>
-                <span className="text-[9.5px] font-mono text-[#637061] shrink-0">
-                  {hint}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+      {/* Header */}
+      <div className="flex items-center justify-between text-[11px] font-medium text-[#F3F6F1]">
+        <span className="inline-flex items-center gap-1.5">
+          <MousePointer2 className="w-3.5 h-3.5 text-[#A3E635]" />
+          <span>Move Options</span>
+        </span>
+        <span className="font-mono text-[10px] text-[#637061]">V</span>
       </div>
 
       {/* Photoshop Move Options */}
       <div className="border-t border-[#242C24] pt-2.5 space-y-2">
-        <div className="text-[10.5px] font-medium text-[#98A695]">Move Options</div>
 
         <div className="flex items-center justify-between gap-2">
           <label className="inline-flex items-center gap-2 text-[11px] text-[#CBD5C8] cursor-pointer select-none">

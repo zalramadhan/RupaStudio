@@ -11,6 +11,7 @@ import {
 import type { CanvasLayer, Slide } from '../types/editor';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { buildCssTextEffectStyle } from '../lib/textEffects';
+import { radialShapeToSvgPathD, resolveRadialShapeConfig } from '../lib/radialShape';
 
 interface CarouselGridModalProps {
   open: boolean;
@@ -204,32 +205,20 @@ const MiniLayerPreview: React.FC<{ layer: CanvasLayer; canvasW: number; canvasH:
     );
   }
 
-  if (layer.type === 'star') {
+  if (layer.type === 'star' || layer.type === 'badge') {
     const color = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
+    const cfg = resolveRadialShapeConfig(layer);
+    const d = radialShapeToSvgPathD(cfg);
     return (
       <div style={baseStyle}>
-        <svg viewBox="0 0 24 24" preserveAspectRatio="none" className="w-full h-full">
-          <path
-            d="M12 2L14.9 8.6L22 9.3L16.6 14L18.2 21L12 17.3L5.8 21L7.4 14L2 9.3L9.1 8.6L12 2Z"
-            fill={color}
-          />
+        <svg
+          viewBox={`0 0 ${Math.max(1, cfg.width)} ${Math.max(1, cfg.height)}`}
+          preserveAspectRatio="none"
+          className="w-full h-full"
+        >
+          <path d={d} fill={color} />
         </svg>
       </div>
-    );
-  }
-
-  if (layer.type === 'badge') {
-    const color = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
-    return (
-      <div
-        style={{
-          ...baseStyle,
-          background: color,
-          borderRadius: '26%',
-          transform: `${layer.rotation ? `rotate(${layer.rotation}deg) ` : ''}rotate(15deg)`,
-          transformOrigin: 'center',
-        }}
-      />
     );
   }
 

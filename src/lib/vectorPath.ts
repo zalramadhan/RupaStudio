@@ -1,4 +1,5 @@
 import type { ShapeLayer, VectorPathNode } from '../types/editor';
+import { radialShapeToVectorNodes, resolveRadialShapeConfig } from './radialShape';
 
 export interface AbsPathNode {
   x: number;
@@ -428,7 +429,7 @@ export function insertNodeOnPath(
 const KAPPA = 0.5522847498;
 
 export function canConvertShapeToPath(type: string): boolean {
-  return type === 'rect' || type === 'circle' || type === 'star' || type === 'arrow';
+  return type === 'rect' || type === 'circle' || type === 'star' || type === 'badge' || type === 'arrow';
 }
 
 /**
@@ -441,6 +442,8 @@ export function shapeToVectorPath(layer: {
   height: number;
   cornerRadius?: number;
   cornerRadii?: [number, number, number, number];
+  starPoints?: number;
+  starInnerRatio?: number;
 }): { pathNodes: VectorPathNode[]; pathClosed: boolean } | null {
   const w = Math.max(1, layer.width);
   const h = Math.max(1, layer.height);
@@ -473,20 +476,9 @@ export function shapeToVectorPath(layer: {
     };
   }
 
-  if (layer.type === 'star') {
-    const nodes: VectorPathNode[] = [];
-    const numPoints = 5;
-    const innerRatio = 0.44;
-    for (let i = 0; i < numPoints * 2; i++) {
-      const isOuter = i % 2 === 0;
-      const r = isOuter ? 0.5 : 0.5 * innerRatio;
-      const angle = (i * Math.PI) / numPoints - Math.PI / 2;
-      nodes.push({
-        x: 0.5 + Math.cos(angle) * r,
-        y: 0.5 + Math.sin(angle) * r,
-      });
-    }
-    return { pathClosed: true, pathNodes: nodes };
+  if (layer.type === 'star' || layer.type === 'badge') {
+    const cfg = resolveRadialShapeConfig(layer);
+    return { pathClosed: true, pathNodes: radialShapeToVectorNodes(cfg) };
   }
 
   if (layer.type === 'rect') {

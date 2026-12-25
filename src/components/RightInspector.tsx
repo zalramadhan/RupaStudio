@@ -62,6 +62,8 @@ import {
   BoxSelect,
   Wand2,
   Scissors,
+  Contrast,
+  Image as ImageIcon,
 } from 'lucide-react';
 import type {
   BlendMode,
@@ -126,12 +128,31 @@ import {
   smoothVectorPath,
 } from '../lib/vectorPath';
 import {
+  getMaxRadialCornerRadius,
+  getRadialShapeSpecs,
+  resolveRadialShapeConfig,
+} from '../lib/radialShape';
+import {
+  findClipMaskTarget,
+  isValidClipMaskTarget,
+} from '../lib/clippingMask';
+import {
   canRunPathfinder,
   type PathfinderOperation,
 } from '../lib/pathfinder';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
 import { LayerStackPanel } from './LayerStackPanel';
+import {
+  DEFAULT_GRADIENT_FILTER,
+  DEFAULT_OPACITY_FADE,
+  GRADIENT_FILTER_PRESETS,
+  isGradientFilterActive,
+  isOpacityFadeActive,
+  normalizeGradientFilter,
+  normalizeOpacityFade,
+  OPACITY_FADE_PRESETS,
+} from '../lib/photoGradients';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
@@ -152,6 +173,9 @@ interface RightInspectorProps {
   onSendToBack: (id: string) => void;
   onFitImageToCanvas: (id: string) => void;
   onSetImageAsBackground?: (id: string) => void;
+  onCreateClippingMask?: (imageId: string, maskId: string) => void;
+  onReleaseClippingMask?: (imageId: string) => void;
+  onFitPhotoToMask?: (imageId: string) => void;
   onReplaceImage?: (id: string) => void;
   editingPathLayerId?: string | null;
   onEditPathChange?: (layerId: string | null) => void;
@@ -159,6 +183,9 @@ interface RightInspectorProps {
   onPathfinderOp?: (op: PathfinderOperation) => void;
   editingWarpLayerId?: string | null;
   onEditWarpChange?: (layerId: string | null) => void;
+  editingFadeLayerId?: string | null;
+  onEditFadeChange?: (layerId: string | null) => void;
+  onEditClipPhoto?: (imageId: string) => void;
   onOpenFilterGallery?: (layerId: string) => void;
   onOpenRemoveBg?: (layerId: string) => void;
   onBatchOpacity: (opacity: number) => void;
@@ -1635,6 +1662,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSendToBack,
   onFitImageToCanvas,
   onSetImageAsBackground,
+  onCreateClippingMask,
+  onReleaseClippingMask,
+  onFitPhotoToMask,
   onReplaceImage,
   editingPathLayerId = null,
   onEditPathChange,
@@ -1642,6 +1672,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onPathfinderOp,
   editingWarpLayerId = null,
   onEditWarpChange,
+  editingFadeLayerId = null,
+  onEditFadeChange,
+  onEditClipPhoto,
   onOpenFilterGallery,
   onOpenRemoveBg,
   onBatchOpacity,
@@ -1698,6 +1731,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     imgFrame: true,
     imgTone: false,
     imgAdjust: false,
+    imgOpacityFade: false,
+    imgGradFilter: false,
     imgGrain: false,
     imgBlur: false,
     shapeFill: true,
@@ -2187,8 +2222,47 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             ? `Field · ${activeTextBlurs[0].pins.length}`
             : `${activeTextBlurs[0].mode === 'tilt-shift' ? 'Tilt' : activeTextBlurs[0].mode[0].toUpperCase() + activeTextBlurs[0].mode.slice(1)} ${Math.round(activeTextBlurs[0].amount)}px`;
 
+    const linkedMaskPhotos = allLayers.filter(
+      (l): l is ImageLayer => l.type === 'image' && l.clipMaskId === layer.id
+    );
+
     return (
       <div className="space-y-2.5">
+        {linkedMaskPhotos.length > 0 && (
+          <div className="rounded-lg bg-[#84CC16]/10 border border-[#84CC16]/35 p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#A3E635]">
+                <Link2 className="w-3.5 h-3.5" />
+                Mask Base
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-[#CBD5C8]">
+                {linkedMaskPhotos.length} photo{linkedMaskPhotos.length > 1 ? 's' : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {onEditClipPhoto && (
+                <button
+                  type="button"
+                  onClick={() => onEditClipPhoto(linkedMaskPhotos[0].id)}
+                  className="h-7 px-2 rounded-md bg-[#84CC16] hover:bg-[#95DD22] text-[#090B09] inline-flex items-center justify-center gap-1 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3" />
+                  Edit Photo
+                </button>
+              )}
+              {onReleaseClippingMask && (
+                <button
+                  type="button"
+                  onClick={() => onReleaseClippingMask(linkedMaskPhotos[0].id)}
+                  className="h-7 px-2 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5] text-[#CBD5C8] inline-flex items-center justify-center gap-1 text-[10.5px] font-medium cursor-pointer"
+                >
+                  <Unlink2 className="w-3 h-3" />
+                  Unclip
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {onOpenFilterGallery && (
           <button
             type="button"
@@ -3076,15 +3150,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             active={Math.abs(curveAngle) >= 2}
             summary={curveAngle > 0 ? `+${curveAngle}°` : `${curveAngle}°`}
           >
-            <input
-              type="range"
-              min={-360}
-              max={360}
-              step={5}
-              value={curveAngle}
-              onChange={(e) => onUpdateLayerLive(layer.id, { curveAngle: Number(e.target.value) })}
-              className="studio-range"
-            />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                <span>Bend Angle</span>
+                <span className="font-mono tabular-nums text-[#CBD5C8]">
+                  {curveAngle > 0 ? `+${curveAngle}°` : `${curveAngle}°`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={-360}
+                max={360}
+                step={5}
+                value={curveAngle}
+                onChange={(e) => onUpdateLayerLive(layer.id, { curveAngle: Number(e.target.value) })}
+                className="studio-range"
+              />
+            </div>
             <div className="grid grid-cols-5 gap-1">
               {CURVE_PRESETS.map((preset) => {
                 const isActive = Math.abs(curveAngle - preset.angle) < 3;
@@ -3104,8 +3186,96 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 );
               })}
             </div>
+            {Math.abs(curveAngle) >= 2 && (
+              <div className="space-y-2.5 pt-2 border-t border-[#242C24]">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                    <span>Arc Radius</span>
+                    <div className="inline-flex items-center gap-1.5">
+                      <span className="font-mono tabular-nums text-[#CBD5C8]">
+                        {layer.curveRadius && layer.curveRadius > 10
+                          ? `${Math.round(layer.curveRadius)}px`
+                          : 'Auto'}
+                      </span>
+                      {layer.curveRadius && layer.curveRadius > 10 && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateLayer(layer.id, { curveRadius: undefined })}
+                          className="text-[9.5px] text-[#A3E635] hover:underline cursor-pointer"
+                        >
+                          Auto
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={Math.max(24, Math.round(layer.fontSize * 0.9))}
+                    max={900}
+                    step={2}
+                    value={
+                      layer.curveRadius && layer.curveRadius > 10
+                        ? Math.round(layer.curveRadius)
+                        : Math.max(40, Math.round(layer.width / 2))
+                    }
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, { curveRadius: Number(e.target.value) })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                    <span>Arc Offset</span>
+                    <span className="font-mono tabular-nums text-[#CBD5C8]">
+                      {(layer.curveOffset ?? 0) > 0
+                        ? `+${layer.curveOffset ?? 0}%`
+                        : `${layer.curveOffset ?? 0}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    step={1}
+                    value={layer.curveOffset ?? 0}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, { curveOffset: Number(e.target.value) })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateLayer(layer.id, { curveFlip: !layer.curveFlip })}
+                    className={`h-7 rounded-md border text-[10.5px] font-medium transition-colors cursor-pointer ${
+                      layer.curveFlip
+                        ? 'border-[#84CC16] bg-[#84CC16]/15 text-[#A3E635]'
+                        : 'border-[#242C24] bg-[#090B09] text-[#CBD5C8] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    {layer.curveFlip ? 'Side: Inner' : 'Side: Outer'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateLayer(layer.id, {
+                        curveAngle: 0,
+                        curveRadius: undefined,
+                        curveOffset: 0,
+                        curveFlip: false,
+                      })
+                    }
+                    className="h-7 rounded-md border border-[#242C24] bg-[#090B09] text-[#98A695] hover:text-[#F3F6F1] text-[10.5px] font-medium transition-colors cursor-pointer"
+                  >
+                    Reset Curve
+                  </button>
+                </div>
+              </div>
+            )}
             <p className="text-[10px] text-[#637061] leading-snug">
-              Positive curves up, negative curves down, <span className="font-mono text-[#CBD5C8]">±360°</span> forms a full circle.
+              Drag the arc handles on canvas to adjust radius, offset, and flip side.
             </p>
           </InspectorAccordion>
 
@@ -3370,6 +3540,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const activePreset = layer.filterPreset ?? 'none';
     const imgGrain = normalizeGrainEffect(layer.grainEffect);
     const imgBlur = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
+    const imgFade = normalizeOpacityFade(layer.opacityFade);
+    const imgGradFilter = normalizeGradientFilter(layer.gradientFilter);
+    const imgFadeActive = isOpacityFadeActive(layer.opacityFade);
+    const imgGradFilterActive = isGradientFilterActive(layer.gradientFilter);
+    const imgFadeSummary = imgFadeActive
+      ? `${imgFade.mode === 'radial' ? 'Radial' : 'Linear'}${imgFade.invert ? ' · Inv' : ''}`
+      : 'Off';
+    const imgGradFilterSummary = imgGradFilterActive
+      ? `${Math.round(imgGradFilter.opacity * 100)}% · ${BLEND_MODES.find((m) => m.id === imgGradFilter.blendMode)?.label || 'Overlay'}`
+      : 'Off';
     const imgGrainSummary = imgGrain.enabled
       ? `${imgGrain.mode === 'halftone' ? 'Half' : imgGrain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(imgGrain.intensity)}%${imgGrain.duotoneEnabled ? ' · Duo' : ''}`
       : 'Off';
@@ -3501,6 +3681,77 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </div>
         )}
 
+        {/* Clipping Mask Panel (Photoshop / Illustrator style) */}
+        {(() => {
+          const activeMask = findClipMaskTarget(allLayers, layer);
+          const myIdx = allLayers.findIndex((l) => l.id === layer.id);
+          const maskBelow =
+            !activeMask && myIdx > 0
+              ? [...allLayers.slice(0, myIdx)].reverse().find((l) => isValidClipMaskTarget(l)) || null
+              : null;
+          if (!activeMask && !maskBelow) return null;
+          return (
+            <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-medium text-[#F3F6F1]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-[#A3E635]" />
+                  Clipping Mask
+                </span>
+                <span className="text-[10px] text-[#98A695] truncate max-w-[115px]">
+                  {activeMask ? activeMask.name || activeMask.type : 'None'}
+                </span>
+              </div>
+              {activeMask ? (
+                <div className="grid grid-cols-3 gap-1">
+                  {onFitPhotoToMask && (
+                    <button
+                      type="button"
+                      onClick={() => onFitPhotoToMask(layer.id)}
+                      className="h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/40 text-[10px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1 cursor-pointer"
+                      title="Scale and center photo to cover mask"
+                    >
+                      <Maximize className="w-3 h-3" />
+                      Fit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSelectLayer?.(activeMask.id)}
+                    className="h-7 rounded-md bg-[#131713] hover:bg-[#1E251E] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    title="Select mask shape or text to edit"
+                  >
+                    Mask
+                  </button>
+                  {onReleaseClippingMask && (
+                    <button
+                      type="button"
+                      onClick={() => onReleaseClippingMask(layer.id)}
+                      className="h-7 rounded-md bg-[#131713] hover:bg-[#2A1619] border border-[#242C24] text-[10px] font-medium text-[#CBD5C8] hover:text-[#FCA5A5] inline-flex items-center justify-center gap-1 cursor-pointer"
+                      title="Release clipping mask (Ctrl+Alt+G)"
+                    >
+                      <Unlink2 className="w-3 h-3" />
+                      Unclip
+                    </button>
+                  )}
+                </div>
+              ) : (
+                maskBelow &&
+                onCreateClippingMask && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateClippingMask(layer.id, maskBelow.id)}
+                    className="w-full h-7 px-2 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10.5px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    title="Clip this photo inside the shape or text layer directly below (Ctrl+Alt+G)"
+                  >
+                    <Link2 className="w-3 h-3" />
+                    <span className="truncate">Clip to {maskBelow.name || maskBelow.type}</span>
+                  </button>
+                )
+              )}
+            </div>
+          );
+        })()}
+
         <InspectorAccordion
           title="Frame & Crop"
           icon={<Frame className="w-3.5 h-3.5" />}
@@ -3523,7 +3774,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 type="button"
                 onClick={() => onSetImageAsBackground(layer.id)}
                 className="col-span-2 h-8 rounded-lg bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/40 text-[11px] font-medium text-[#A3E635] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                title="Cover full canvas, move to bottom layer, and lock as background"
+                title="Move to bottom as canvas background (stays unlocked so you can reposition and resize)"
               >
                 <Wallpaper className="w-3.5 h-3.5" />
                 Set as Background
@@ -3837,6 +4088,380 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </InspectorAccordion>
 
         <InspectorAccordion
+          title="Opacity Fade"
+          icon={<Contrast className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgOpacityFade)}
+          onToggle={() => toggleSection('imgOpacityFade')}
+          active={imgFadeActive}
+          summary={imgFadeSummary}
+          trailingAction={
+            <input
+              type="checkbox"
+              checked={imgFade.enabled}
+              onChange={(e) => {
+                const on = e.target.checked;
+                onUpdateLayer(layer.id, {
+                  opacityFade: { ...imgFade, enabled: on },
+                });
+                if (on) {
+                  setSectionOpen('imgOpacityFade', true);
+                } else if (editingFadeLayerId === layer.id) {
+                  onEditFadeChange?.(null);
+                }
+              }}
+              className="accent-[#84CC16] cursor-pointer"
+              aria-label="Toggle photo Opacity Fade"
+            />
+          }
+        >
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['linear', 'radial'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() =>
+                    onUpdateLayer(layer.id, {
+                      opacityFade: {
+                        ...imgFade,
+                        enabled: true,
+                        mode: m,
+                        ...(m === 'radial'
+                          ? { startX: 0.5, startY: 0.5, endX: 0.5, endY: 0.04 }
+                          : { startX: 0.5, startY: 0.35, endX: 0.5, endY: 1 }),
+                      },
+                    })
+                  }
+                  className={`h-7 rounded-md border text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                    imgFade.mode === m
+                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-5 gap-1">
+              {OPACITY_FADE_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateLayer(layer.id, {
+                      opacityFade: { ...imgFade, ...p.patch, enabled: true },
+                    })
+                  }
+                  className="h-6 rounded bg-[#090B09] border border-[#242C24] hover:border-[#84CC16]/60 text-[9.5px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] cursor-pointer"
+                  title={`${p.label} fade`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                <span>Softness</span>
+                <span className="font-mono tabular-nums">{Math.round(imgFade.softness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={1}
+                step={0.01}
+                value={imgFade.softness}
+                onChange={(e) =>
+                  onUpdateLayerLive(layer.id, {
+                    opacityFade: {
+                      ...imgFade,
+                      enabled: true,
+                      softness: Number(e.target.value),
+                    },
+                  })
+                }
+                onMouseUp={() =>
+                  onUpdateLayer(layer.id, { opacityFade: { ...imgFade, enabled: true } })
+                }
+                className="studio-range"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {onEditFadeChange && (
+                <button
+                  type="button"
+                  disabled={layer.locked}
+                  onClick={() => {
+                    if (!imgFade.enabled) {
+                      onUpdateLayer(layer.id, {
+                        opacityFade: { ...DEFAULT_OPACITY_FADE, ...imgFade, enabled: true },
+                      });
+                    }
+                    onEditFadeChange(editingFadeLayerId === layer.id ? null : layer.id);
+                  }}
+                  className={`flex-1 h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer disabled:opacity-40 ${
+                    editingFadeLayerId === layer.id
+                      ? 'bg-[#84CC16] border-[#84CC16] text-[#090B09]'
+                      : 'bg-[#1A1F1A] border-[#242C24] hover:border-[#84CC16]/60 text-[#F3F6F1]'
+                  }`}
+                >
+                  {editingFadeLayerId === layer.id ? 'Done Handles' : 'Edit Handles'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLayer(layer.id, {
+                    opacityFade: { ...imgFade, enabled: true, invert: !imgFade.invert },
+                  })
+                }
+                className={`h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer ${
+                  imgFade.invert
+                    ? 'bg-[#84CC16]/15 border-[#84CC16]/60 text-[#A3E635]'
+                    : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                }`}
+              >
+                Invert
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateLayer(layer.id, { opacityFade: { ...DEFAULT_OPACITY_FADE } });
+                  if (editingFadeLayerId === layer.id) onEditFadeChange?.(null);
+                }}
+                className="h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#313B31] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+                title="Reset opacity fade"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </InspectorAccordion>
+
+        <InspectorAccordion
+          title="Gradient Filter"
+          icon={<Sparkles className="w-3.5 h-3.5" />}
+          open={Boolean(openSections.imgGradFilter)}
+          onToggle={() => toggleSection('imgGradFilter')}
+          active={imgGradFilterActive}
+          summary={imgGradFilterSummary}
+          trailingAction={
+            <input
+              type="checkbox"
+              checked={imgGradFilter.enabled}
+              onChange={(e) => {
+                const on = e.target.checked;
+                onUpdateLayer(layer.id, {
+                  gradientFilter: { ...imgGradFilter, enabled: on },
+                });
+                if (on) setSectionOpen('imgGradFilter', true);
+              }}
+              className="accent-[#84CC16] cursor-pointer"
+              aria-label="Toggle photo Gradient Filter"
+            />
+          }
+        >
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-3 gap-1.5">
+              {GRADIENT_FILTER_PRESETS.map((preset) => {
+                const isSelected = imgGradFilter.enabled && imgGradFilter.presetId === preset.id;
+                const bgCss =
+                  preset.mode === 'radial'
+                    ? `radial-gradient(circle, ${preset.from}, ${preset.to})`
+                    : `linear-gradient(${preset.angle}deg, ${preset.from}, ${preset.to})`;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateLayer(layer.id, {
+                        gradientFilter: {
+                          enabled: true,
+                          presetId: preset.id,
+                          mode: preset.mode,
+                          from: preset.from,
+                          to: preset.to,
+                          angle: preset.angle,
+                          opacity: preset.opacity,
+                          blendMode: preset.blendMode,
+                        },
+                      })
+                    }
+                    className={`rounded-md p-1 border transition-colors cursor-pointer text-left ${
+                      isSelected
+                        ? 'border-[#84CC16] bg-[#84CC16]/10'
+                        : 'border-[#242C24] bg-[#090B09] hover:border-[#313B31]'
+                    }`}
+                  >
+                    <div
+                      className="h-5 w-full rounded-[4px] mb-1 border border-white/10"
+                      style={{ background: bgCss }}
+                    />
+                    <div className="text-[9.5px] font-medium text-[#CBD5C8] truncate">
+                      {preset.label}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['linear', 'radial'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() =>
+                    onUpdateLayer(layer.id, {
+                      gradientFilter: { ...imgGradFilter, enabled: true, presetId: undefined, mode: m },
+                    })
+                  }
+                  className={`h-6.5 rounded-md border text-[10.5px] font-medium capitalize cursor-pointer ${
+                    imgGradFilter.mode === m
+                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex items-center justify-between gap-1.5 px-2 h-7 rounded-md bg-[#090B09] border border-[#242C24] text-[10px] text-[#98A695]">
+                <span>Color A</span>
+                <input
+                  type="color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(imgGradFilter.from) ? imgGradFilter.from : '#000000'}
+                  onChange={(e) =>
+                    onUpdateLayer(layer.id, {
+                      gradientFilter: {
+                        ...imgGradFilter,
+                        enabled: true,
+                        presetId: undefined,
+                        from: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-1.5 px-2 h-7 rounded-md bg-[#090B09] border border-[#242C24] text-[10px] text-[#98A695]">
+                <span>Color B</span>
+                <input
+                  type="color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(imgGradFilter.to) ? imgGradFilter.to : '#090B09'}
+                  onChange={(e) =>
+                    onUpdateLayer(layer.id, {
+                      gradientFilter: {
+                        ...imgGradFilter,
+                        enabled: true,
+                        presetId: undefined,
+                        to: e.target.value,
+                      },
+                    })
+                  }
+                  className="w-4 h-4 rounded cursor-pointer border-0 bg-transparent p-0"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-[#637061]">Blend Mode</span>
+              <select
+                value={imgGradFilter.blendMode}
+                onChange={(e) =>
+                  onUpdateLayer(layer.id, {
+                    gradientFilter: {
+                      ...imgGradFilter,
+                      enabled: true,
+                      blendMode: e.target.value as BlendMode,
+                    },
+                  })
+                }
+                aria-label="Gradient filter blend mode"
+                className="h-6.5 px-2 rounded-md bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] text-[10.5px] text-[#F3F6F1] outline-none cursor-pointer"
+              >
+                {BLEND_MODES.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-[#131713]">
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {imgGradFilter.mode === 'linear' && (
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Angle</span>
+                  <span className="font-mono tabular-nums">{Math.round(imgGradFilter.angle)}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  step={1}
+                  value={imgGradFilter.angle}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, {
+                      gradientFilter: {
+                        ...imgGradFilter,
+                        enabled: true,
+                        angle: Number(e.target.value),
+                      },
+                    })
+                  }
+                  onMouseUp={() =>
+                    onUpdateLayer(layer.id, { gradientFilter: { ...imgGradFilter, enabled: true } })
+                  }
+                  className="studio-range"
+                />
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Intensity</span>
+                  <span className="font-mono tabular-nums">{Math.round(imgGradFilter.opacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={imgGradFilter.opacity}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, {
+                      gradientFilter: {
+                        ...imgGradFilter,
+                        enabled: true,
+                        opacity: Number(e.target.value),
+                      },
+                    })
+                  }
+                  onMouseUp={() =>
+                    onUpdateLayer(layer.id, { gradientFilter: { ...imgGradFilter, enabled: true } })
+                  }
+                  className="studio-range"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLayer(layer.id, { gradientFilter: { ...DEFAULT_GRADIENT_FILTER } })
+                }
+                className="h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#313B31] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+                title="Reset gradient filter"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </InspectorAccordion>
+
+        <InspectorAccordion
           title="Grain & Halftone"
           icon={<Grid3X3 className="w-3.5 h-3.5" />}
           open={Boolean(openSections.imgGrain)}
@@ -3922,9 +4547,47 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const shGrainSummary = shGrain.enabled
       ? `${shGrain.mode === 'halftone' ? 'Half' : shGrain.mode === 'soft' ? 'Soft' : 'Grain'} ${Math.round(shGrain.intensity)}%${shGrain.duotoneEnabled ? ' · Duo' : ''}`
       : 'Off';
+    const linkedMaskPhotos = allLayers.filter(
+      (l): l is ImageLayer => l.type === 'image' && l.clipMaskId === layer.id
+    );
 
     return (
       <div className="space-y-1.5">
+        {linkedMaskPhotos.length > 0 && (
+          <div className="rounded-lg bg-[#84CC16]/10 border border-[#84CC16]/35 p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#A3E635]">
+                <Link2 className="w-3.5 h-3.5" />
+                Mask Base
+              </span>
+              <span className="text-[10px] font-mono tabular-nums text-[#CBD5C8]">
+                {linkedMaskPhotos.length} photo{linkedMaskPhotos.length > 1 ? 's' : ''}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {onEditClipPhoto && (
+                <button
+                  type="button"
+                  onClick={() => onEditClipPhoto(linkedMaskPhotos[0].id)}
+                  className="h-7 px-2 rounded-md bg-[#84CC16] hover:bg-[#95DD22] text-[#090B09] inline-flex items-center justify-center gap-1 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  <ImageIcon className="w-3 h-3" />
+                  Edit Photo
+                </button>
+              )}
+              {onReleaseClippingMask && (
+                <button
+                  type="button"
+                  onClick={() => onReleaseClippingMask(linkedMaskPhotos[0].id)}
+                  className="h-7 px-2 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5] text-[#CBD5C8] inline-flex items-center justify-center gap-1 text-[10.5px] font-medium cursor-pointer"
+                >
+                  <Unlink2 className="w-3 h-3" />
+                  Unclip
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {layer.type === 'path' && (
           <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -3997,6 +4660,112 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
         )}
+        {(layer.type === 'star' || layer.type === 'badge') && (() => {
+          const shapeType = layer.type === 'badge' ? 'badge' : 'star';
+          const specs = getRadialShapeSpecs(shapeType);
+          const cfg = resolveRadialShapeConfig(layer);
+          const maxCornerR = getMaxRadialCornerRadius(cfg);
+          const shownCornerR = Math.min(cfg.cornerRadius, maxCornerR);
+          const step = maxCornerR >= 10 ? 1 : 0.1;
+          const displayCornerR =
+            maxCornerR >= 10 ? Math.round(shownCornerR) : Number(shownCornerR.toFixed(1));
+          return (
+            <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2.5 space-y-2.5">
+              <div className="flex items-center justify-between text-[11px] font-medium text-[#F3F6F1]">
+                <span>{shapeType === 'badge' ? 'Badge Shape' : 'Star Shape'}</span>
+                <span className="font-mono tabular-nums text-[10px] text-[#A3E635]">
+                  {cfg.points} pts · {Math.round(cfg.innerRatio * 100)}%
+                  {displayCornerR > 0 ? ` · R ${displayCornerR}px` : ''}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                  <span>Points</span>
+                  <span className="font-mono tabular-nums text-[#CBD5C8]">{cfg.points}</span>
+                </div>
+                <input
+                  type="range"
+                  min={specs.minPoints}
+                  max={specs.maxPoints}
+                  step={1}
+                  value={cfg.points}
+                  onChange={(e) => onUpdateLayerLive(layer.id, { starPoints: Number(e.target.value) })}
+                  className="studio-range"
+                />
+                <div className="grid grid-cols-5 gap-1 pt-0.5">
+                  {specs.presets.map((pts) => {
+                    const active = cfg.points === pts;
+                    return (
+                      <button
+                        key={pts}
+                        type="button"
+                        onClick={() => onUpdateLayer(layer.id, { starPoints: pts })}
+                        className={`h-6 rounded text-[10px] font-mono tabular-nums cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                            : 'bg-[#131713] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                        }`}
+                      >
+                        {pts}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                  <span>Inner Radius</span>
+                  <span className="font-mono tabular-nums text-[#CBD5C8]">
+                    {Math.round(cfg.innerRatio * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={Math.round(specs.minInnerRatio * 100)}
+                  max={Math.round(specs.maxInnerRatio * 100)}
+                  step={1}
+                  value={Math.round(cfg.innerRatio * 100)}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, { starInnerRatio: Number(e.target.value) / 100 })
+                  }
+                  className="studio-range"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                  <span>Corner Radius</span>
+                  <div className="flex items-center gap-1.5">
+                    {cfg.cornerRadius > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateLayer(layer.id, { cornerRadius: 0 })}
+                        title="Reset corner radius to sharp"
+                        className="text-[10px] text-[#A3E635] hover:underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <span className="font-mono tabular-nums text-[#CBD5C8]">
+                      {displayCornerR}px
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(step, maxCornerR)}
+                  step={step}
+                  value={shownCornerR}
+                  disabled={maxCornerR < 0.2}
+                  onChange={(e) =>
+                    onUpdateLayerLive(layer.id, { cornerRadius: Number(e.target.value) })
+                  }
+                  className="studio-range disabled:opacity-40"
+                />
+              </div>
+            </div>
+          );
+        })()}
         {canConvertShapeToPath(layer.type) && !layer.locked && onConvertShapeToPath && (
           <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#CBD5C8]">
@@ -4646,6 +5415,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       onDeleteLayer={onDeleteLayerById}
                       onGroupSelected={onGroupSelected}
                       onUngroupSelected={onUngroupSelected}
+                      onReleaseClippingMask={onReleaseClippingMask}
                     />
                   </div>
                 </div>
