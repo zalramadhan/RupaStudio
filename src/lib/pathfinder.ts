@@ -5,6 +5,7 @@ import {
   denormalizePathNodes,
   getSegmentControlPoints,
   hasHandle,
+  hasNormHandle,
   sampleCubicBezier,
   shapeToVectorPath,
   simplifyVectorPath,
@@ -69,10 +70,10 @@ function layerToMultiPolygon(layer: ShapeLayer): MultiPolygon {
   const denormSubPath = (nodes: VectorPathNode[]): AbsPathNode[] =>
     nodes.map((n) => {
       const [px, py] = rotateVec(n.x * w, n.y * h, cos, sin);
-      const inVec = hasHandle(n.inX, n.inY)
+      const inVec = hasNormHandle(n.inX, n.inY)
         ? rotateVec((n.inX ?? 0) * w, (n.inY ?? 0) * h, cos, sin)
         : undefined;
-      const outVec = hasHandle(n.outX, n.outY)
+      const outVec = hasNormHandle(n.outX, n.outY)
         ? rotateVec((n.outX ?? 0) * w, (n.outY ?? 0) * h, cos, sin)
         : undefined;
       return {

@@ -1721,8 +1721,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   // Compact dropdown/accordion state so the right inspector stays scannable with minimal scrolling
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     typography: true,
-    color: false,
-    outline: false,
     effect3d: false,
     grain: false,
     blur: false,
@@ -2441,7 +2439,19 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             icon={<Type className="w-3.5 h-3.5" />}
             open={Boolean(openSections.typography)}
             onToggle={() => toggleSection('typography')}
-            summary={`${Math.round(layer.fontSize)}px`}
+            summary={
+              <>
+                <span
+                  className="w-2.5 h-2.5 rounded-sm border border-white/25 inline-block shrink-0"
+                  style={{
+                    background: layer.fillGradient?.enabled
+                      ? `linear-gradient(${layer.fillGradient.angle}deg, ${layer.fillGradient.from}, ${layer.fillGradient.to})`
+                      : layer.fill,
+                  }}
+                />
+                {Math.round(layer.fontSize)}px{layer.strokeWidth > 0 ? ` · ${layer.strokeWidth}px` : ''}
+              </>
+            }
           >
             <div className="flex items-center justify-between">
               <span className="text-[10px] text-[#637061]">Google Fonts</span>
@@ -2633,103 +2643,91 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 />
               </div>
             </div>
-          </InspectorAccordion>
 
-          {/* Color & Gradient Dropdown */}
-          <InspectorAccordion
-            title="Color & Gradient"
-            icon={<PaintBucket className="w-3.5 h-3.5" />}
-            open={Boolean(openSections.color)}
-            onToggle={() => toggleSection('color')}
-            summary={
-              <>
-                <span
-                  className="w-2.5 h-2.5 rounded-sm border border-white/25 inline-block shrink-0"
-                  style={{
-                    background: layer.fillGradient?.enabled
-                      ? `linear-gradient(${layer.fillGradient.angle}deg, ${layer.fillGradient.from}, ${layer.fillGradient.to})`
-                      : layer.fill,
-                  }}
-                />
-                {layer.fillGradient?.enabled ? 'Grad' : layer.fill.slice(0, 7).toUpperCase()}
-              </>
-            }
-          >
-            <GradientFillEditor
-              solidLabel="Text Color"
-              solidValue={layer.fill}
-              gradient={layer.fillGradient}
-              brandColors={brandKit.colors}
-              onSaveSwatch={onSaveCustomSwatch}
-              onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
-              onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
-            />
-          </InspectorAccordion>
-
-          {/* Text Outline Dropdown */}
-          <InspectorAccordion
-            title="Text Outline"
-            icon={<Square className="w-3.5 h-3.5" />}
-            open={Boolean(openSections.outline)}
-            onToggle={() => toggleSection('outline')}
-            active={layer.strokeWidth > 0}
-            summary={layer.strokeWidth > 0 ? `${layer.strokeWidth}px` : 'Off'}
-            trailingAction={
-              <input
-                type="checkbox"
-                checked={layer.strokeWidth > 0}
-                onChange={(e) => {
-                  const on = e.target.checked;
-                  onUpdateLayer(layer.id, {
-                    strokeWidth: on ? 4 : 0,
-                    stroke: layer.stroke || '#000000',
-                  });
-                  if (on) setSectionOpen('outline', true);
-                }}
-                className="accent-[#84CC16] cursor-pointer"
-                aria-label="Toggle text outline"
+            {/* Color & Gradient (merged into Typography) */}
+            <div className="pt-2.5 mt-2 border-t border-[#1E251E] space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-[#CBD5C8]">
+                  <PaintBucket className="w-3 h-3 text-[#A3E635]" />
+                  Color &amp; Gradient
+                </span>
+                <span className="text-[10px] font-mono tabular-nums text-[#7D8C7B]">
+                  {layer.fillGradient?.enabled ? 'Grad' : layer.fill.slice(0, 7).toUpperCase()}
+                </span>
+              </div>
+              <GradientFillEditor
+                solidLabel="Text Color"
+                solidValue={layer.fill}
+                gradient={layer.fillGradient}
+                brandColors={brandKit.colors}
+                onSaveSwatch={onSaveCustomSwatch}
+                onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
+                onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
               />
-            }
-          >
-            {layer.strokeWidth > 0 ? (
-              <div className="space-y-2">
-                <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                  <span className="text-[11px] text-[#98A695]">Outline Color</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-mono text-[#7D8C7B] uppercase">
-                      {layer.stroke.slice(0, 7)}
-                    </span>
-                    <input
-                      type="color"
-                      value={layer.stroke.startsWith('#') ? layer.stroke : '#000000'}
-                      onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
-                      className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                    />
-                  </div>
-                </label>
-                <div>
-                  <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                    <span>Outline Thickness</span>
-                    <span className="font-mono tabular-nums">{layer.strokeWidth}px</span>
-                  </div>
+            </div>
+
+            {/* Text Outline (merged into Typography) */}
+            <div className="pt-2.5 mt-2 border-t border-[#1E251E] space-y-2">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-[#CBD5C8]">
+                  <Square className="w-3 h-3 text-[#A3E635]" />
+                  Text Outline
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-mono tabular-nums text-[#7D8C7B]">
+                    {layer.strokeWidth > 0 ? `${layer.strokeWidth}px` : 'Off'}
+                  </span>
                   <input
-                    type="range"
-                    min={1}
-                    max={24}
-                    step={0.5}
-                    value={layer.strokeWidth}
-                    onChange={(e) =>
-                      onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
-                    }
-                    className="studio-range"
+                    type="checkbox"
+                    checked={layer.strokeWidth > 0}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      onUpdateLayer(layer.id, {
+                        strokeWidth: on ? 4 : 0,
+                        stroke: layer.stroke || '#000000',
+                      });
+                    }}
+                    className="accent-[#84CC16] cursor-pointer"
+                    aria-label="Toggle text outline"
                   />
                 </div>
-              </div>
-            ) : (
-              <p className="text-[10px] text-[#637061]">
-                Toggle the checkbox above to add a crisp stroke around the letters.
-              </p>
-            )}
+              </label>
+              {layer.strokeWidth > 0 && (
+                <div className="space-y-2">
+                  <label className="flex items-center justify-between h-8 px-2.5 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
+                    <span className="text-[11px] text-[#98A695]">Outline Color</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-mono text-[#7D8C7B] uppercase">
+                        {layer.stroke.slice(0, 7)}
+                      </span>
+                      <input
+                        type="color"
+                        value={layer.stroke.startsWith('#') ? layer.stroke : '#000000'}
+                        onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
+                        className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
+                      />
+                    </div>
+                  </label>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                      <span>Outline Thickness</span>
+                      <span className="font-mono tabular-nums">{layer.strokeWidth}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={24}
+                      step={0.5}
+                      value={layer.strokeWidth}
+                      onChange={(e) =>
+                        onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
+                      }
+                      className="studio-range"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </InspectorAccordion>
 
           {/* 3D & Outline Effects Dropdown */}

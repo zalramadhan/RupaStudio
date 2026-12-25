@@ -26,8 +26,14 @@ interface Point {
   y: number;
 }
 
+/** True when a pixel-space Bezier handle vector has non-trivial length (> 0.5px). */
 export function hasHandle(x?: number, y?: number): boolean {
   return Math.hypot(x ?? 0, y ?? 0) > 0.5;
+}
+
+/** True when a normalized [0..1] Bezier handle vector has non-trivial length (> 0.0001). */
+export function hasNormHandle(x?: number, y?: number): boolean {
+  return Math.hypot(x ?? 0, y ?? 0) > 1e-4;
 }
 
 export function sampleCubicBezier(
@@ -209,10 +215,10 @@ export function denormalizePathNodes(layer: ShapeLayer): AbsPathNode[] {
 
   return nodes.map((n) => {
     const pos = rotateVec(n.x * w, n.y * h);
-    const inVec = hasHandle(n.inX, n.inY)
+    const inVec = hasNormHandle(n.inX, n.inY)
       ? rotateVec((n.inX ?? 0) * w, (n.inY ?? 0) * h)
       : undefined;
-    const outVec = hasHandle(n.outX, n.outY)
+    const outVec = hasNormHandle(n.outX, n.outY)
       ? rotateVec((n.outX ?? 0) * w, (n.outY ?? 0) * h)
       : undefined;
     return {
@@ -255,7 +261,7 @@ export function traceVectorPathOnContext(
   for (let i = 0; i < segCount; i++) {
     const a = nodes[i];
     const b = nodes[closed ? (i + 1) % nodes.length : i + 1];
-    const curved = hasHandle(a.outX, a.outY) || hasHandle(b.inX, b.inY);
+    const curved = hasNormHandle(a.outX, a.outY) || hasNormHandle(b.inX, b.inY);
     if (curved) {
       ctx.bezierCurveTo(
         (a.x + (a.outX ?? 0)) * w,
@@ -314,7 +320,7 @@ export function traceSubPathsOnContext(
     for (let i = 0; i < segCount; i++) {
       const a = nodes[i];
       const b = nodes[sp.closed ? (i + 1) % nodes.length : i + 1];
-      const curved = hasHandle(a.outX, a.outY) || hasHandle(b.inX, b.inY);
+      const curved = hasNormHandle(a.outX, a.outY) || hasNormHandle(b.inX, b.inY);
       if (curved) {
         ctx.bezierCurveTo(
           (a.x + (a.outX ?? 0)) * w,
@@ -526,10 +532,164 @@ export function shapeToVectorPath(layer: {
     pushCorner(w - rTR, 0, w, rTR, rTR * KAPPA, 0, 0, -rTR * KAPPA, rTR);
     pushCorner(w, h - rBR, w - rBR, h, 0, rBR * KAPPA, rBR * KAPPA, 0, rBR);
     pushCorner(rBL, h, 0, h - rBL, -rBL * KAPPA, 0, 0, rBL * KAPPA, rBL);
-    return { pathClosed: true, pathNodes: nodes };
+    // Merge coincident adjacent anchors when corner radii meet (e.g., pill or full-round square)
+    const deduped: VectorPathNode[] = [];
+    for (const nd of nodes) {
+      const prev = deduped[deduped.length - 1];
+      if (prev && Math.hypot((nd.x - prev.x) * w, (nd.y - prev.y) * h) < 0.35) {
+        if (hasNormHandle(nd.outX, nd.outY)) {
+          prev.outX = nd.outX;
+          prev.outY = nd.outY;
+        }
+        if (!hasNormHandle(prev.inX, prev.inY) && hasNormHandle(nd.inX, nd.inY)) {
+          prev.inX = nd.inX;
+          prev.inY = nd.inY;
+        }
+        prev.smooth = hasNormHandle(prev.inX, prev.inY) && hasNormHandle(prev.outX, prev.outY);
+      } else {
+        deduped.push({ ...nd });
+      }
+    }
+    if (deduped.length >= 2) {
+      const first = deduped[0];
+      const last = deduped[deduped.length - 1];
+      if (Math.hypot((first.x - last.x) * w, (first.y - last.y) * h) < 0.35) {
+        if (hasNormHandle(last.inX, last.inY) && !hasNormHandle(first.inX, first.inY)) {
+          first.inX = last.inX;
+          first.inY = last.inY;
+        }
+        first.smooth = hasNormHandle(first.inX, first.inY) && hasNormHandle(first.outX, first.outY);
+        deduped.pop();
+      }
+    }
+    return { pathClosed: true, pathNodes: deduped };
   }
 
   return null;
+}
+
+/**
+ * Computes the exact top-left-pivot Transform Tool Box and tightly re-normalized Bezier nodes
+ * when converting any shape (rect, circle/ellipse, star, badge, arrow) to a vector path.
+ * Properly converts Circle's center-pivot rotation to Path's top-left-pivot rotation so the
+ * silhouette never shifts by even 1px.
+ */
+export function computeExactConvertedPathBox(
+  layer: {
+    type: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rotation?: number;
+  },
+  converted: { pathNodes: VectorPathNode[]; pathClosed: boolean }
+): NormalizedPathResult {
+  const w = Math.max(1, layer.width);
+  const h = Math.max(1, layer.height);
+  const rot = layer.rotation || 0;
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  // Circle uses center pivot in Konva; all other shapes and Path use top-left pivot
+  let baseX = layer.x;
+  let baseY = layer.y;
+  if (layer.type === 'circle' && Math.abs(rot) > 0.001) {
+    const cx = layer.x + w / 2;
+    const cy = layer.y + h / 2;
+    baseX = cx + (-w / 2) * cos - (-h / 2) * sin;
+    baseY = cy + (-w / 2) * sin + (-h / 2) * cos;
+  }
+
+  const localAbs: AbsPathNode[] = converted.pathNodes.map((n) => ({
+    x: n.x * w,
+    y: n.y * h,
+    ...(hasNormHandle(n.inX, n.inY) ? { inX: (n.inX ?? 0) * w, inY: (n.inY ?? 0) * h } : {}),
+    ...(hasNormHandle(n.outX, n.outY) ? { outX: (n.outX ?? 0) * w, outY: (n.outY ?? 0) * h } : {}),
+    ...(n.smooth ? { smooth: true } : {}),
+  }));
+
+  if (localAbs.length === 0) {
+    return {
+      x: Math.round(baseX * 10) / 10,
+      y: Math.round(baseY * 10) / 10,
+      width: Math.round(w * 10) / 10,
+      height: Math.round(h * 10) / 10,
+      rotation: rot,
+      pathNodes: [],
+      pathClosed: converted.pathClosed,
+    };
+  }
+
+  // Tight local bounding box across anchors and cubic curve extrema
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const include = (px: number, py: number) => {
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  };
+  for (const n of localAbs) include(n.x, n.y);
+  const segCount = converted.pathClosed ? localAbs.length : localAbs.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const seg = getSegmentControlPoints(localAbs, i, converted.pathClosed);
+    if (!seg) continue;
+    const nextIdx = converted.pathClosed ? (i + 1) % localAbs.length : i + 1;
+    const isLine =
+      !hasHandle(localAbs[i].outX, localAbs[i].outY) &&
+      !hasHandle(localAbs[nextIdx].inX, localAbs[nextIdx].inY);
+    if (isLine) continue;
+    for (let s = 1; s < 32; s++) {
+      const pt = sampleCubicBezier(seg.p0, seg.p1, seg.p2, seg.p3, s / 32);
+      include(pt.x, pt.y);
+    }
+  }
+
+  let boxX = minX;
+  let boxY = minY;
+  let boxW = maxX - minX;
+  let boxH = maxY - minY;
+  const minSize = 12;
+  if (boxW < minSize) {
+    const pad = (minSize - boxW) / 2;
+    boxX -= pad;
+    boxW = minSize;
+  }
+  if (boxH < minSize) {
+    const pad = (minSize - boxH) / 2;
+    boxY -= pad;
+    boxH = minSize;
+  }
+
+  const round4 = (v: number) => Math.round(v * 10000) / 10000;
+  const pathNodes: VectorPathNode[] = localAbs.map((n) => ({
+    x: round4((n.x - boxX) / boxW),
+    y: round4((n.y - boxY) / boxH),
+    ...(hasHandle(n.inX, n.inY)
+      ? { inX: round4((n.inX ?? 0) / boxW), inY: round4((n.inY ?? 0) / boxH) }
+      : {}),
+    ...(hasHandle(n.outX, n.outY)
+      ? { outX: round4((n.outX ?? 0) / boxW), outY: round4((n.outY ?? 0) / boxH) }
+      : {}),
+    ...(n.smooth ? { smooth: true } : {}),
+  }));
+
+  const finalX = baseX + boxX * cos - boxY * sin;
+  const finalY = baseY + boxX * sin + boxY * cos;
+
+  return {
+    x: Math.round(finalX * 10) / 10,
+    y: Math.round(finalY * 10) / 10,
+    width: Math.round(boxW * 10) / 10,
+    height: Math.round(boxH * 10) / 10,
+    rotation: Math.round(rot * 10) / 10,
+    pathNodes,
+    pathClosed: converted.pathClosed,
+  };
 }
 
 /**
@@ -657,32 +817,41 @@ export function roundSharpPathCorner(
 ): AbsPathNode[] {
   const info = computeCornerInfo(absNodes, closed, index);
   if (!info || radiusPx < 1) return absNodes;
-  const r = Math.min(info.maxRadius, Math.max(1, radiusPx));
+  const dot = Math.max(
+    -1,
+    Math.min(1, info.prevUnitX * info.nextUnitX + info.prevUnitY * info.nextUnitY)
+  );
+  const cornerInterior = Math.acos(dot);
+  const halfAngle = cornerInterior / 2;
+  const tanHalf = Math.tan(halfAngle);
+  const turnAngle = Math.max(0.01, Math.PI - cornerInterior);
+
+  const tanDist = Math.min(info.maxRadius, Math.max(1, radiusPx));
+  const arcRadius = Math.max(0.5, tanDist * tanHalf);
+  const handleDist = Math.min(tanDist, (4 / 3) * Math.tan(turnAngle / 4) * arcRadius);
   const curr = absNodes[index];
 
   const pStart: Point = {
-    x: curr.x + info.prevUnitX * r,
-    y: curr.y + info.prevUnitY * r,
+    x: curr.x + info.prevUnitX * tanDist,
+    y: curr.y + info.prevUnitY * tanDist,
   };
   const pEnd: Point = {
-    x: curr.x + info.nextUnitX * r,
-    y: curr.y + info.nextUnitY * r,
+    x: curr.x + info.nextUnitX * tanDist,
+    y: curr.y + info.nextUnitY * tanDist,
   };
 
-  // Approximate circular corner handle length using tangent angle
-  const k = KAPPA;
   const n1: AbsPathNode = {
     x: pStart.x,
     y: pStart.y,
-    outX: (curr.x - pStart.x) * k,
-    outY: (curr.y - pStart.y) * k,
+    outX: -info.prevUnitX * handleDist,
+    outY: -info.prevUnitY * handleDist,
     smooth: false,
   };
   const n2: AbsPathNode = {
     x: pEnd.x,
     y: pEnd.y,
-    inX: (curr.x - pEnd.x) * k,
-    inY: (curr.y - pEnd.y) * k,
+    inX: -info.nextUnitX * handleDist,
+    inY: -info.nextUnitY * handleDist,
     smooth: false,
   };
 

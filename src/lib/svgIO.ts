@@ -10,6 +10,7 @@ import type {
 import {
   getSegmentControlPoints,
   hasHandle,
+  hasNormHandle,
   sampleCubicBezier,
   shapeToVectorPath,
   type AbsPathNode,
@@ -572,8 +573,8 @@ export function parseSvgToLayers(
               nodes: converted.pathNodes.map((n) => ({
                 x: x + n.x * w,
                 y: y + n.y * h,
-                ...(hasHandle(n.inX, n.inY) ? { inX: (n.inX ?? 0) * w, inY: (n.inY ?? 0) * h } : {}),
-                ...(hasHandle(n.outX, n.outY) ? { outX: (n.outX ?? 0) * w, outY: (n.outY ?? 0) * h } : {}),
+                ...(hasNormHandle(n.inX, n.inY) ? { inX: (n.inX ?? 0) * w, inY: (n.inY ?? 0) * h } : {}),
+                ...(hasNormHandle(n.outX, n.outY) ? { outX: (n.outX ?? 0) * w, outY: (n.outY ?? 0) * h } : {}),
                 ...(n.smooth ? { smooth: true } : {}),
               })),
             },

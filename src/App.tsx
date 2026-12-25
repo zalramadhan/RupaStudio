@@ -112,6 +112,7 @@ import {
 } from './lib/layoutUtils';
 import {
   canConvertShapeToPath,
+  computeExactConvertedPathBox,
   denormalizePathNodes,
   normalizeCanvasPathNodes,
   shapeToVectorPath,
@@ -2794,6 +2795,7 @@ export default function App() {
       const shape = target as ShapeLayer;
       const converted = shapeToVectorPath(shape);
       if (!converted) return;
+      const exact = computeExactConvertedPathBox(shape, converted);
       pushUndo();
       setActiveLayers((prev) =>
         prev.map((l) =>
@@ -2802,10 +2804,19 @@ export default function App() {
                 ...l,
                 type: 'path',
                 name: l.name.endsWith('Path') ? l.name : `${l.name} Path`,
+                x: exact.x,
+                y: exact.y,
+                width: exact.width,
+                height: exact.height,
+                rotation: exact.rotation,
                 cornerRadius: 0,
                 cornerRadii: undefined,
-                pathNodes: converted.pathNodes,
-                pathClosed: converted.pathClosed,
+                starPoints: undefined,
+                starInnerRatio: undefined,
+                iconId: undefined,
+                pathSubPaths: undefined,
+                pathNodes: exact.pathNodes,
+                pathClosed: exact.pathClosed,
               } as ShapeLayer)
             : l
         )

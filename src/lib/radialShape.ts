@@ -303,25 +303,69 @@ export function radialShapeToVectorNodes(cfg: RadialShapeConfig): VectorPathNode
     );
     const cornerInterior = Math.acos(dot);
     const turnAngle = Math.max(0.01, Math.PI - cornerInterior);
-    const handleDist = (4 / 3) * Math.tan(turnAngle / 4) * c.arcRadius;
 
-    const outDx = len1 > 1e-4 ? ((c.curr.x - c.start.x) / len1) * handleDist : 0;
-    const outDy = len1 > 1e-4 ? ((c.curr.y - c.start.y) / len1) * handleDist : 0;
-    const inDx = len2 > 1e-4 ? ((c.curr.x - c.end.x) / len2) * handleDist : 0;
-    const inDy = len2 > 1e-4 ? ((c.curr.y - c.end.y) / len2) * handleDist : 0;
+    // Exact circle arc center & start/end angles so arcs > 95° split cleanly into 2 exact cubics
+    const t1x = len1 > 1e-4 ? (c.curr.x - c.start.x) / len1 : 0;
+    const t1y = len1 > 1e-4 ? (c.curr.y - c.start.y) / len1 : 0;
+    const t2x = len2 > 1e-4 ? (c.end.x - c.curr.x) / len2 : 0;
+    const t2y = len2 > 1e-4 ? (c.end.y - c.curr.y) / len2 : 0;
+    const cross = t1x * t2y - t1y * t2x;
+    const sgn = cross >= 0 ? 1 : -1;
 
-    nodes.push({
-      x: c.start.x / w,
-      y: c.start.y / h,
-      outX: outDx / w,
-      outY: outDy / h,
-    });
-    nodes.push({
-      x: c.end.x / w,
-      y: c.end.y / h,
-      inX: inDx / w,
-      inY: inDy / h,
-    });
+    if (turnAngle > (95 * Math.PI) / 180 && len1 > 1e-4 && len2 > 1e-4) {
+      // Arc center is at start + normal * arcRadius
+      const n1x = -sgn * t1y;
+      const n1y = sgn * t1x;
+      const cx = c.start.x + n1x * c.arcRadius;
+      const cy = c.start.y + n1y * c.arcRadius;
+      const a0 = Math.atan2(c.start.y - cy, c.start.x - cx);
+      const aMid = a0 + sgn * (turnAngle / 2);
+      const mx = cx + Math.cos(aMid) * c.arcRadius;
+      const my = cy + Math.sin(aMid) * c.arcRadius;
+      const tmX = -sgn * Math.sin(aMid);
+      const tmY = sgn * Math.cos(aMid);
+      const subHandle = (4 / 3) * Math.tan(turnAngle / 8) * c.arcRadius;
+
+      nodes.push({
+        x: c.start.x / w,
+        y: c.start.y / h,
+        outX: (t1x * subHandle) / w,
+        outY: (t1y * subHandle) / h,
+      });
+      nodes.push({
+        x: mx / w,
+        y: my / h,
+        inX: (-tmX * subHandle) / w,
+        inY: (-tmY * subHandle) / h,
+        outX: (tmX * subHandle) / w,
+        outY: (tmY * subHandle) / h,
+        smooth: true,
+      });
+      nodes.push({
+        x: c.end.x / w,
+        y: c.end.y / h,
+        inX: (-t2x * subHandle) / w,
+        inY: (-t2y * subHandle) / h,
+      });
+    } else {
+      const handleDist = (4 / 3) * Math.tan(turnAngle / 4) * c.arcRadius;
+      const outDx = t1x * handleDist;
+      const outDy = t1y * handleDist;
+      const inDx = -t2x * handleDist;
+      const inDy = -t2y * handleDist;
+      nodes.push({
+        x: c.start.x / w,
+        y: c.start.y / h,
+        outX: outDx / w,
+        outY: outDy / h,
+      });
+      nodes.push({
+        x: c.end.x / w,
+        y: c.end.y / h,
+        inX: inDx / w,
+        inY: inDy / h,
+      });
+    }
   }
   return nodes;
 }

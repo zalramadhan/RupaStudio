@@ -2105,11 +2105,6 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
 }) => {
   const ref = useRef<Konva.Node | null>(null);
 
-  useEffect(() => {
-    onRegisterNode(layer.id, ref.current);
-    return () => onRegisterNode(layer.id, null);
-  }, [layer.id, onRegisterNode]);
-
   const hasGradient = Boolean(layer.fillGradient?.enabled);
   const isNoFill = !hasGradient && (!layer.fill || layer.fill === 'transparent');
   const hollowHitStroke = isNoFill ? Math.max(14, layer.strokeWidth) : undefined;
@@ -2148,6 +2143,22 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
     () => (frostedResult ? null : renderShapeGrainCanvas(layer)),
     [layer, frostedResult]
   );
+
+  const hasFrosted = Boolean(frostedResult);
+  const hasGrain = Boolean(grainCanvasResult);
+  const hasCustomLineBranch =
+    layer.type === 'line' &&
+    Boolean(
+      (layer.strokeStyle && layer.strokeStyle !== 'solid') ||
+        (layer.lineStartCap && layer.lineStartCap !== 'none') ||
+        (layer.lineEndCap && layer.lineEndCap !== 'none')
+    );
+
+  // Re-register live Konva node whenever layer type or renderer branch swaps DOM/Konva primitives
+  useEffect(() => {
+    onRegisterNode(layer.id, ref.current);
+    return () => onRegisterNode(layer.id, null);
+  }, [layer.id, layer.type, hasFrosted, hasGrain, hasCustomLineBranch, onRegisterNode]);
 
   if (frostedResult) {
     return (
@@ -2340,6 +2351,8 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         {...fxProps}
         width={layer.width}
         height={layer.height}
+        scaleX={1}
+        scaleY={1}
         onDblClick={(e) => {
           e.cancelBubble = true;
           onDblClick?.();
@@ -3543,7 +3556,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       const prev = nodeMapRef.current.get(id);
       if (node) {
         nodeMapRef.current.set(id, node);
-        if (!prev) {
+        if (prev !== node) {
           setNodeRegistryTick((v) => v + 1);
         }
       } else {
@@ -3861,17 +3874,35 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       setEditingTextId(null);
     }, [editingLayer, editingDraft, onCommitLayerUpdate, onUpdateLayerLocal]);
 
-    const handleWheel = useCallback(
-      (e: React.WheelEvent<HTMLDivElement>) => {
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.08 : -0.08;
-          const next = Math.max(0.15, Math.min(2.5, Math.round((zoom + delta) * 100) / 100));
-          onZoomChange(next);
-        }
-      },
-      [zoom, onZoomChange]
-    );
+    zoomRef.current = zoom;
+
+    useEffect(() => {
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (Math.abs(e.deltaY) < 0.5 && Math.abs(e.deltaX) < 0.5) return;
+        const curZoom = zoomRef.current;
+        const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+        const next = Math.max(0.15, Math.min(2.5, Math.round(curZoom * factor * 100) / 100));
+        if (next === curZoom) return;
+        const ratio = next / Math.max(0.01, curZoom);
+        const rect = el.getBoundingClientRect();
+        const cursorX = e.clientX - rect.left;
+        const cursorY = e.clientY - rect.top;
+        const targetScrollLeft = (el.scrollLeft + cursorX) * ratio - cursorX;
+        const targetScrollTop = (el.scrollTop + cursorY) * ratio - cursorY;
+        onZoomChange(next);
+        requestAnimationFrame(() => {
+          el.scrollLeft = Math.max(0, targetScrollLeft);
+          el.scrollTop = Math.max(0, targetScrollTop);
+        });
+      };
+      el.addEventListener('wheel', onNativeWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onNativeWheel);
+    }, [onZoomChange]);
 
     // Smooth two-finger pinch-to-zoom & pan for mobile/tablet touchscreens
     useEffect(() => {
@@ -4193,7 +4224,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         <div
           ref={scrollContainerRef}
           onScroll={measureViewport}
-          onWheel={handleWheel}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {
               e.preventDefault();
