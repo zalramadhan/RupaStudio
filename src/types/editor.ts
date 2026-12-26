@@ -111,6 +111,8 @@ export interface BaseLayer {
   shadowOffsetX?: number;
   shadowOffsetY?: number;
   shadowOpacity?: number;
+  /** Non-destructive linear or radial opacity fade mask (gradient tool). */
+  opacityFade?: PhotoOpacityFadeConfig;
 }
 
 export interface TextLayer extends BaseLayer {
@@ -486,8 +488,6 @@ export interface ImageLayer extends BaseLayer {
   filterPreset?: PhotoFilterPresetId;
   filterGallery?: FilterGalleryConfig;
   cutoutMask?: CutoutMaskConfig;
-  /** Non-destructive linear or radial opacity fade mask (gradient tool). */
-  opacityFade?: PhotoOpacityFadeConfig;
   /** Non-destructive linear or radial color gradient overlay filter. */
   gradientFilter?: PhotoGradientFilterConfig;
   /** Optional ID of a shape or text layer used as a non-destructive clipping mask. */

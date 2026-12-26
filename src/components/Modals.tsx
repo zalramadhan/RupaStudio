@@ -7,7 +7,9 @@ export interface ExportOptions {
   quality: number;
   scale: 1 | 2 | 3;
   transparentBg: boolean;
-  scope: 'active' | 'all' | 'zip' | 'pdf';
+  scope: 'active' | 'selection' | 'all' | 'zip' | 'pdf';
+  selectionPadding?: number;
+  selectionMode?: 'combined' | 'separate';
 }
 
 interface ExportModalProps {
@@ -17,11 +19,20 @@ interface ExportModalProps {
   canvas: CanvasConfig;
   slideCount: number;
   activeSlideIndex: number;
+  selectedCount?: number;
+  initialScope?: 'active' | 'selection';
+  initialTransparentBg?: boolean;
+  selectionBounds?: { width: number; height: number } | null;
   onExport: (
     options: ExportOptions,
     onProgress?: (current: number, total: number) => void
   ) => Promise<void>;
-  onCopyImage: (options: Omit<ExportOptions, 'scope'>) => Promise<void>;
+  onCopyImage: (
+    options: Omit<ExportOptions, 'scope'> & {
+      scope?: 'active' | 'selection';
+      selectionPadding?: number;
+    }
+  ) => Promise<void>;
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({
@@ -31,6 +42,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   canvas,
   slideCount,
   activeSlideIndex,
+  selectedCount = 0,
+  initialScope = 'active',
+  initialTransparentBg = false,
+  selectionBounds = null,
   onExport,
   onCopyImage,
 }) => {
@@ -38,32 +53,62 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [quality, setQuality] = useState(0.92);
   const [scale, setScale] = useState<1 | 2 | 3>(1);
   const [transparentBg, setTransparentBg] = useState(false);
-  const [scope, setScope] = useState<'active' | 'all' | 'zip' | 'pdf'>('active');
+  const [scope, setScope] = useState<'active' | 'selection' | 'all' | 'zip' | 'pdf'>('active');
+  const [selectionPadding, setSelectionPadding] = useState(16);
+  const [selectionMode, setSelectionMode] = useState<'combined' | 'separate'>('combined');
   const [exporting, setExporting] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    const useSel = initialScope === 'selection' && selectedCount > 0;
+    setScope(useSel ? 'selection' : 'active');
+    setTransparentBg(Boolean(initialTransparentBg));
+    setSelectionPadding(useSel ? 16 : 0);
+    setSelectionMode('combined');
+    setError(null);
+    setCopied(false);
+  }, [open, initialScope, initialTransparentBg, selectedCount]);
+
   if (!open) return null;
 
   const isSvg = format === 'svg';
+  const isSelection = scope === 'selection' && selectedCount > 0;
   const canTransparent = format === 'png' || format === 'webp' || isSvg;
-  const outW = canvas.width * scale;
-  const outH = canvas.height * scale;
+  const effectiveBaseW =
+    isSelection && selectionBounds
+      ? Math.max(1, Math.round(selectionBounds.width + selectionPadding * 2))
+      : canvas.width;
+  const effectiveBaseH =
+    isSelection && selectionBounds
+      ? Math.max(1, Math.round(selectionBounds.height + selectionPadding * 2))
+      : canvas.height;
+  const outW = effectiveBaseW * scale;
+  const outH = effectiveBaseH * scale;
+  const showScopePicker = selectedCount > 0 || slideCount > 1;
 
   const handleDownload = async () => {
     setError(null);
     setExporting(true);
     setProgressLabel(null);
     try {
+      const resolvedScope: ExportOptions['scope'] = isSelection
+        ? 'selection'
+        : slideCount > 1 && scope !== 'selection'
+          ? scope
+          : 'active';
       await onExport(
         {
           format,
           quality,
           scale,
           transparentBg: canTransparent && transparentBg,
-          scope: slideCount > 1 ? scope : 'active',
+          scope: resolvedScope,
+          selectionPadding: isSelection ? selectionPadding : undefined,
+          selectionMode: isSelection ? selectionMode : undefined,
         },
         (cur, total) => setProgressLabel(`${cur}/${total}`)
       );
@@ -85,6 +130,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         quality: 1,
         scale,
         transparentBg: canTransparent && transparentBg,
+        scope: isSelection ? 'selection' : 'active',
+        selectionPadding: isSelection ? selectionPadding : undefined,
       });
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
@@ -110,10 +157,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="text-sm font-semibold text-[#F3F6F1]"
               style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
             >
-              Export Design
+              {isSelection ? 'Export Selection' : 'Export Design'}
             </h2>
             <p className="text-[11px] text-[#98A695] mt-0.5 truncate max-w-[300px]">
-              {title} · Slide {activeSlideIndex + 1}/{slideCount}
+              {isSelection
+                ? `${selectedCount} selected ${selectedCount === 1 ? 'layer' : 'layers'} · Tight crop`
+                : `${title} · Slide ${activeSlideIndex + 1}/${slideCount}`}
             </p>
           </div>
           <button
@@ -125,7 +174,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto">
           {/* Format Selector */}
           <div className="space-y-1.5">
             <span className="text-xs font-medium text-[#CBD5C8]">File Format</span>
@@ -158,13 +207,156 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           </div>
 
+          {/* Scope Selector (Selection and/or Multi-slide) */}
+          {showScopePicker && (
+            <div className="space-y-1.5">
+              <span className="text-xs font-medium text-[#CBD5C8]">Export Scope</span>
+              <div className="grid grid-cols-2 gap-2">
+                {selectedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScope('selection');
+                      if (canTransparent) setTransparentBg(true);
+                    }}
+                    className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                      scope === 'selection'
+                        ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium leading-tight">
+                      Selection ({selectedCount})
+                    </div>
+                    <div className="text-[9px] text-[#637061] mt-0.5">Tight crop around layers</div>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setScope('active')}
+                  className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                    scope === 'active'
+                      ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                      : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                  }`}
+                >
+                  <div className="text-[11px] font-medium leading-tight">
+                    {slideCount > 1 ? `Active Slide (#${activeSlideIndex + 1})` : 'Full Canvas'}
+                  </div>
+                  <div className="text-[9px] text-[#637061] mt-0.5">
+                    {canvas.width} × {canvas.height} px
+                  </div>
+                </button>
+                {slideCount > 1 &&
+                  (
+                    [
+                      ['zip', `All Slides (ZIP)`, `${slideCount} files in 1 archive`],
+                      ['pdf', `Carousel PDF`, 'Multi-page document'],
+                      ['all', `Download Separately`, `${slideCount} individual files`],
+                    ] as const
+                  )
+                    .filter(([id]) => !(isSvg && id === 'pdf'))
+                    .map(([id, lbl, hint]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setScope(id)}
+                        className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                          scope === id
+                            ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                            : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-medium leading-tight">{lbl}</div>
+                        <div className="text-[9px] text-[#637061] mt-0.5">{hint}</div>
+                      </button>
+                    ))}
+              </div>
+            </div>
+          )}
+
+          {/* Selection Options: Padding & Combined vs Separate ZIP */}
+          {isSelection && (
+            <div className="rounded-lg bg-[#0D110D] border border-[#242C24] p-3 space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#CBD5C8]">Crop Padding</span>
+                  <span className="font-mono tabular-nums text-[#A3E635]">
+                    {selectionPadding} px
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[0, 16, 32, 64].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setSelectionPadding(p)}
+                      className={`h-7 rounded-md border text-[11px] font-mono tabular-nums transition-colors cursor-pointer ${
+                        selectionPadding === p
+                          ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635] font-semibold'
+                          : 'bg-[#161B16] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                      }`}
+                    >
+                      {p}px
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={160}
+                  step={2}
+                  value={selectionPadding}
+                  onChange={(e) => setSelectionPadding(Number(e.target.value))}
+                  className="studio-range"
+                />
+              </div>
+
+              {selectedCount > 1 && (
+                <div className="space-y-1.5">
+                  <span className="text-xs font-medium text-[#CBD5C8]">Multiple Layers Output</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectionMode('combined')}
+                      className={`px-2.5 py-2 rounded-md border text-left transition-colors cursor-pointer ${
+                        selectionMode === 'combined'
+                          ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                          : 'bg-[#161B16] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-medium leading-tight">Combined</div>
+                      <div className="text-[9px] text-[#637061] mt-0.5">1 single file</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectionMode('separate')}
+                      className={`px-2.5 py-2 rounded-md border text-left transition-colors cursor-pointer ${
+                        selectionMode === 'separate'
+                          ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
+                          : 'bg-[#161B16] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-medium leading-tight">Separate (ZIP)</div>
+                      <div className="text-[9px] text-[#637061] mt-0.5">
+                        {selectedCount} cropped files
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Scale Selector (Raster formats) */}
           {!isSvg ? (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#CBD5C8]">Export Resolution</span>
                 <span className="font-mono tabular-nums text-[#98A695]">
-                  {outW} × {outH} px
+                  {isSelection && selectionMode === 'separate' && selectedCount > 1
+                    ? `${selectedCount} files · ${scale}×`
+                    : `${outW} × ${outH} px`}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -186,7 +378,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           ) : (
             <div className="rounded-lg bg-[#1A1F1A] border border-[#242C24] px-3 py-2 text-[11px] text-[#98A695]">
-              Exports infinite-resolution editable paths, text, gradients, and shapes ready for Illustrator or Figma.
+              {isSelection
+                ? 'Exports cropped vector paths, text, gradients, and fade masks for the selected layers.'
+                : 'Exports infinite-resolution editable paths, text, gradients, and shapes ready for Illustrator or Figma.'}
             </div>
           )}
 
@@ -227,39 +421,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </label>
           )}
 
-          {/* Multi-slide Scope */}
-          {slideCount > 1 && (
-            <div className="space-y-1.5">
-              <span className="text-xs font-medium text-[#CBD5C8]">Slide Range</span>
-              <div className="grid grid-cols-2 gap-2">
-                {(
-                  [
-                    ['active', `Active Slide (#${activeSlideIndex + 1})`, 'Single file'],
-                    ['zip', `All Slides (ZIP)`, `${slideCount} files in 1 archive`],
-                    ['pdf', `Carousel PDF`, 'Multi-page document'],
-                    ['all', `Download Separately`, `${slideCount} individual files`],
-                  ] as const
-                )
-                  .filter(([id]) => !(isSvg && id === 'pdf'))
-                  .map(([id, lbl, hint]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setScope(id)}
-                    className={`px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
-                      scope === id
-                        ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
-                        : 'bg-[#1A1F1A] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                    }`}
-                  >
-                    <div className="text-[11px] font-medium leading-tight">{lbl}</div>
-                    <div className="text-[9px] text-[#637061] mt-0.5">{hint}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
           {error && <p className="text-xs text-[#F87171]">{error}</p>}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -268,7 +429,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={handleCopy}
               disabled={copying || exporting}
               className="px-3 py-2 text-xs font-medium text-[#E3E9E0] hover:text-[#F3F6F1] bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] disabled:opacity-60 rounded-lg inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Copy active slide as PNG to clipboard"
+              title={
+                isSelection
+                  ? 'Copy cropped selection as PNG to clipboard'
+                  : 'Copy active slide as PNG to clipboard'
+              }
             >
               {copying ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -277,7 +442,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
-              {copied ? 'Copied!' : 'Copy Image'}
+              {copied ? 'Copied!' : isSelection ? 'Copy Selection' : 'Copy Image'}
             </button>
 
             <div className="flex items-center gap-2">
@@ -302,13 +467,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 ) : (
                   <>
                     <Download className="w-3.5 h-3.5" />
-                    {scope === 'zip' && slideCount > 1
-                      ? `Download ZIP (${slideCount})`
-                      : scope === 'pdf' && slideCount > 1
-                        ? `Download PDF (${slideCount} pg)`
-                        : scope === 'all' && slideCount > 1
-                          ? `Download ${slideCount} ${format.toUpperCase()}`
-                          : `Download ${format.toUpperCase()}`}
+                    {isSelection
+                      ? selectionMode === 'separate' && selectedCount > 1
+                        ? `Download ZIP (${selectedCount})`
+                        : `Export ${format.toUpperCase()}`
+                      : scope === 'zip' && slideCount > 1
+                        ? `Download ZIP (${slideCount})`
+                        : scope === 'pdf' && slideCount > 1
+                          ? `Download PDF (${slideCount} pg)`
+                          : scope === 'all' && slideCount > 1
+                            ? `Download ${slideCount} ${format.toUpperCase()}`
+                            : `Download ${format.toUpperCase()}`}
                   </>
                 )}
               </button>

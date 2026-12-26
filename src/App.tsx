@@ -58,7 +58,6 @@ import type {
   ToolMode,
 } from './types/editor';
 import { cloneGradientFill, gradientToCss } from './lib/gradientUtils';
-import { cloneGradientFill, gradientToCss } from './lib/gradientUtils';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
@@ -402,6 +401,8 @@ export default function App() {
     computeFitZoom(INITIAL_CANVAS.width, INITIAL_CANVAS.height, true)
   );
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportInitialScope, setExportInitialScope] = useState<'active' | 'selection'>('active');
+  const [exportInitialTransparent, setExportInitialTransparent] = useState(false);
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [projects, setProjects] = useState<SavedProjectMeta[]>([]);
@@ -3658,10 +3659,25 @@ export default function App() {
     document.body.removeChild(link);
   };
 
-  // Export PNG / JPG / WebP (Active Slide, Separate Files, ZIP Archive, or Multi-page PDF)
+  const handleOpenExportSelection = useCallback(() => {
+    if (selectedLayerIds.length === 0) return;
+    setExportInitialScope('selection');
+    setExportInitialTransparent(true);
+    setExportOpen(true);
+  }, [selectedLayerIds.length]);
+
+  // Export PNG / JPG / WebP / SVG (Selection, Active Slide, Separate Files, ZIP Archive, or Multi-page PDF)
   const handleExport = useCallback(
     async (
-      { format, quality, scale, transparentBg, scope }: ExportOptions,
+      {
+        format,
+        quality,
+        scale,
+        transparentBg,
+        scope,
+        selectionPadding,
+        selectionMode,
+      }: ExportOptions,
       onProgress?: (current: number, total: number) => void
     ) => {
       if (!stageHandleRef.current) throw new Error('Canvas is not ready.');
@@ -3671,6 +3687,121 @@ export default function App() {
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-|-$/g, '') || 'rupa-studio-design';
       const ext = format === 'jpeg' ? 'jpg' : format;
+
+      // Export by Selection (tight crop around selected layers, combined or separate ZIP)
+      if (scope === 'selection') {
+        if (selectedLayerIds.length === 0) {
+          throw new Error('Select at least one layer to export.');
+        }
+        const pad = Math.max(0, Math.round(selectionPadding ?? 16));
+        const mode = selectedLayerIds.length > 1 ? selectionMode ?? 'combined' : 'combined';
+        const allLayers = layersRef.current;
+
+        const expandWithMasks = (ids: string[]) => {
+          const idSet = new Set(ids);
+          let changed = true;
+          while (changed) {
+            changed = false;
+            for (const l of allLayers) {
+              if (l.type === 'image' && l.clipMaskId) {
+                const mask = findClipMaskTarget(allLayers, l);
+                if (mask) {
+                  if (idSet.has(l.id) && !idSet.has(mask.id)) {
+                    idSet.add(mask.id);
+                    changed = true;
+                  }
+                  if (idSet.has(mask.id) && !idSet.has(l.id)) {
+                    idSet.add(l.id);
+                    changed = true;
+                  }
+                }
+              }
+            }
+          }
+          return Array.from(idSet);
+        };
+
+        const sanitizeLayerFileName = (layerId: string, idx: number) => {
+          const layer = allLayers.find((l) => l.id === layerId);
+          const raw = layer?.name || layer?.type || `layer-${idx + 1}`;
+          const slug = raw
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '')
+            .slice(0, 32);
+          return `${String(idx + 1).padStart(2, '0')}-${slug || 'layer'}`;
+        };
+
+        if (format === 'svg') {
+          if (mode === 'separate' && selectedLayerIds.length > 1) {
+            const zip = new JSZip();
+            for (let i = 0; i < selectedLayerIds.length; i++) {
+              const id = selectedLayerIds[i];
+              onProgress?.(i + 1, selectedLayerIds.length);
+              const svgStr = exportCanvasToSvg(canvas, allLayers, {
+                transparentBg,
+                layerIds: expandWithMasks([id]),
+                cropToBounds: true,
+                padding: pad,
+              });
+              zip.file(`${safeName}-${sanitizeLayerFileName(id, i)}.svg`, svgStr);
+            }
+            const zipBlob = await zip.generateAsync({ type: 'blob' });
+            const url = URL.createObjectURL(zipBlob);
+            triggerDownload(url, `${safeName}-selection-${selectedLayerIds.length}-svg.zip`);
+            setTimeout(() => URL.revokeObjectURL(url), 3000);
+            showToast(`${selectedLayerIds.length} SVG layers packaged into ZIP.`);
+            return;
+          }
+          const svgStr = exportCanvasToSvg(canvas, allLayers, {
+            transparentBg,
+            layerIds: expandWithMasks(selectedLayerIds),
+            cropToBounds: true,
+            padding: pad,
+          });
+          const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          triggerDownload(url, `${safeName}-selection.svg`);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+          showToast('Selection exported as SVG.');
+          return;
+        }
+
+        if (mode === 'separate' && selectedLayerIds.length > 1) {
+          const zip = new JSZip();
+          for (let i = 0; i < selectedLayerIds.length; i++) {
+            const id = selectedLayerIds[i];
+            onProgress?.(i + 1, selectedLayerIds.length);
+            const blob = await stageHandleRef.current.exportSelectionToBlob({
+              layerIds: [id],
+              padding: pad,
+              format,
+              quality,
+              scale,
+              transparentBg,
+            });
+            zip.file(`${safeName}-${sanitizeLayerFileName(id, i)}.${ext}`, blob);
+          }
+          const zipBlob = await zip.generateAsync({ type: 'blob' });
+          const url = URL.createObjectURL(zipBlob);
+          triggerDownload(url, `${safeName}-selection-${selectedLayerIds.length}-${ext}.zip`);
+          setTimeout(() => URL.revokeObjectURL(url), 3000);
+          showToast(`${selectedLayerIds.length} cropped ${ext.toUpperCase()} layers packaged into ZIP.`);
+          return;
+        }
+
+        const dataUrl = await stageHandleRef.current.exportSelectionToDataUrl({
+          layerIds: selectedLayerIds,
+          padding: pad,
+          format,
+          quality,
+          scale,
+          transparentBg,
+        });
+        triggerDownload(dataUrl, `${safeName}-selection-${scale}x.${ext}`);
+        showToast(`Selection exported (${ext.toUpperCase()} ${scale}×).`);
+        return;
+      }
 
       // Pure vector SVG export (active, ZIP, or separate slides)
       if (format === 'svg') {
@@ -3853,26 +3984,46 @@ export default function App() {
       setActiveSlideId(originalSlideId);
       showToast(`${allSlides.length} slides downloaded (${ext.toUpperCase()}).`);
     },
-    [activeSlideIndex, canvas, showToast, title]
+    [activeSlideIndex, canvas, selectedLayerIds, showToast, title]
   );
 
-  // Copy active slide as PNG to clipboard
+  // Copy active slide or current selection as PNG to clipboard
   const handleCopyImage = useCallback(
-    async ({ scale, transparentBg }: Omit<ExportOptions, 'scope'>) => {
+    async ({
+      scale,
+      transparentBg,
+      scope,
+      selectionPadding,
+    }: Omit<ExportOptions, 'scope'> & {
+      scope?: 'active' | 'selection';
+      selectionPadding?: number;
+    }) => {
       if (!stageHandleRef.current) throw new Error('Canvas is not ready.');
       if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
         throw new Error('This browser does not support copying images to clipboard.');
       }
-      const blob = await stageHandleRef.current.exportToBlob({
-        format: 'png',
-        quality: 1,
-        scale,
-        transparentBg,
-      });
+      const isSelection = scope === 'selection' && selectedLayerIds.length > 0;
+      const blob = isSelection
+        ? await stageHandleRef.current.exportSelectionToBlob({
+            layerIds: selectedLayerIds,
+            padding: Math.max(0, Math.round(selectionPadding ?? 16)),
+            format: 'png',
+            quality: 1,
+            scale,
+            transparentBg,
+          })
+        : await stageHandleRef.current.exportToBlob({
+            format: 'png',
+            quality: 1,
+            scale,
+            transparentBg,
+          });
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      showToast('Slide image copied to clipboard.');
+      showToast(
+        isSelection ? 'Selection copied to clipboard.' : 'Slide image copied to clipboard.'
+      );
     },
-    [showToast]
+    [selectedLayerIds, showToast]
   );
 
   // Global Keyboard Shortcuts
@@ -4574,7 +4725,11 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setExportOpen(true)}
+            onClick={() => {
+              setExportInitialScope('active');
+              setExportInitialTransparent(false);
+              setExportOpen(true);
+            }}
             className="h-8 px-3 lg:px-3.5 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] text-xs font-semibold text-[#0A0D07] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
@@ -4755,6 +4910,7 @@ export default function App() {
             onEditClipPhotoChange={setEditingClipPhotoId}
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
+            onOpenExportSelection={handleOpenExportSelection}
             onDuplicateAtOffset={handleDuplicateAtOffset}
             onToast={showToast}
             hasCopiedStyle={Boolean(copiedStyle)}
@@ -5244,6 +5400,14 @@ export default function App() {
         canvas={canvas}
         slideCount={slides.length}
         activeSlideIndex={activeSlideIndex}
+        selectedCount={selectedLayerIds.length}
+        initialScope={exportInitialScope}
+        initialTransparentBg={exportInitialTransparent}
+        selectionBounds={
+          exportOpen && selectedLayerIds.length > 0
+            ? stageHandleRef.current?.getSelectionBounds(selectedLayerIds, 0) ?? null
+            : null
+        }
         onExport={handleExport}
         onCopyImage={handleCopyImage}
       />
@@ -5391,6 +5555,7 @@ export default function App() {
             ? () => handleReleaseClippingMask(selectedLayers[0].id)
             : undefined
         }
+        onExportSelection={selectedLayers.length > 0 ? handleOpenExportSelection : undefined}
         onDelete={handleDeleteSelected}
       />
 
@@ -5457,7 +5622,8 @@ export default function App() {
             { id: 'open-layers', label: 'Open Layers Panel', group: 'View', onRun: () => { setSelectedLayerIds([]); setInspectorTab('layers'); setRightPanelVisible(true); if (window.innerWidth < 1024) setMobileSheet('inspector'); } },
             { id: 'open-projects', label: 'Open Saved Projects', group: 'File', onRun: () => setProjectsOpen(true) },
             { id: 'open-brand', label: 'Open Brand Kit', group: 'File', onRun: () => setBrandKitOpen(true) },
-            { id: 'export', label: 'Export Design', group: 'File', onRun: () => setExportOpen(true) },
+            { id: 'export-selection', label: 'Export Selection (Tight Crop)', group: 'File', disabled: selectedLayerIds.length === 0, onRun: handleOpenExportSelection },
+            { id: 'export', label: 'Export Design', group: 'File', onRun: () => { setExportInitialScope('active'); setExportInitialTransparent(false); setExportOpen(true); } },
           ] as CommandItem[]
         }
       />

@@ -242,24 +242,21 @@ export function applyGradientFilterToCanvas(
 }
 
 /**
- * Applies a non-destructive Photoshop-style Linear or Radial Opacity Fade mask
- * onto a canvas using smooth `destination-in` alpha compositing.
+ * Paints a smooth photographic multi-stop Linear or Radial alpha fade mask
+ * onto a Canvas2D context using `destination-in` compositing.
+ * The gradient anchors map to [0..boxW, 0..boxH], while `fillRect` covers
+ * the padded bounds [padX, padY, fillW, fillH] so shadows/strokes fade cleanly.
  */
-export function applyOpacityFadeToCanvas(
-  source: HTMLCanvasElement,
-  cfg: PhotoOpacityFadeConfig
-): HTMLCanvasElement {
-  if (!cfg.enabled) return source;
-  const w = source.width;
-  const h = source.height;
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const ctx = out.getContext('2d');
-  if (!ctx) return source;
-
-  ctx.drawImage(source, 0, 0);
-
+export function drawOpacityFadeMaskOnCtx(
+  ctx: CanvasRenderingContext2D,
+  cfg: PhotoOpacityFadeConfig,
+  boxW: number,
+  boxH: number,
+  fillRect?: { x: number; y: number; w: number; h: number }
+): void {
+  if (!cfg.enabled) return;
+  const w = Math.max(1, boxW);
+  const h = Math.max(1, boxH);
   const sx = cfg.startX * w;
   const sy = cfg.startY * h;
   const ex = cfg.endX * w;
@@ -279,7 +276,7 @@ export function applyOpacityFadeToCanvas(
   } else {
     const dist = Math.hypot(ex - sx, ey - sy);
     if (dist < 1) {
-      maskGrad = ctx.createLinearGradient(0, 0, 0, Math.max(1, h));
+      maskGrad = ctx.createLinearGradient(0, 0, 0, h);
     } else {
       maskGrad = ctx.createLinearGradient(sx, sy, ex, ey);
     }
@@ -298,10 +295,36 @@ export function applyOpacityFadeToCanvas(
   }
   maskGrad.addColorStop(1, `rgba(255,255,255,${alphaEnd})`);
 
+  const rx = fillRect?.x ?? 0;
+  const ry = fillRect?.y ?? 0;
+  const rw = fillRect?.w ?? w;
+  const rh = fillRect?.h ?? h;
+
   ctx.save();
   ctx.globalCompositeOperation = 'destination-in';
   ctx.fillStyle = maskGrad;
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(rx, ry, rw, rh);
   ctx.restore();
+}
+
+/**
+ * Applies a non-destructive Photoshop-style Linear or Radial Opacity Fade mask
+ * onto a canvas using smooth `destination-in` alpha compositing.
+ */
+export function applyOpacityFadeToCanvas(
+  source: HTMLCanvasElement,
+  cfg: PhotoOpacityFadeConfig
+): HTMLCanvasElement {
+  if (!cfg.enabled) return source;
+  const w = source.width;
+  const h = source.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  if (!ctx) return source;
+
+  ctx.drawImage(source, 0, 0);
+  drawOpacityFadeMaskOnCtx(ctx, cfg, w, h);
   return out;
 }

@@ -363,6 +363,189 @@ const InspectorAccordion: React.FC<InspectorAccordionProps> = ({
   </div>
 );
 
+interface OpacityFadeAccordionProps {
+  layer: CanvasLayer;
+  open: boolean;
+  onToggle: () => void;
+  onSetOpen: (open: boolean) => void;
+  editingFadeLayerId?: string | null;
+  onEditFadeChange?: (id: string | null) => void;
+  onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
+  onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
+}
+
+const OpacityFadeAccordion: React.FC<OpacityFadeAccordionProps> = ({
+  layer,
+  open,
+  onToggle,
+  onSetOpen,
+  editingFadeLayerId,
+  onEditFadeChange,
+  onUpdateLayer,
+  onUpdateLayerLive,
+}) => {
+  const fade = normalizeOpacityFade(layer.opacityFade);
+  const fadeActive = isOpacityFadeActive(layer.opacityFade);
+  const fadeSummary = fadeActive
+    ? `${fade.mode === 'radial' ? 'Radial' : 'Linear'}${fade.invert ? ' · Inv' : ''}`
+    : 'Off';
+
+  return (
+    <InspectorAccordion
+      title="Opacity Fade"
+      icon={<Contrast className="w-3.5 h-3.5" />}
+      open={open}
+      onToggle={onToggle}
+      active={fadeActive}
+      summary={fadeSummary}
+      trailingAction={
+        <input
+          type="checkbox"
+          checked={fade.enabled}
+          onChange={(e) => {
+            const on = e.target.checked;
+            onUpdateLayer(layer.id, {
+              opacityFade: { ...fade, enabled: on },
+            });
+            if (on) {
+              onSetOpen(true);
+            } else if (editingFadeLayerId === layer.id) {
+              onEditFadeChange?.(null);
+            }
+          }}
+          className="accent-[#84CC16] cursor-pointer"
+          aria-label="Toggle Opacity Fade"
+        />
+      }
+    >
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-2 gap-1.5">
+          {(['linear', 'radial'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() =>
+                onUpdateLayer(layer.id, {
+                  opacityFade: {
+                    ...fade,
+                    enabled: true,
+                    mode: m,
+                    ...(m === 'radial'
+                      ? { startX: 0.5, startY: 0.5, endX: 0.5, endY: 0.04 }
+                      : { startX: 0.5, startY: 0.35, endX: 0.5, endY: 1 }),
+                  },
+                })
+              }
+              className={`h-7 rounded-md border text-[11px] font-medium capitalize transition-colors cursor-pointer ${
+                fade.mode === m
+                  ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+              }`}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-5 gap-1">
+          {OPACITY_FADE_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() =>
+                onUpdateLayer(layer.id, {
+                  opacityFade: { ...fade, ...p.patch, enabled: true },
+                })
+              }
+              className="h-6 rounded bg-[#090B09] border border-[#242C24] hover:border-[#84CC16]/60 text-[9.5px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] cursor-pointer"
+              title={`${p.label} fade`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+            <span>Softness</span>
+            <span className="font-mono tabular-nums">{Math.round(fade.softness * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0.05}
+            max={1}
+            step={0.01}
+            value={fade.softness}
+            onChange={(e) =>
+              onUpdateLayerLive(layer.id, {
+                opacityFade: {
+                  ...fade,
+                  enabled: true,
+                  softness: Number(e.target.value),
+                },
+              })
+            }
+            onMouseUp={() =>
+              onUpdateLayer(layer.id, { opacityFade: { ...fade, enabled: true } })
+            }
+            className="studio-range"
+          />
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {onEditFadeChange && (
+            <button
+              type="button"
+              disabled={layer.locked}
+              onClick={() => {
+                if (!fade.enabled) {
+                  onUpdateLayer(layer.id, {
+                    opacityFade: { ...DEFAULT_OPACITY_FADE, ...fade, enabled: true },
+                  });
+                }
+                onEditFadeChange(editingFadeLayerId === layer.id ? null : layer.id);
+              }}
+              className={`flex-1 h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer disabled:opacity-40 ${
+                editingFadeLayerId === layer.id
+                  ? 'bg-[#84CC16] border-[#84CC16] text-[#090B09]'
+                  : 'bg-[#1A1F1A] border-[#242C24] hover:border-[#84CC16]/60 text-[#F3F6F1]'
+              }`}
+            >
+              {editingFadeLayerId === layer.id ? 'Done Handles' : 'Edit Handles'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateLayer(layer.id, {
+                opacityFade: { ...fade, enabled: true, invert: !fade.invert },
+              })
+            }
+            className={`h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer ${
+              fade.invert
+                ? 'bg-[#84CC16]/15 border-[#84CC16]/60 text-[#A3E635]'
+                : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
+            }`}
+          >
+            Invert
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onUpdateLayer(layer.id, { opacityFade: { ...DEFAULT_OPACITY_FADE } });
+              if (editingFadeLayerId === layer.id) onEditFadeChange?.(null);
+            }}
+            className="h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#313B31] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+            title="Reset opacity fade"
+          >
+            <RotateCcw className="w-3 h-3" />
+          </button>
+        </div>
+      </div>
+    </InspectorAccordion>
+  );
+};
+
 const GradientFillEditor: React.FC<{
   solidLabel: string;
   solidValue: string;
@@ -1687,6 +1870,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     blur: false,
     curve: false,
     bgbox: false,
+    txtOpacityFade: false,
     imgFrame: true,
     imgTone: false,
     imgAdjust: false,
@@ -1698,6 +1882,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     shapeBorder: false,
     shapeGlass: false,
     shapeGrain: false,
+    shapeOpacityFade: false,
     shadow: false,
     transform: false,
   });
@@ -3052,6 +3237,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             />
           </InspectorAccordion>
 
+          <OpacityFadeAccordion
+            layer={layer}
+            open={Boolean(openSections.txtOpacityFade)}
+            onToggle={() => toggleSection('txtOpacityFade')}
+            onSetOpen={(o) => setSectionOpen('txtOpacityFade', o)}
+            editingFadeLayerId={editingFadeLayerId}
+            onEditFadeChange={onEditFadeChange}
+            onUpdateLayer={onUpdateLayer}
+            onUpdateLayerLive={onUpdateLayerLive}
+          />
+
           {/* Curved Text Dropdown */}
           <InspectorAccordion
             title="Curved Text"
@@ -3451,13 +3647,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const activePreset = layer.filterPreset ?? 'none';
     const imgGrain = normalizeGrainEffect(layer.grainEffect);
     const imgBlur = normalizeBlurConfig({ blur: layer.blur, blurConfig: layer.blurConfig });
-    const imgFade = normalizeOpacityFade(layer.opacityFade);
     const imgGradFilter = normalizeGradientFilter(layer.gradientFilter);
-    const imgFadeActive = isOpacityFadeActive(layer.opacityFade);
     const imgGradFilterActive = isGradientFilterActive(layer.gradientFilter);
-    const imgFadeSummary = imgFadeActive
-      ? `${imgFade.mode === 'radial' ? 'Radial' : 'Linear'}${imgFade.invert ? ' · Inv' : ''}`
-      : 'Off';
     const imgGradFilterSummary = imgGradFilterActive
       ? `${Math.round(imgGradFilter.opacity * 100)}% · ${BLEND_MODES.find((m) => m.id === imgGradFilter.blendMode)?.label || 'Overlay'}`
       : 'Off';
@@ -3998,158 +4189,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </label>
         </InspectorAccordion>
 
-        <InspectorAccordion
-          title="Opacity Fade"
-          icon={<Contrast className="w-3.5 h-3.5" />}
+        <OpacityFadeAccordion
+          layer={layer}
           open={Boolean(openSections.imgOpacityFade)}
           onToggle={() => toggleSection('imgOpacityFade')}
-          active={imgFadeActive}
-          summary={imgFadeSummary}
-          trailingAction={
-            <input
-              type="checkbox"
-              checked={imgFade.enabled}
-              onChange={(e) => {
-                const on = e.target.checked;
-                onUpdateLayer(layer.id, {
-                  opacityFade: { ...imgFade, enabled: on },
-                });
-                if (on) {
-                  setSectionOpen('imgOpacityFade', true);
-                } else if (editingFadeLayerId === layer.id) {
-                  onEditFadeChange?.(null);
-                }
-              }}
-              className="accent-[#84CC16] cursor-pointer"
-              aria-label="Toggle photo Opacity Fade"
-            />
-          }
-        >
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-1.5">
-              {(['linear', 'radial'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, {
-                      opacityFade: {
-                        ...imgFade,
-                        enabled: true,
-                        mode: m,
-                        ...(m === 'radial'
-                          ? { startX: 0.5, startY: 0.5, endX: 0.5, endY: 0.04 }
-                          : { startX: 0.5, startY: 0.35, endX: 0.5, endY: 1 }),
-                      },
-                    })
-                  }
-                  className={`h-7 rounded-md border text-[11px] font-medium capitalize transition-colors cursor-pointer ${
-                    imgFade.mode === m
-                      ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                      : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-5 gap-1">
-              {OPACITY_FADE_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateLayer(layer.id, {
-                      opacityFade: { ...imgFade, ...p.patch, enabled: true },
-                    })
-                  }
-                  className="h-6 rounded bg-[#090B09] border border-[#242C24] hover:border-[#84CC16]/60 text-[9.5px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] cursor-pointer"
-                  title={`${p.label} fade`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Softness</span>
-                <span className="font-mono tabular-nums">{Math.round(imgFade.softness * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={0.05}
-                max={1}
-                step={0.01}
-                value={imgFade.softness}
-                onChange={(e) =>
-                  onUpdateLayerLive(layer.id, {
-                    opacityFade: {
-                      ...imgFade,
-                      enabled: true,
-                      softness: Number(e.target.value),
-                    },
-                  })
-                }
-                onMouseUp={() =>
-                  onUpdateLayer(layer.id, { opacityFade: { ...imgFade, enabled: true } })
-                }
-                className="studio-range"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {onEditFadeChange && (
-                <button
-                  type="button"
-                  disabled={layer.locked}
-                  onClick={() => {
-                    if (!imgFade.enabled) {
-                      onUpdateLayer(layer.id, {
-                        opacityFade: { ...DEFAULT_OPACITY_FADE, ...imgFade, enabled: true },
-                      });
-                    }
-                    onEditFadeChange(editingFadeLayerId === layer.id ? null : layer.id);
-                  }}
-                  className={`flex-1 h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer disabled:opacity-40 ${
-                    editingFadeLayerId === layer.id
-                      ? 'bg-[#84CC16] border-[#84CC16] text-[#090B09]'
-                      : 'bg-[#1A1F1A] border-[#242C24] hover:border-[#84CC16]/60 text-[#F3F6F1]'
-                  }`}
-                >
-                  {editingFadeLayerId === layer.id ? 'Done Handles' : 'Edit Handles'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateLayer(layer.id, {
-                    opacityFade: { ...imgFade, enabled: true, invert: !imgFade.invert },
-                  })
-                }
-                className={`h-7 px-2 rounded-md border text-[10.5px] font-medium cursor-pointer ${
-                  imgFade.invert
-                    ? 'bg-[#84CC16]/15 border-[#84CC16]/60 text-[#A3E635]'
-                    : 'bg-[#090B09] border-[#242C24] text-[#CBD5C8] hover:border-[#313B31]'
-                }`}
-              >
-                Invert
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onUpdateLayer(layer.id, { opacityFade: { ...DEFAULT_OPACITY_FADE } });
-                  if (editingFadeLayerId === layer.id) onEditFadeChange?.(null);
-                }}
-                className="h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] hover:border-[#313B31] text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
-                title="Reset opacity fade"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
-        </InspectorAccordion>
+          onSetOpen={(o) => setSectionOpen('imgOpacityFade', o)}
+          editingFadeLayerId={editingFadeLayerId}
+          onEditFadeChange={onEditFadeChange}
+          onUpdateLayer={onUpdateLayer}
+          onUpdateLayerLive={onUpdateLayerLive}
+        />
 
         <InspectorAccordion
           title="Gradient Filter"
@@ -5044,6 +5093,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             hintText="Applies seeded dissolve grain, angled halftone dots, duotone tint, or color invert directly to this shape."
           />
         </InspectorAccordion>
+
+        <OpacityFadeAccordion
+          layer={layer}
+          open={Boolean(openSections.shapeOpacityFade)}
+          onToggle={() => toggleSection('shapeOpacityFade')}
+          onSetOpen={(o) => setSectionOpen('shapeOpacityFade', o)}
+          editingFadeLayerId={editingFadeLayerId}
+          onEditFadeChange={onEditFadeChange}
+          onUpdateLayer={onUpdateLayer}
+          onUpdateLayerLive={onUpdateLayerLive}
+        />
 
         {(layer.type === 'rect' || layer.type === 'circle') && (() => {
           const glass = normalizeFrostedGlass(layer.frostedGlass);

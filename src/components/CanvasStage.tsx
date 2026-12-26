@@ -59,6 +59,7 @@ import {
   Link2,
   Unlink2,
   Contrast,
+  Download,
   Image as ImageIcon,
 } from 'lucide-react';
 import type {
@@ -159,15 +160,11 @@ import {
   createCanvasGradient,
   getKonvaGradientProps,
 } from '../lib/gradientUtils';
-import { GradientHandlesOverlay } from './GradientHandlesOverlay';
-import {
-  createCanvasGradient,
-  getKonvaGradientProps,
-} from '../lib/gradientUtils';
 import {
   applyGradientFilterToCanvas,
   applyOpacityFadeToCanvas,
   DEFAULT_OPACITY_FADE,
+  drawOpacityFadeMaskOnCtx,
   isGradientFilterActive,
   isOpacityFadeActive,
   normalizeGradientFilter,
@@ -190,9 +187,24 @@ export interface ExportRenderOptions {
   transparentBg?: boolean;
 }
 
+export interface SelectionBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface SelectionExportOptions extends ExportRenderOptions {
+  layerIds: string[];
+  padding?: number;
+}
+
 export interface CanvasStageHandle {
   exportToDataUrl: (options: ExportRenderOptions) => Promise<string>;
   exportToBlob: (options: ExportRenderOptions) => Promise<Blob>;
+  getSelectionBounds: (layerIds: string[], padding?: number) => SelectionBounds | null;
+  exportSelectionToDataUrl: (options: SelectionExportOptions) => Promise<string>;
+  exportSelectionToBlob: (options: SelectionExportOptions) => Promise<Blob>;
 }
 
 interface CanvasStageProps {
@@ -273,6 +285,7 @@ interface CanvasStageProps {
   onEditClipPhotoChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
   onOpenRemoveBg?: (layerId: string) => void;
+  onOpenExportSelection?: () => void;
   onDuplicateAtOffset?: (
     layerIds: string[],
     dx: number,
@@ -2075,6 +2088,164 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
   };
 }
 
+/**
+ * Wraps any TextLayer or ShapeLayer in an isolated cached Konva Group and applies
+ * a trailing `destination-in` alpha fade mask so fill, stroke, shadow, 3D extrusion,
+ * grain, blur, and curves ALL fade cohesively without punching holes in lower layers.
+ */
+const OpacityFadeMaskedGroup: React.FC<{
+  layer: TextLayer | ShapeLayer;
+  commonProps: Record<string, unknown>;
+  onRegisterNode: (id: string, node: Konva.Node | null) => void;
+  onDblClick?: () => void;
+  children: React.ReactNode;
+}> = ({ layer, commonProps, onRegisterNode, onDblClick, children }) => {
+  const groupRef = useRef<Konva.Group | null>(null);
+  const fadeCfg = useMemo(() => normalizeOpacityFade(layer.opacityFade), [layer.opacityFade]);
+
+  const pad = useMemo(() => {
+    const strokePad = (layer.strokeWidth || 0) * 2;
+    const shadowPad = layer.shadowEnabled
+      ? (layer.shadowBlur || 0) * 2.2 +
+        Math.max(Math.abs(layer.shadowOffsetX || 0), Math.abs(layer.shadowOffsetY || 0))
+      : 0;
+    const fxPad =
+      layer.type === 'text' && layer.effect3d?.enabled
+        ? (layer.effect3d.depth || 0) + (layer.effect3d.outerStrokeWidth || 0) * 2 + (layer.effect3d.neonBlur || 0)
+        : 0;
+    const blurPad =
+      layer.type === 'text' ? Math.max(layer.blur || 0, layer.blurConfig?.amount || 0) * 2 : 0;
+    const curvePad =
+      layer.type === 'text' && Math.abs(layer.curveAngle || 0) > 0
+        ? Math.max(layer.width, layer.height) * 0.4
+        : 0;
+    return Math.ceil(Math.max(48, strokePad + shadowPad + fxPad + blurPad + curvePad));
+  }, [layer]);
+
+  const w = Math.max(1, layer.width);
+  const h = Math.max(1, layer.height);
+  const maxDim = Math.max(w + pad * 2, h + pad * 2);
+  const pixelRatio = maxDim > 2000 ? 1 : maxDim > 1200 ? 1.5 : Math.min(2, Math.max(1.5, window.devicePixelRatio || 1.5));
+
+  // Signature to force re-cache whenever any visual attribute OR fade setting changes
+  const cacheSig = useMemo(() => JSON.stringify({
+    w,
+    h,
+    pad,
+    fadeCfg,
+    t: layer.type,
+    fill: layer.fill,
+    fg: layer.fillGradient,
+    stroke: layer.stroke,
+    sw: layer.strokeWidth,
+    sh: [layer.shadowEnabled, layer.shadowColor, layer.shadowBlur, layer.shadowOffsetX, layer.shadowOffsetY, layer.shadowOpacity],
+    bm: layer.blendMode,
+    extra:
+      layer.type === 'text'
+        ? [
+            layer.text,
+            layer.fontFamily,
+            layer.fontSize,
+            layer.fontWeight,
+            layer.fontStyle,
+            layer.textAlign,
+            layer.lineHeight,
+            layer.letterSpacing,
+            layer.textTransform,
+            layer.backgroundColor,
+            layer.backgroundOpacity,
+            layer.backgroundPadding,
+            layer.backgroundRadius,
+            layer.curveAngle,
+            layer.curveRadius,
+            layer.curveOffset,
+            layer.curveFlip,
+            layer.effect3d,
+            layer.grainEffect,
+            layer.blur,
+            layer.blurConfig,
+            layer.transformConfig,
+          ]
+        : [
+            layer.cornerRadius,
+            layer.cornerRadii,
+            layer.strokeStyle,
+            layer.lineStartCap,
+            layer.lineEndCap,
+            layer.starPoints,
+            layer.starInnerRatio,
+            layer.pathNodes,
+            layer.pathClosed,
+            layer.pathSubPaths,
+            layer.iconId,
+            layer.grainEffect,
+            layer.frostedGlass,
+          ],
+  }), [layer, w, h, pad, fadeCfg]);
+
+  useEffect(() => {
+    onRegisterNode(layer.id, groupRef.current);
+    return () => onRegisterNode(layer.id, null);
+  }, [layer.id, onRegisterNode]);
+
+  useLayoutEffect(() => {
+    const g = groupRef.current;
+    if (!g) return;
+    try {
+      g.clearCache();
+      g.cache({
+        x: -pad,
+        y: -pad,
+        width: w + pad * 2,
+        height: h + pad * 2,
+        pixelRatio,
+      });
+      g.getLayer()?.batchDraw();
+    } catch {
+      // Ignore transient Konva cache errors on unmounted nodes
+    }
+    return () => {
+      try {
+        g.clearCache();
+      } catch {
+        // ignore
+      }
+    };
+  }, [cacheSig, pad, w, h, pixelRatio]);
+
+  return (
+    <Group
+      ref={groupRef}
+      {...commonProps}
+      width={w}
+      height={h}
+      globalCompositeOperation={layer.blendMode || 'source-over'}
+      onDblClick={onDblClick}
+    >
+      {/* Keep exact bounding hit target for selecting/dragging faded regions */}
+      <Rect width={w} height={h} fill="rgba(0,0,0,0.001)" listening={true} />
+      {children}
+      <Shape
+        x={0}
+        y={0}
+        width={w}
+        height={h}
+        listening={false}
+        perfectDrawEnabled={false}
+        sceneFunc={(ctx) => {
+          const rawCtx = ctx._context as CanvasRenderingContext2D;
+          drawOpacityFadeMaskOnCtx(rawCtx, fadeCfg, w, h, {
+            x: -pad,
+            y: -pad,
+            w: w + pad * 2,
+            h: h + pad * 2,
+          });
+        }}
+      />
+    </Group>
+  );
+};
+
 const ShapeNode: React.FC<ShapeNodeProps> = ({
   layer,
   commonProps,
@@ -3325,6 +3496,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onEditClipPhotoChange,
       onOpenFilterGallery,
       onOpenRemoveBg,
+      onOpenExportSelection,
       onDuplicateAtOffset,
       onToast,
     },
@@ -3688,6 +3860,154 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       [canvas.width, canvas.height, layers, zoom]
     );
 
+    const expandSelectionWithMasks = useCallback(
+      (layerIds: string[]): Set<string> => {
+        const result = new Set<string>(layerIds);
+        for (const id of Array.from(result)) {
+          const item = layers.find((l) => l.id === id);
+          if (!item) continue;
+          if (item.type === 'image' && item.clipMaskId) {
+            const maskTarget = findClipMaskTarget(layers, item);
+            if (maskTarget) result.add(maskTarget.id);
+          } else if (item.type !== 'image') {
+            for (const c of layers) {
+              if (c.type === 'image' && c.clipMaskId === item.id) {
+                result.add(c.id);
+              }
+            }
+          }
+        }
+        return result;
+      },
+      [layers]
+    );
+
+    const computeSelectionBounds = useCallback(
+      (layerIds: string[], padding = 0): SelectionBounds | null => {
+        const stage = stageRef.current;
+        if (!stage || layerIds.length === 0) return null;
+        const expanded = expandSelectionWithMasks(layerIds);
+        const safeZoom = Math.max(0.05, zoom);
+        const contentLayer = stage.getLayers()[0];
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (const id of expanded) {
+          const layer = layers.find((l) => l.id === id);
+          if (!layer || !layer.visible) continue;
+          const node = nodeMapRef.current.get(id);
+          if (node) {
+            const rect = node.getClientRect({
+              skipTransform: false,
+              relativeTo: contentLayer || stage,
+            });
+            if (rect.width > 0 && rect.height > 0) {
+              if (rect.x < minX) minX = rect.x;
+              if (rect.y < minY) minY = rect.y;
+              if (rect.x + rect.width > maxX) maxX = rect.x + rect.width;
+              if (rect.y + rect.height > maxY) maxY = rect.y + rect.height;
+              continue;
+            }
+          }
+          // Fallback if node is unmounted
+          const padS = layer.type !== 'image' ? (layer as ShapeLayer | TextLayer).strokeWidth || 0 : 0;
+          if (layer.x - padS < minX) minX = layer.x - padS;
+          if (layer.y - padS < minY) minY = layer.y - padS;
+          if (layer.x + layer.width + padS > maxX) maxX = layer.x + layer.width + padS;
+          if (layer.y + layer.height + padS > maxY) maxY = layer.y + layer.height + padS;
+        }
+
+        void safeZoom;
+        if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+        const pad = Math.max(0, padding || 0);
+        return {
+          x: Math.floor(minX - pad),
+          y: Math.floor(minY - pad),
+          width: Math.max(1, Math.ceil(maxX - minX + pad * 2)),
+          height: Math.max(1, Math.ceil(maxY - minY + pad * 2)),
+        };
+      },
+      [expandSelectionWithMasks, layers, zoom]
+    );
+
+    const renderSelectionDataUrl = useCallback(
+      async ({
+        layerIds,
+        padding = 0,
+        format,
+        quality,
+        scale = 1,
+        transparentBg = true,
+      }: SelectionExportOptions) => {
+        const stage = stageRef.current;
+        if (!stage) throw new Error('Canvas is not ready for export.');
+        const expanded = expandSelectionWithMasks(layerIds);
+        if (expanded.size === 0) throw new Error('Select at least one layer to export.');
+
+        const fontFamilies = layers
+          .filter((l): l is TextLayer => l.type === 'text' && l.visible && expanded.has(l.id))
+          .map((l) => l.fontFamily);
+        await ensureFontsLoaded(fontFamilies);
+
+        const tr = transformerRef.current;
+        const prevTrVisible = tr ? tr.visible() : false;
+        const bgNode = stage.findOne('.canvas-bg');
+        const hideBg = Boolean(transparentBg && format !== 'jpeg');
+        const prevBgVisible = bgNode ? bgNode.visible() : true;
+        const prevVisibility = new Map<Konva.Node, boolean>();
+
+        try {
+          if (tr) tr.visible(false);
+          if (bgNode && hideBg) bgNode.visible(false);
+
+          for (const [id, node] of nodeMapRef.current.entries()) {
+            if (!expanded.has(id)) {
+              prevVisibility.set(node, node.visible());
+              node.visible(false);
+            }
+          }
+
+          setSnapGuides([]);
+          setSnapGaps([]);
+          setDragReadout(null);
+          setEditingTextId(null);
+
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          stage.batchDraw();
+
+          const bounds = computeSelectionBounds(layerIds, padding);
+          if (!bounds) throw new Error('Selected layer bounds could not be measured.');
+
+          const mimeType =
+            format === 'jpeg'
+              ? 'image/jpeg'
+              : format === 'webp'
+                ? 'image/webp'
+                : 'image/png';
+
+          return stage.toDataURL({
+            x: bounds.x * zoom,
+            y: bounds.y * zoom,
+            width: bounds.width * zoom,
+            height: bounds.height * zoom,
+            pixelRatio: (scale || 1) / zoom,
+            mimeType,
+            quality: format === 'png' ? undefined : Math.max(0.1, Math.min(1, quality)),
+          });
+        } finally {
+          for (const [node, wasVisible] of prevVisibility.entries()) {
+            node.visible(wasVisible);
+          }
+          if (bgNode && hideBg) bgNode.visible(prevBgVisible);
+          if (tr) tr.visible(prevTrVisible);
+          stage.batchDraw();
+        }
+      },
+      [computeSelectionBounds, expandSelectionWithMasks, layers, zoom]
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -3697,8 +4017,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           const res = await fetch(dataUrl);
           return await res.blob();
         },
+        getSelectionBounds: computeSelectionBounds,
+        exportSelectionToDataUrl: renderSelectionDataUrl,
+        exportSelectionToBlob: async (opts) => {
+          const dataUrl = await renderSelectionDataUrl(opts);
+          const res = await fetch(dataUrl);
+          return await res.blob();
+        },
       }),
-      [renderStageDataUrl]
+      [computeSelectionBounds, renderSelectionDataUrl, renderStageDataUrl]
     );
 
     const beginTextEdit = useCallback(
@@ -5207,7 +5534,44 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     />
                   );
                 }
+                const hasLayerFade = isOpacityFadeActive(layer.opacityFade);
                 if (layer.type === 'text') {
+                  if (hasLayerFade && editingTextId !== layer.id) {
+                    const innerProps = {
+                      x: 0,
+                      y: 0,
+                      rotation: 0,
+                      opacity: 1,
+                      draggable: false,
+                    };
+                    return (
+                      <OpacityFadeMaskedGroup
+                        key={layer.id}
+                        layer={layer}
+                        commonProps={commonProps}
+                        onRegisterNode={registerNode}
+                        onDblClick={() => {
+                          if (layer.locked) return;
+                          if (linkedPhotos.length > 0) {
+                            onEditFadeChange?.(null);
+                            onEditClipPhotoChange?.(linkedPhotos[0].id);
+                            onSelectLayers([linkedPhotos[0].id]);
+                            return;
+                          }
+                          onSelectLayers([layer.id]);
+                          beginTextEdit(layer);
+                        }}
+                      >
+                        <StyledTextNode
+                          layer={layer}
+                          isEditing={false}
+                          commonProps={innerProps}
+                          onRegisterNode={() => {}}
+                          onDblClick={() => {}}
+                        />
+                      </OpacityFadeMaskedGroup>
+                    );
+                  }
                   return (
                     <StyledTextNode
                       key={layer.id}
@@ -5229,6 +5593,50 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     />
                   );
                 }
+                const shapeLowerLayers = isFrostedGlassActive(layer)
+                  ? layers.slice(0, layers.findIndex((item) => item.id === layer.id))
+                  : undefined;
+                if (hasLayerFade) {
+                  const innerProps = {
+                    x: 0,
+                    y: 0,
+                    rotation: 0,
+                    opacity: 1,
+                    draggable: false,
+                  };
+                  return (
+                    <OpacityFadeMaskedGroup
+                      key={layer.id}
+                      layer={layer}
+                      commonProps={commonProps}
+                      onRegisterNode={registerNode}
+                      onDblClick={() => {
+                        if (layer.locked) return;
+                        if (linkedPhotos.length > 0) {
+                          onEditFadeChange?.(null);
+                          onEditClipPhotoChange?.(linkedPhotos[0].id);
+                          onSelectLayers([linkedPhotos[0].id]);
+                          return;
+                        }
+                        if (layer.type === 'path') {
+                          onSelectLayers([layer.id]);
+                          onEditPathChange?.(layer.id);
+                        }
+                      }}
+                    >
+                      <ShapeNode
+                        layer={{ ...layer, x: 0, y: 0, rotation: 0, opacity: 1 }}
+                        commonProps={innerProps}
+                        onRegisterNode={() => {}}
+                        canvasConfig={isFrostedGlassActive(layer) ? canvas : undefined}
+                        lowerLayers={shapeLowerLayers}
+                        nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
+                        backdropTick={backdropTick}
+                        onDblClick={() => {}}
+                      />
+                    </OpacityFadeMaskedGroup>
+                  );
+                }
                 return (
                   <ShapeNode
                     key={layer.id}
@@ -5236,11 +5644,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     commonProps={commonProps}
                     onRegisterNode={registerNode}
                     canvasConfig={isFrostedGlassActive(layer) ? canvas : undefined}
-                    lowerLayers={
-                      isFrostedGlassActive(layer)
-                        ? layers.slice(0, layers.findIndex((item) => item.id === layer.id))
-                        : undefined
-                    }
+                    lowerLayers={shapeLowerLayers}
                     nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
                     backdropTick={backdropTick}
                     onDblClick={() => {
@@ -5475,7 +5879,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               );
             })()}
 
-          {/* On-Canvas Photo Opacity Fade Gradient Handles Overlay */}
+          {/* On-Canvas Opacity Fade Gradient Handles Overlay (Photos, Shapes, and Text) */}
           {isSelectMode &&
             !editingTextId &&
             !editingPathLayerId &&
@@ -5484,8 +5888,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             editingFadeLayerId &&
             (() => {
               const target = layers.find(
-                (l): l is ImageLayer =>
-                  l.id === editingFadeLayerId && l.type === 'image' && !l.locked
+                (l) => l.id === editingFadeLayerId && !l.locked
               );
               if (!target) return null;
               return (
@@ -5495,63 +5898,6 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   onUpdateLive={(id, patch) => onUpdateLayerLocal(id, patch)}
                   onCommit={(id, patch) => onCommitLayerUpdate(id, patch)}
                   onDone={() => onEditFadeChange?.(null)}
-                />
-              );
-            })()}
-
-          {/* On-Canvas Interactive Gradient Handles Overlay (Canvas BG, Text, Shapes) */}
-          {isSelectMode &&
-            !editingTextId &&
-            !editingPathLayerId &&
-            !editingWarpLayerId &&
-            !editingFadeLayerId &&
-            !blurOverlayLayer &&
-            editingGradientTarget &&
-            (() => {
-              if (editingGradientTarget === 'canvas') {
-                if (!canvas.backgroundGradient.enabled) return null;
-                return (
-                  <GradientHandlesOverlay
-                    box={{
-                      x: 0,
-                      y: 0,
-                      width: canvas.width,
-                      height: canvas.height,
-                      rotation: 0,
-                      label: 'Canvas Background',
-                    }}
-                    gradient={canvas.backgroundGradient}
-                    zoom={zoom}
-                    isCanvasBg
-                    onUpdateLive={(next) => onUpdateCanvasGradient?.(next)}
-                    onCommit={(next) => onUpdateCanvasGradient?.(next)}
-                    onDone={() => onEditGradientChange?.(null)}
-                  />
-                );
-              }
-              const target = layers.find(
-                (l): l is TextLayer | ShapeLayer =>
-                  l.id === editingGradientTarget &&
-                  l.type !== 'image' &&
-                  !l.locked &&
-                  Boolean(l.fillGradient?.enabled)
-              );
-              if (!target || !target.fillGradient) return null;
-              return (
-                <GradientHandlesOverlay
-                  box={{
-                    x: target.x,
-                    y: target.y,
-                    width: target.width,
-                    height: target.height,
-                    rotation: target.rotation || 0,
-                    label: target.name,
-                  }}
-                  gradient={target.fillGradient}
-                  zoom={zoom}
-                  onUpdateLive={(next) => onUpdateLayerLocal(target.id, { fillGradient: next })}
-                  onCommit={(next) => onCommitLayerUpdate(target.id, { fillGradient: next })}
-                  onDone={() => onEditGradientChange?.(null)}
                 />
               );
             })()}
@@ -6129,6 +6475,45 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     title="Bring to Front"
                   >
                     <ArrowUpToLine className="w-3 h-3" />
+                  </button>
+                )}
+                {sel.type !== 'image' && !sel.locked && onEditFadeChange && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = normalizeOpacityFade(sel.opacityFade);
+                        if (!cur.enabled) {
+                          onCommitLayerUpdate(sel.id, {
+                            opacityFade: { ...DEFAULT_OPACITY_FADE, ...cur, enabled: true },
+                          });
+                        }
+                        onEditGradientChange?.(null);
+                        onEditClipPhotoChange?.(null);
+                        onEditFadeChange(sel.id);
+                      }}
+                      className={`h-6 px-1.5 rounded inline-flex items-center gap-1 text-[10px] font-medium cursor-pointer ${
+                        isOpacityFadeActive(sel.opacityFade)
+                          ? 'bg-[#84CC16]/20 text-[#A3E635] hover:bg-[#84CC16]/30'
+                          : 'hover:bg-[#84CC16]/15 hover:text-[#A3E635]'
+                      }`}
+                      title="Edit opacity fade handles on canvas"
+                    >
+                      <Contrast className="w-3 h-3" />
+                      Fade
+                    </button>
+                    <div className="w-px h-4 bg-[#242C24] mx-0.5" />
+                  </>
+                )}
+                {onOpenExportSelection && (
+                  <button
+                    type="button"
+                    onClick={onOpenExportSelection}
+                    className="w-6 h-6 rounded hover:bg-[#84CC16]/15 hover:text-[#A3E635] flex items-center justify-center cursor-pointer"
+                    title="Export selection"
+                    aria-label="Export selection"
+                  >
+                    <Download className="w-3 h-3" />
                   </button>
                 )}
                 {onDuplicateLayer && (

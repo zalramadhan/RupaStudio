@@ -1,13 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeftRight, Check, RotateCcw } from 'lucide-react';
-import type { ImageLayer, PhotoOpacityFadeConfig } from '../types/editor';
+import type { CanvasLayer, PhotoOpacityFadeConfig } from '../types/editor';
 import { DEFAULT_OPACITY_FADE, normalizeOpacityFade } from '../lib/photoGradients';
 
 interface OpacityFadeOverlayProps {
-  layer: ImageLayer;
+  layer: CanvasLayer;
   zoom: number;
-  onUpdateLive: (id: string, patch: Partial<ImageLayer>) => void;
-  onCommit: (id: string, patch: Partial<ImageLayer>) => void;
+  onUpdateLive: (id: string, patch: Partial<CanvasLayer>) => void;
+  onCommit: (id: string, patch: Partial<CanvasLayer>) => void;
   onDone: () => void;
 }
 

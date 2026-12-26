@@ -6,6 +6,7 @@ import {
   ArrowUpToLine,
   ClipboardPaste,
   Copy,
+  Download,
   Group,
   Link2,
   Lock,
@@ -49,6 +50,7 @@ interface CanvasContextMenuProps {
   onSetAsBackground?: () => void;
   onCreateClippingMask?: () => void;
   onReleaseClippingMask?: () => void;
+  onExportSelection?: () => void;
   onDelete: () => void;
 }
 
@@ -77,6 +79,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   onSetAsBackground,
   onCreateClippingMask,
   onReleaseClippingMask,
+  onExportSelection,
   onDelete,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -102,7 +105,7 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
   if (!menu) return null;
 
   const menuW = 220;
-  const menuH = selectedCount > 0 ? 390 : 60;
+  const menuH = selectedCount > 0 ? 428 : 60;
   const left = Math.min(menu.x, window.innerWidth - menuW - 8);
   const top = Math.min(menu.y, window.innerHeight - menuH - 8);
 
@@ -203,6 +206,20 @@ export const CanvasContextMenu: React.FC<CanvasContextMenuProps> = ({
                 icon={isLocked ? Unlock : Lock}
                 label={isLocked ? 'Unlock Layer' : 'Lock Layer'}
                 onClick={() => run(onToggleLock)}
+              />
+            </>
+          )}
+          {onExportSelection && (
+            <>
+              <Divider />
+              <MenuItem
+                icon={Download}
+                label={
+                  selectedCount > 1
+                    ? `Export Selection (${selectedCount})...`
+                    : 'Export Selection...'
+                }
+                onClick={() => run(onExportSelection)}
               />
             </>
           )}

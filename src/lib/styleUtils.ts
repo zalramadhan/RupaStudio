@@ -6,6 +6,7 @@ import type {
   ImageBlurConfig,
   ImageFrameShape,
   PhotoFilterPresetId,
+  PhotoOpacityFadeConfig,
   SavedTextStyle,
   TextEffect3D,
   TextLayer,
@@ -25,6 +26,7 @@ export interface CopiedLayerStyle {
   grainEffect?: GrainEffect;
   blur?: number;
   blurConfig?: ImageBlurConfig;
+  opacityFade?: PhotoOpacityFadeConfig;
   // Shared visual fill/stroke
   fill?: string;
   fillGradient?: GradientFill;
@@ -66,6 +68,7 @@ export function extractLayerStyle(layer: CanvasLayer): CopiedLayerStyle {
     shadowOffsetX: layer.shadowOffsetX,
     shadowOffsetY: layer.shadowOffsetY,
     shadowOpacity: layer.shadowOpacity,
+    opacityFade: layer.opacityFade ? { ...layer.opacityFade } : undefined,
   };
 
   if (layer.type === 'text') {
@@ -135,6 +138,7 @@ export function buildStylePatchForLayer(
     shadowOffsetX: style.shadowOffsetX,
     shadowOffsetY: style.shadowOffsetY,
     shadowOpacity: style.shadowOpacity,
+    ...(style.opacityFade !== undefined ? { opacityFade: { ...style.opacityFade } } : {}),
   };
 
   if (target.type === 'text') {

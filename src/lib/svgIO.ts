@@ -16,6 +16,8 @@ import {
   type AbsPathNode,
 } from './vectorPath';
 import { getGradientBoxGeometry, getNormalizedStops } from './gradientUtils';
+import { isOpacityFadeActive, normalizeOpacityFade } from './photoGradients';
+import type { PhotoOpacityFadeConfig } from '../types/editor';
 
 // ---------------------------------------------------------------------------
 // Minimal 2D Affine Matrix helpers for SVG transforms
@@ -763,14 +765,112 @@ function strokeDashAttr(layer: ShapeLayer): string {
   return '';
 }
 
+function buildSvgOpacityFadeMaskDef(
+  maskId: string,
+  gradId: string,
+  cfg: PhotoOpacityFadeConfig,
+  w: number,
+  h: number
+): string {
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  const pad = Math.max(40, Math.max(safeW, safeH) * 0.5);
+  const sx = cfg.startX * safeW;
+  const sy = cfg.startY * safeH;
+  const ex = cfg.endX * safeW;
+  const ey = cfg.endY * safeH;
+  const aStart = cfg.invert ? 0 : 1;
+  const aEnd = cfg.invert ? 1 : 0;
+  const soft = Math.max(0.02, Math.min(1, cfg.softness));
+  const holdStop = Math.max(0, Math.min(0.92, (1 - soft) * 0.48));
+  const endStop = Math.min(1, Math.max(holdStop + 0.04, 1 - (1 - soft) * 0.48));
+  const midStop = (holdStop + endStop) * 0.5;
+  const aMid = (aStart + aEnd) * 0.5;
+  const stops = [
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="${aStart.toFixed(3)}" />`,
+    holdStop > 0.01 ? `<stop offset="${(holdStop * 100).toFixed(1)}%" stop-color="#FFFFFF" stop-opacity="${aStart.toFixed(3)}" />` : '',
+    `<stop offset="${(midStop * 100).toFixed(1)}%" stop-color="#FFFFFF" stop-opacity="${aMid.toFixed(3)}" />`,
+    endStop < 0.99 ? `<stop offset="${(endStop * 100).toFixed(1)}%" stop-color="#FFFFFF" stop-opacity="${aEnd.toFixed(3)}" />` : '',
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="${aEnd.toFixed(3)}" />`,
+  ].join('');
+  const gradDef =
+    cfg.mode === 'radial'
+      ? `<radialGradient id="${gradId}" gradientUnits="userSpaceOnUse" cx="${sx.toFixed(2)}" cy="${sy.toFixed(2)}" r="${Math.max(4, Math.hypot(ex - sx, ey - sy)).toFixed(2)}">${stops}</radialGradient>`
+      : `<linearGradient id="${gradId}" gradientUnits="userSpaceOnUse" x1="${sx.toFixed(2)}" y1="${sy.toFixed(2)}" x2="${ex.toFixed(2)}" y2="${ey.toFixed(2)}">${stops}</linearGradient>`;
+  const maskDef = `<mask id="${maskId}" maskUnits="userSpaceOnUse" x="${(-pad).toFixed(1)}" y="${(-pad).toFixed(1)}" width="${(safeW + pad * 2).toFixed(1)}" height="${(safeH + pad * 2).toFixed(1)}"><rect x="${(-pad).toFixed(1)}" y="${(-pad).toFixed(1)}" width="${(safeW + pad * 2).toFixed(1)}" height="${(safeH + pad * 2).toFixed(1)}" fill="url(#${gradId})" /></mask>`;
+  return `${gradDef}${maskDef}`;
+}
+
+function computeLayerWorldBounds(layer: CanvasLayer): { minX: number; minY: number; maxX: number; maxY: number } {
+  const strokePad =
+    layer.type !== 'image' ? Math.max(0, ((layer as ShapeLayer | TextLayer).strokeWidth || 0) / 2) : 0;
+  const shadowPad = layer.shadowEnabled
+    ? Math.max(0, (layer.shadowBlur || 0) * 0.75 + Math.max(Math.abs(layer.shadowOffsetX || 0), Math.abs(layer.shadowOffsetY || 0)))
+    : 0;
+  const pad = strokePad + shadowPad;
+  const rad = ((layer.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const corners = [
+    [0, 0],
+    [layer.width, 0],
+    [layer.width, layer.height],
+    [0, layer.height],
+  ].map(([lx, ly]) => ({
+    x: layer.x + lx * cos - ly * sin,
+    y: layer.y + lx * sin + ly * cos,
+  }));
+  return {
+    minX: Math.min(...corners.map((c) => c.x)) - pad,
+    minY: Math.min(...corners.map((c) => c.y)) - pad,
+    maxX: Math.max(...corners.map((c) => c.x)) + pad,
+    maxY: Math.max(...corners.map((c) => c.y)) + pad,
+  };
+}
+
 export function exportCanvasToSvg(
   canvas: CanvasConfig,
   layers: CanvasLayer[],
-  options: { transparentBg?: boolean } = {}
+  options: {
+    transparentBg?: boolean;
+    layerIds?: string[];
+    cropToBounds?: boolean;
+    padding?: number;
+  } = {}
 ): string {
   const defs: string[] = [];
   const body: string[] = [];
   let gradIdx = 0;
+  let maskIdx = 0;
+
+  const filterSet = options.layerIds && options.layerIds.length > 0 ? new Set(options.layerIds) : null;
+  const exportLayers = layers.filter((l) => l.visible && (!filterSet || filterSet.has(l.id)));
+
+  let viewX = 0;
+  let viewY = 0;
+  let viewW = canvas.width;
+  let viewH = canvas.height;
+
+  if (options.cropToBounds && exportLayers.length > 0) {
+    const pad = Math.max(0, options.padding ?? 0);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const l of exportLayers) {
+      const b = computeLayerWorldBounds(l);
+      if (b.minX < minX) minX = b.minX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      viewX = minX - pad;
+      viewY = minY - pad;
+      viewW = Math.max(1, maxX - minX + pad * 2);
+      viewH = Math.max(1, maxY - minY + pad * 2);
+    }
+  }
 
   if (!options.transparentBg) {
     if (canvas.backgroundGradient && canvas.backgroundGradient.enabled) {
@@ -784,8 +884,7 @@ export function exportCanvasToSvg(
     }
   }
 
-  for (const layer of layers) {
-    if (!layer.visible) continue;
+  for (const layer of exportLayers) {
     const tx = layer.x;
     const ty = layer.y;
     const rot = layer.rotation || 0;
@@ -794,12 +893,19 @@ export function exportCanvasToSvg(
         ? `transform="translate(${tx.toFixed(2)} ${ty.toFixed(2)}) rotate(${rot.toFixed(2)})"`
         : `transform="translate(${tx.toFixed(2)} ${ty.toFixed(2)})"`;
     const opAttr = layer.opacity < 0.999 ? ` opacity="${layer.opacity.toFixed(3)}"` : '';
+    let maskAttr = '';
+    if (isOpacityFadeActive(layer.opacityFade)) {
+      const mid = `fade-mask-${maskIdx++}`;
+      const mgid = `fade-grad-${gradIdx++}`;
+      defs.push(buildSvgOpacityFadeMaskDef(mid, mgid, normalizeOpacityFade(layer.opacityFade), layer.width, layer.height));
+      maskAttr = ` mask="url(#${mid})"`;
+    }
 
     if (layer.type === 'image') {
       const img = layer as ImageLayer;
       if (img.src) {
         body.push(
-          `<image ${transform}${opAttr} width="${img.width.toFixed(2)}" height="${img.height.toFixed(2)}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid slice" />`
+          `<image ${transform}${opAttr}${maskAttr} width="${img.width.toFixed(2)}" height="${img.height.toFixed(2)}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid slice" />`
         );
       }
       continue;
@@ -815,6 +921,12 @@ export function exportCanvasToSvg(
       const lh = (t.lineHeight || 1.2) * t.fontSize;
       const fontStyle = t.fontStyle === 'italic' ? ' font-style="italic"' : '';
       const letterSpacing = t.letterSpacing ? ` letter-spacing="${t.letterSpacing}"` : '';
+      let fillAttr = escapeXml(t.fill);
+      if (t.fillGradient && t.fillGradient.enabled) {
+        const gid = `txt-grad-${gradIdx++}`;
+        defs.push(buildSvgGradientDef(gid, t.fillGradient));
+        fillAttr = `url(#${gid})`;
+      }
       const strokeAttr =
         t.strokeWidth > 0
           ? ` stroke="${escapeXml(t.stroke)}" stroke-width="${t.strokeWidth}" paint-order="stroke"`
@@ -826,7 +938,7 @@ export function exportCanvasToSvg(
         )
         .join('');
       body.push(
-        `<text ${transform}${opAttr} font-family="${escapeXml(t.fontFamily)}, sans-serif" font-size="${t.fontSize}" font-weight="${t.fontWeight}"${fontStyle}${letterSpacing} text-anchor="${alignAnchor}" fill="${escapeXml(t.fill)}"${strokeAttr}>${tspans}</text>`
+        `<text ${transform}${opAttr}${maskAttr} font-family="${escapeXml(t.fontFamily)}, sans-serif" font-size="${t.fontSize}" font-weight="${t.fontWeight}"${fontStyle}${letterSpacing} text-anchor="${alignAnchor}" fill="${fillAttr}"${strokeAttr}>${tspans}</text>`
       );
       continue;
     }
@@ -854,13 +966,13 @@ export function exportCanvasToSvg(
       const d = buildNormalizedSubPathsD(subPaths, sh.width, sh.height);
       const fillRule = subPaths.length > 1 ? ' fill-rule="evenodd"' : '';
       body.push(
-        `<path ${transform}${opAttr} d="${d}" fill="${fillAttr}"${fillRule}${strokeAttr} />`
+        `<path ${transform}${opAttr}${maskAttr} d="${d}" fill="${fillAttr}"${fillRule}${strokeAttr} />`
       );
     } else if (sh.type === 'line') {
       const yMid = sh.height / 2;
       const lineColor = sh.stroke && sh.stroke !== 'transparent' ? sh.stroke : sh.fill;
       body.push(
-        `<line ${transform}${opAttr} x1="0" y1="${yMid.toFixed(2)}" x2="${sh.width.toFixed(2)}" y2="${yMid.toFixed(2)}" stroke="${escapeXml(lineColor)}" stroke-width="${Math.max(1, sh.strokeWidth || sh.height)}" stroke-linecap="round"${strokeDashAttr(sh)} />`
+        `<line ${transform}${opAttr}${maskAttr} x1="0" y1="${yMid.toFixed(2)}" x2="${sh.width.toFixed(2)}" y2="${yMid.toFixed(2)}" stroke="${escapeXml(lineColor)}" stroke-width="${Math.max(1, sh.strokeWidth || sh.height)}" stroke-linecap="round"${strokeDashAttr(sh)} />`
       );
     } else {
       const conv = shapeToVectorPath(sh);
@@ -870,15 +982,15 @@ export function exportCanvasToSvg(
           sh.width,
           sh.height
         );
-        body.push(`<path ${transform}${opAttr} d="${d}" fill="${fillAttr}"${strokeAttr} />`);
+        body.push(`<path ${transform}${opAttr}${maskAttr} d="${d}" fill="${fillAttr}"${strokeAttr} />`);
       } else {
         body.push(
-          `<rect ${transform}${opAttr} width="${sh.width.toFixed(2)}" height="${sh.height.toFixed(2)}" rx="${sh.cornerRadius || 0}" fill="${fillAttr}"${strokeAttr} />`
+          `<rect ${transform}${opAttr}${maskAttr} width="${sh.width.toFixed(2)}" height="${sh.height.toFixed(2)}" rx="${sh.cornerRadius || 0}" fill="${fillAttr}"${strokeAttr} />`
         );
       }
     }
   }
 
   const defsBlock = defs.length > 0 ? `<defs>${defs.join('')}</defs>` : '';
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">${defsBlock}${body.join('')}</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(viewW)}" height="${Math.round(viewH)}" viewBox="${viewX.toFixed(2)} ${viewY.toFixed(2)} ${viewW.toFixed(2)} ${viewH.toFixed(2)}">${defsBlock}${body.join('')}</svg>`;
 }
