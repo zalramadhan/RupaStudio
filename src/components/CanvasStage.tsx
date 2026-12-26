@@ -154,6 +154,16 @@ import {
 } from '../lib/clippingMask';
 import { ClipMaskGuideOverlay } from './ClipMaskGuideOverlay';
 import { OpacityFadeOverlay } from './OpacityFadeOverlay';
+import { GradientHandlesOverlay } from './GradientHandlesOverlay';
+import {
+  createCanvasGradient,
+  getKonvaGradientProps,
+} from '../lib/gradientUtils';
+import { GradientHandlesOverlay } from './GradientHandlesOverlay';
+import {
+  createCanvasGradient,
+  getKonvaGradientProps,
+} from '../lib/gradientUtils';
 import {
   applyGradientFilterToCanvas,
   applyOpacityFadeToCanvas,
@@ -256,6 +266,9 @@ interface CanvasStageProps {
   onEditWarpChange?: (layerId: string | null) => void;
   editingFadeLayerId?: string | null;
   onEditFadeChange?: (layerId: string | null) => void;
+  editingGradientTarget?: string | null;
+  onEditGradientChange?: (target: string | null) => void;
+  onUpdateCanvasGradient?: (next: import('../types/editor').GradientFill) => void;
   editingClipPhotoId?: string | null;
   onEditClipPhotoChange?: (layerId: string | null) => void;
   onOpenFilterGallery?: (layerId: string) => void;
@@ -1082,27 +1095,15 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       if (hasGradient && layer.fillGradient) {
         if (isCurved && curvedTextGeometry) {
           const span = curvedTextGeometry.radius + layer.fontSize;
-          const angleRad = ((layer.fillGradient.angle ?? 90) * Math.PI) / 180;
-          const gx1 = curvedTextGeometry.cx - Math.cos(angleRad) * span;
-          const gy1 = curvedTextGeometry.cy - Math.sin(angleRad) * span;
-          const gx2 = curvedTextGeometry.cx + Math.cos(angleRad) * span;
-          const gy2 = curvedTextGeometry.cy + Math.sin(angleRad) * span;
-          const grad = targetCtx.createLinearGradient(gx1, gy1, gx2, gy2);
-          grad.addColorStop(0, layer.fillGradient.from);
-          grad.addColorStop(1, layer.fillGradient.to);
-          return grad;
-        }
-        if (gradPts) {
-          const grad = targetCtx.createLinearGradient(
-            gradPts.start.x,
-            gradPts.start.y,
-            gradPts.end.x,
-            gradPts.end.y
+          return createCanvasGradient(
+            targetCtx,
+            layer.fillGradient,
+            span * 2,
+            span * 2,
+            { x: span - curvedTextGeometry.cx, y: span - curvedTextGeometry.cy }
           );
-          grad.addColorStop(0, layer.fillGradient.from);
-          grad.addColorStop(1, layer.fillGradient.to);
-          return grad;
         }
+        return createCanvasGradient(targetCtx, layer.fillGradient, layer.width, textH);
       }
       return layer.fill;
     };
@@ -1356,15 +1357,13 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               let fillStyle: string | CanvasGradient = layer.fill;
               if (hasGradient && layer.fillGradient) {
                 const span = radius + layer.fontSize;
-                const angleRad = ((layer.fillGradient.angle ?? 90) * Math.PI) / 180;
-                const gx1 = cx - Math.cos(angleRad) * span;
-                const gy1 = cy - Math.sin(angleRad) * span;
-                const gx2 = cx + Math.cos(angleRad) * span;
-                const gy2 = cy + Math.sin(angleRad) * span;
-                const grad = rawCtx.createLinearGradient(gx1, gy1, gx2, gy2);
-                grad.addColorStop(0, layer.fillGradient.from);
-                grad.addColorStop(1, layer.fillGradient.to);
-                fillStyle = grad;
+                fillStyle = createCanvasGradient(
+                  rawCtx,
+                  layer.fillGradient,
+                  span * 2,
+                  span * 2,
+                  { x: span - cx, y: span - cy }
+                );
               }
 
               rawCtx.fillStyle = fillStyle;
@@ -1564,16 +1563,8 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               }
 
               let fillStyle: string | CanvasGradient = layer.fill;
-              if (hasGradient && layer.fillGradient && gradPts) {
-                const grad = rawCtx.createLinearGradient(
-                  gradPts.start.x,
-                  gradPts.start.y,
-                  gradPts.end.x,
-                  gradPts.end.y
-                );
-                grad.addColorStop(0, layer.fillGradient.from);
-                grad.addColorStop(1, layer.fillGradient.to);
-                fillStyle = grad;
+              if (hasGradient && layer.fillGradient) {
+                fillStyle = createCanvasGradient(rawCtx, layer.fillGradient, layer.width, textH);
               }
 
               rawCtx.fillStyle = fillStyle;
@@ -1765,14 +1756,9 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           align={layer.textAlign}
           lineHeight={layer.lineHeight}
           letterSpacing={layer.letterSpacing}
-          fill={hasGradient ? undefined : layer.fill}
-          fillLinearGradientStartPoint={gradPts?.start}
-          fillLinearGradientEndPoint={gradPts?.end}
-          fillLinearGradientColorStops={
-            hasGradient && layer.fillGradient
-              ? [0, layer.fillGradient.from, 1, layer.fillGradient.to]
-              : undefined
-          }
+          {...(hasGradient && layer.fillGradient
+            ? getKonvaGradientProps(layer.fillGradient, layer.width, textH)
+            : { fill: layer.fill })}
           stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
           strokeWidth={layer.strokeWidth > 0 ? layer.strokeWidth : 0}
           fillAfterStrokeEnabled={layer.strokeWidth > 0}
@@ -1885,11 +1871,7 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
 
   const makeFill = (): string | CanvasGradient => {
     if (layer.fillGradient?.enabled) {
-      const pts = getBoxGradientPoints(w, h, layer.fillGradient.angle ?? 135);
-      const grad = ctx.createLinearGradient(pts.start.x, pts.start.y, pts.end.x, pts.end.y);
-      grad.addColorStop(0, layer.fillGradient.from);
-      grad.addColorStop(1, layer.fillGradient.to);
-      return grad;
+      return createCanvasGradient(ctx, layer.fillGradient, w, h);
     }
     return layer.fill;
   };
@@ -2114,13 +2096,10 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
     ? getBoxGradientPoints(layer.width, layer.height, layer.fillGradient?.angle ?? 135)
     : null;
 
-  const fillProps = hasGradient && layer.fillGradient && gradPts
-    ? {
-        fillLinearGradientStartPoint: gradPts.start,
-        fillLinearGradientEndPoint: gradPts.end,
-        fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
-      }
-    : { fill: isNoFill ? undefined : layer.fill };
+  const fillProps =
+    hasGradient && layer.fillGradient
+      ? getKonvaGradientProps(layer.fillGradient, layer.width, layer.height)
+      : { fill: isNoFill ? undefined : layer.fill };
 
   const fxProps = {
     globalCompositeOperation: layer.blendMode || 'source-over',
@@ -2225,12 +2204,8 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         radius={r}
         scaleX={r > 0 ? layer.width / (r * 2) : 1}
         scaleY={r > 0 ? layer.height / (r * 2) : 1}
-        {...(hasGradient && layer.fillGradient && cGradPts
-          ? {
-              fillLinearGradientStartPoint: { x: cGradPts.start.x - r, y: cGradPts.start.y - r },
-              fillLinearGradientEndPoint: { x: cGradPts.end.x - r, y: cGradPts.end.y - r },
-              fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
-            }
+        {...(hasGradient && layer.fillGradient
+          ? getKonvaGradientProps(layer.fillGradient, r * 2, r * 2, { x: r, y: r })
           : { fill: isNoFill ? undefined : layer.fill })}
         stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
         strokeWidth={layer.strokeWidth}
@@ -2276,10 +2251,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
               const x2 = layer.lineEndCap === 'arrow' ? Math.max(w / 2, w - capOffset * 0.7) : w;
               let strokeCol: string | CanvasGradient = layer.fill;
               if (hasGradient && layer.fillGradient) {
-                const g = rawCtx.createLinearGradient(0, cy, w, cy);
-                g.addColorStop(0, layer.fillGradient.from);
-                g.addColorStop(1, layer.fillGradient.to);
-                strokeCol = g;
+                strokeCol = createCanvasGradient(rawCtx, layer.fillGradient, w, Math.max(2, layer.height));
               }
               rawCtx.save();
               rawCtx.strokeStyle = strokeCol;
@@ -2478,12 +2450,8 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         ? getBoxGradientPoints(24, 24, layer.fillGradient.angle ?? 135)
         : null;
     const iconFillProps =
-      hasGradient && layer.fillGradient && iconGradPts
-        ? {
-            fillLinearGradientStartPoint: iconGradPts.start,
-            fillLinearGradientEndPoint: iconGradPts.end,
-            fillLinearGradientColorStops: [0, layer.fillGradient.from, 1, layer.fillGradient.to],
-          }
+      hasGradient && layer.fillGradient
+        ? getKonvaGradientProps(layer.fillGradient, 24, 24)
         : { fill: isNoFill ? undefined : layer.fill };
 
     const strokeColor = layer.strokeWidth > 0 ? layer.stroke : undefined;
@@ -3350,6 +3318,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onEditWarpChange,
       editingFadeLayerId = null,
       onEditFadeChange,
+      editingGradientTarget = null,
+      onEditGradientChange,
+      onUpdateCanvasGradient,
       editingClipPhotoId = null,
       onEditClipPhotoChange,
       onOpenFilterGallery,
@@ -3574,7 +3545,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         (editingTextId && selectedLayerIds.includes(editingTextId)) ||
         (editingPathLayerId && selectedLayerIds.includes(editingPathLayerId)) ||
         (editingWarpLayerId && selectedLayerIds.includes(editingWarpLayerId)) ||
-        (editingFadeLayerId && selectedLayerIds.includes(editingFadeLayerId))
+        (editingFadeLayerId && selectedLayerIds.includes(editingFadeLayerId)) ||
+        (editingGradientTarget &&
+          (editingGradientTarget === 'canvas' || selectedLayerIds.includes(editingGradientTarget)))
       ) {
         tr.nodes([]);
         tr.getLayer()?.batchDraw();
@@ -3597,6 +3570,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       editingPathLayerId,
       editingWarpLayerId,
       editingFadeLayerId,
+      editingGradientTarget,
       isSelectMode,
       showTransformControls,
       nodeRegistryTick,
@@ -4534,14 +4508,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   y={0}
                   width={canvas.width}
                   height={canvas.height}
-                  fillLinearGradientStartPoint={gradientPoints.start}
-                  fillLinearGradientEndPoint={gradientPoints.end}
-                  fillLinearGradientColorStops={[
-                    0,
-                    canvas.backgroundGradient.from,
-                    1,
-                    canvas.backgroundGradient.to,
-                  ]}
+                  {...getKonvaGradientProps(canvas.backgroundGradient, canvas.width, canvas.height)}
                 />
               ) : (
                 <Rect
@@ -4623,6 +4590,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
                     if (editingFadeLayerId && editingFadeLayerId !== layer.id) {
                       onEditFadeChange?.(null);
+                    }
+                    if (editingGradientTarget && editingGradientTarget !== layer.id) {
+                      onEditGradientChange?.(null);
+                    }
+                    if (editingGradientTarget && editingGradientTarget !== layer.id) {
+                      onEditGradientChange?.(null);
                     }
 
                     if (e.evt.shiftKey) {
@@ -5526,6 +5499,120 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
               );
             })()}
 
+          {/* On-Canvas Interactive Gradient Handles Overlay (Canvas BG, Text, Shapes) */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !editingFadeLayerId &&
+            !blurOverlayLayer &&
+            editingGradientTarget &&
+            (() => {
+              if (editingGradientTarget === 'canvas') {
+                if (!canvas.backgroundGradient.enabled) return null;
+                return (
+                  <GradientHandlesOverlay
+                    box={{
+                      x: 0,
+                      y: 0,
+                      width: canvas.width,
+                      height: canvas.height,
+                      rotation: 0,
+                      label: 'Canvas Background',
+                    }}
+                    gradient={canvas.backgroundGradient}
+                    zoom={zoom}
+                    isCanvasBg
+                    onUpdateLive={(next) => onUpdateCanvasGradient?.(next)}
+                    onCommit={(next) => onUpdateCanvasGradient?.(next)}
+                    onDone={() => onEditGradientChange?.(null)}
+                  />
+                );
+              }
+              const target = layers.find(
+                (l): l is TextLayer | ShapeLayer =>
+                  l.id === editingGradientTarget &&
+                  l.type !== 'image' &&
+                  !l.locked &&
+                  Boolean(l.fillGradient?.enabled)
+              );
+              if (!target || !target.fillGradient) return null;
+              return (
+                <GradientHandlesOverlay
+                  box={{
+                    x: target.x,
+                    y: target.y,
+                    width: target.width,
+                    height: target.height,
+                    rotation: target.rotation || 0,
+                    label: target.name,
+                  }}
+                  gradient={target.fillGradient}
+                  zoom={zoom}
+                  onUpdateLive={(next) => onUpdateLayerLocal(target.id, { fillGradient: next })}
+                  onCommit={(next) => onCommitLayerUpdate(target.id, { fillGradient: next })}
+                  onDone={() => onEditGradientChange?.(null)}
+                />
+              );
+            })()}
+
+          {/* On-Canvas Interactive Gradient Handles Overlay (Canvas BG, Text, Shapes) */}
+          {isSelectMode &&
+            !editingTextId &&
+            !editingPathLayerId &&
+            !editingWarpLayerId &&
+            !editingFadeLayerId &&
+            !blurOverlayLayer &&
+            editingGradientTarget &&
+            (() => {
+              if (editingGradientTarget === 'canvas') {
+                if (!canvas.backgroundGradient.enabled) return null;
+                return (
+                  <GradientHandlesOverlay
+                    box={{
+                      x: 0,
+                      y: 0,
+                      width: canvas.width,
+                      height: canvas.height,
+                      rotation: 0,
+                      label: 'Canvas Background',
+                    }}
+                    gradient={canvas.backgroundGradient}
+                    zoom={zoom}
+                    isCanvasBg
+                    onUpdateLive={(next) => onUpdateCanvasGradient?.(next)}
+                    onCommit={(next) => onUpdateCanvasGradient?.(next)}
+                    onDone={() => onEditGradientChange?.(null)}
+                  />
+                );
+              }
+              const target = layers.find(
+                (l): l is TextLayer | ShapeLayer =>
+                  l.id === editingGradientTarget &&
+                  l.type !== 'image' &&
+                  !l.locked &&
+                  Boolean(l.fillGradient?.enabled)
+              );
+              if (!target || !target.fillGradient) return null;
+              return (
+                <GradientHandlesOverlay
+                  box={{
+                    x: target.x,
+                    y: target.y,
+                    width: target.width,
+                    height: target.height,
+                    rotation: target.rotation || 0,
+                    label: target.name,
+                  }}
+                  gradient={target.fillGradient}
+                  zoom={zoom}
+                  onUpdateLive={(next) => onUpdateLayerLocal(target.id, { fillGradient: next })}
+                  onCommit={(next) => onCommitLayerUpdate(target.id, { fillGradient: next })}
+                  onDone={() => onEditGradientChange?.(null)}
+                />
+              );
+            })()}
+
           {/* Bezier Pen Tool Drawing Overlay (P) */}
           {toolMode === 'pen' && !spacePanning && onCreatePathLayer && (
             <PenDrawOverlay
@@ -5734,6 +5821,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           !editingPathLayerId &&
           !editingWarpLayerId &&
           !editingFadeLayerId &&
+          !editingGradientTarget &&
           toolMode !== 'pen' &&
           !blurOverlayLayer &&
           !dragReadout &&

@@ -1281,10 +1281,12 @@ export function buildTemplateFromSlide(
     baseSpec.fill = (shape.fill || '#84CC16').slice(0, 32);
     if (shape.fillGradient && shape.fillGradient.enabled) {
       baseSpec.fillGradient = {
+        ...shape.fillGradient,
         enabled: true,
         from: (shape.fillGradient.from || '#84CC16').slice(0, 32),
         to: (shape.fillGradient.to || '#22C55E').slice(0, 32),
         angle: Math.max(0, Math.min(360, Math.round(shape.fillGradient.angle ?? 90))),
+        stops: shape.fillGradient.stops?.map((s) => ({ ...s })),
       };
     }
     if (shape.strokeWidth > 0 && shape.stroke && shape.stroke !== 'transparent') {
@@ -1333,10 +1335,12 @@ export function buildTemplateFromSlide(
 
   if (canvas.backgroundGradient.enabled) {
     tpl.suggestedGradient = {
+      ...canvas.backgroundGradient,
       enabled: true,
       from: (canvas.backgroundGradient.from || '#0F172A').slice(0, 32),
       to: (canvas.backgroundGradient.to || '#1E293B').slice(0, 32),
       angle: Math.max(0, Math.min(360, Math.round(canvas.backgroundGradient.angle ?? 135))),
+      stops: canvas.backgroundGradient.stops?.map((s) => ({ ...s })),
     };
   }
 

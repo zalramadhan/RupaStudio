@@ -57,6 +57,8 @@ import type {
   TextTemplate,
   ToolMode,
 } from './types/editor';
+import { cloneGradientFill, gradientToCss } from './lib/gradientUtils';
+import { cloneGradientFill, gradientToCss } from './lib/gradientUtils';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
@@ -382,6 +384,7 @@ export default function App() {
   const [editingPathLayerId, setEditingPathLayerId] = useState<string | null>(null);
   const [editingWarpLayerId, setEditingWarpLayerId] = useState<string | null>(null);
   const [editingFadeLayerId, setEditingFadeLayerId] = useState<string | null>(null);
+  const [editingGradientTarget, setEditingGradientTarget] = useState<string | null>(null);
   const [editingClipPhotoId, setEditingClipPhotoId] = useState<string | null>(null);
   const [filterGalleryLayerId, setFilterGalleryLayerId] = useState<string | null>(null);
   const [removeBgLayerId, setRemoveBgLayerId] = useState<string | null>(null);
@@ -1019,7 +1022,7 @@ export default function App() {
         name: `${source.name} (Copy)`,
         canvas: {
           ...source.canvas,
-          backgroundGradient: { ...source.canvas.backgroundGradient },
+          backgroundGradient: cloneGradientFill(source.canvas.backgroundGradient),
         },
         layers: clonedLayers,
       };
@@ -1504,14 +1507,14 @@ export default function App() {
 
   const handleApplyBackgroundToAllSlides = useCallback(() => {
     const bgColor = canvas.backgroundColor;
-    const bgGrad = { ...canvas.backgroundGradient };
+    const bgGrad = cloneGradientFill(canvas.backgroundGradient);
     setSlides((prev) =>
       prev.map((s) => ({
         ...s,
         canvas: {
           ...s.canvas,
           backgroundColor: bgColor,
-          backgroundGradient: { ...bgGrad },
+          backgroundGradient: cloneGradientFill(bgGrad),
         },
       }))
     );
@@ -2588,7 +2591,7 @@ export default function App() {
         if (template.suggestedGradient && template.suggestedGradient.enabled) {
           handleUpdateCanvas({
             backgroundColor: template.suggestedCanvasBg || template.suggestedGradient.from,
-            backgroundGradient: { ...template.suggestedGradient },
+            backgroundGradient: cloneGradientFill(template.suggestedGradient),
           });
         } else if (template.suggestedCanvasBg) {
           handleUpdateCanvas({
@@ -3345,7 +3348,7 @@ export default function App() {
 
   const canvasPreviewBg = useMemo(() => {
     if (canvas.backgroundGradient.enabled) {
-      return `linear-gradient(${canvas.backgroundGradient.angle}deg, ${canvas.backgroundGradient.from}, ${canvas.backgroundGradient.to})`;
+      return gradientToCss(canvas.backgroundGradient);
     }
     return canvas.backgroundColor || '#131713';
   }, [canvas.backgroundColor, canvas.backgroundGradient]);
@@ -4065,6 +4068,14 @@ export default function App() {
           setEditingFadeLayerId(null);
           return;
         }
+        if (editingGradientTarget) {
+          setEditingGradientTarget(null);
+          return;
+        }
+        if (editingGradientTarget) {
+          setEditingGradientTarget(null);
+          return;
+        }
         if (editingClipPhotoId) {
           const editedImg = layersRef.current.find((l) => l.id === editingClipPhotoId);
           setEditingClipPhotoId(null);
@@ -4143,6 +4154,7 @@ export default function App() {
     editingPathLayerId,
     editingWarpLayerId,
     editingFadeLayerId,
+    editingGradientTarget,
     editingClipPhotoId,
     filterGalleryLayerId,
     removeBgLayerId,
@@ -4728,6 +4740,17 @@ export default function App() {
             onEditWarpChange={setEditingWarpLayerId}
             editingFadeLayerId={editingFadeLayerId}
             onEditFadeChange={setEditingFadeLayerId}
+            editingGradientTarget={editingGradientTarget}
+            onEditGradientChange={(target) => {
+              if (target) {
+                setEditingFadeLayerId(null);
+                setEditingClipPhotoId(null);
+              }
+              setEditingGradientTarget(target);
+            }}
+            onUpdateCanvasGradient={(backgroundGradient) =>
+              handleUpdateCanvas({ backgroundGradient })
+            }
             editingClipPhotoId={editingClipPhotoId}
             onEditClipPhotoChange={setEditingClipPhotoId}
             onOpenFilterGallery={setFilterGalleryLayerId}
@@ -4830,7 +4853,14 @@ export default function App() {
             editingFadeLayerId={editingFadeLayerId}
             onEditFadeChange={(id) => {
               setEditingClipPhotoId(null);
+              setEditingGradientTarget(null);
               setEditingFadeLayerId(id);
+            }}
+            editingGradientTarget={editingGradientTarget}
+            onEditGradientChange={(target) => {
+              setEditingFadeLayerId(null);
+              setEditingClipPhotoId(null);
+              setEditingGradientTarget(target);
             }}
             onEditClipPhoto={(imageId) => {
               setEditingFadeLayerId(null);
@@ -5036,7 +5066,14 @@ export default function App() {
                   editingFadeLayerId={editingFadeLayerId}
                   onEditFadeChange={(id) => {
                     setEditingClipPhotoId(null);
+                    setEditingGradientTarget(null);
                     setEditingFadeLayerId(id);
+                  }}
+                  editingGradientTarget={editingGradientTarget}
+                  onEditGradientChange={(target) => {
+                    setEditingFadeLayerId(null);
+                    setEditingClipPhotoId(null);
+                    setEditingGradientTarget(target);
                   }}
                   onEditClipPhoto={(imageId) => {
                     setEditingFadeLayerId(null);

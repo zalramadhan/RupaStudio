@@ -8,10 +8,11 @@ import {
   ChevronRight,
   LayoutGrid,
 } from 'lucide-react';
-import type { CanvasLayer, Slide } from '../types/editor';
+import type { CanvasLayer, GradientFill, Slide } from '../types/editor';
 import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { buildCssTextEffectStyle } from '../lib/textEffects';
 import { radialShapeToSvgPathD, resolveRadialShapeConfig } from '../lib/radialShape';
+import { gradientToCss } from '../lib/gradientUtils';
 
 interface CarouselGridModalProps {
   open: boolean;
@@ -25,9 +26,9 @@ interface CarouselGridModalProps {
   onReorderSlides: (fromIndex: number, toIndex: number) => void;
 }
 
-const getLayerFillStyle = (fill: string, grad?: { enabled: boolean; from: string; to: string; angle: number }) => {
+const getLayerFillStyle = (fill: string, grad?: GradientFill) => {
   if (grad?.enabled) {
-    return `linear-gradient(${grad.angle}deg, ${grad.from}, ${grad.to})`;
+    return gradientToCss(grad);
   }
   return fill;
 };
@@ -343,7 +344,7 @@ export const CarouselGridModal: React.FC<CarouselGridModalProps> = ({
               const isActive = slide.id === activeSlideId;
               const bgStyle: React.CSSProperties = slide.canvas.backgroundGradient.enabled
                 ? {
-                    background: `linear-gradient(${slide.canvas.backgroundGradient.angle}deg, ${slide.canvas.backgroundGradient.from}, ${slide.canvas.backgroundGradient.to})`,
+                    background: gradientToCss(slide.canvas.backgroundGradient),
                   }
                 : { backgroundColor: slide.canvas.backgroundColor };
 

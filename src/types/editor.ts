@@ -23,11 +23,33 @@ export type BlendMode =
   | 'hard-light'
   | 'difference';
 
+export type GradientType = 'linear' | 'radial';
+
+export interface GradientStop {
+  id: string;
+  offset: number; // 0 to 1
+  color: string; // hex color (#RRGGBB)
+  opacity?: number; // 0 to 1 (default 1)
+}
+
 export interface GradientFill {
   enabled: boolean;
   from: string;
   to: string;
   angle: number;
+  type?: GradientType;
+  stops?: GradientStop[];
+  /** Optional normalized linear start anchor (0..1 of target box). */
+  startX?: number;
+  startY?: number;
+  /** Optional normalized linear end anchor (0..1 of target box). */
+  endX?: number;
+  endY?: number;
+  /** Optional normalized radial center (0..1 of target box). */
+  centerX?: number;
+  centerY?: number;
+  /** Optional radial radius relative to max(width, height) / 2 (default 0.72). */
+  radius?: number;
 }
 
 export type ImageFrameShape =
@@ -59,12 +81,7 @@ export interface CanvasConfig {
   height: number;
   presetId: string;
   backgroundColor: string;
-  backgroundGradient: {
-    enabled: boolean;
-    from: string;
-    to: string;
-    angle: number;
-  };
+  backgroundGradient: GradientFill;
 }
 
 export interface Slide {
@@ -604,12 +621,7 @@ export interface TextTemplate {
   previewBg: string;
   previewAccent: string;
   suggestedCanvasBg?: string;
-  suggestedGradient?: {
-    enabled: boolean;
-    from: string;
-    to: string;
-    angle: number;
-  };
+  suggestedGradient?: GradientFill;
   fonts: string[];
   layers: TextTemplateLayerSpec[];
   isCustom?: boolean;

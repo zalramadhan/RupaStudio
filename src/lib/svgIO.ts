@@ -15,6 +15,7 @@ import {
   shapeToVectorPath,
   type AbsPathNode,
 } from './vectorPath';
+import { getGradientBoxGeometry, getNormalizedStops } from './gradientUtils';
 
 // ---------------------------------------------------------------------------
 // Minimal 2D Affine Matrix helpers for SVG transforms
@@ -711,12 +712,20 @@ function escapeXml(str: string): string {
 }
 
 function buildSvgGradientDef(id: string, grad: GradientFill): string {
-  const angleRad = ((grad.angle ?? 90) * Math.PI) / 180;
-  const x1 = 50 - Math.cos(angleRad) * 50;
-  const y1 = 50 - Math.sin(angleRad) * 50;
-  const x2 = 50 + Math.cos(angleRad) * 50;
-  const y2 = 50 + Math.sin(angleRad) * 50;
-  return `<linearGradient id="${id}" x1="${x1.toFixed(1)}%" y1="${y1.toFixed(1)}%" x2="${x2.toFixed(1)}%" y2="${y2.toFixed(1)}%"><stop offset="0%" stop-color="${escapeXml(grad.from)}" /><stop offset="100%" stop-color="${escapeXml(grad.to)}" /></linearGradient>`;
+  const geom = getGradientBoxGeometry(grad, 100, 100);
+  const stopsXml = getNormalizedStops(grad)
+    .map((s) => {
+      const op = s.opacity ?? 1;
+      const opAttr = op < 0.999 ? ` stop-opacity="${op.toFixed(3)}"` : '';
+      return `<stop offset="${(s.offset * 100).toFixed(1)}%" stop-color="${escapeXml(s.color)}"${opAttr} />`;
+    })
+    .join('');
+
+  if (geom.type === 'radial') {
+    return `<radialGradient id="${id}" cx="${geom.center.x.toFixed(1)}%" cy="${geom.center.y.toFixed(1)}%" r="${geom.radius.toFixed(1)}%">${stopsXml}</radialGradient>`;
+  }
+
+  return `<linearGradient id="${id}" x1="${geom.start.x.toFixed(1)}%" y1="${geom.start.y.toFixed(1)}%" x2="${geom.end.x.toFixed(1)}%" y2="${geom.end.y.toFixed(1)}%">${stopsXml}</linearGradient>`;
 }
 
 function buildNormalizedSubPathsD(

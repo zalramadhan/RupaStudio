@@ -44,6 +44,7 @@ import type {
 import { GRAPHIC_PRESET_CATEGORIES } from '../lib/graphicPresets';
 import { TEXTURE_PRESETS, type TexturePreset } from '../lib/texturePresets';
 import { SAMPLE_PHOTOS, SOCIAL_PRESETS, type SamplePhoto } from '../lib/presets';
+import { gradientToCss } from '../lib/gradientUtils';
 import { TEXT_TEMPLATES } from '../lib/templates';
 import {
   VECTOR_ICONS,
@@ -985,7 +986,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                     ...previewStyle,
                                     ...(hasGrad && preset.fillGradient
                                       ? {
-                                          backgroundImage: `linear-gradient(${preset.fillGradient.angle}deg, ${preset.fillGradient.from}, ${preset.fillGradient.to})`,
+                                          backgroundImage: gradientToCss(preset.fillGradient),
                                           WebkitBackgroundClip: 'text',
                                           color: 'transparent',
                                           WebkitTextFillColor: 'transparent',

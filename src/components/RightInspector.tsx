@@ -88,6 +88,8 @@ import type {
   TextWarpStyle,
 } from '../types/editor';
 import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
+import { GradientEditor } from './GradientEditor';
+import { cloneGradientFill, gradientToCss } from '../lib/gradientUtils';
 import { isCutoutMaskActive } from '../lib/cutoutMask';
 import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
 import {
@@ -185,6 +187,8 @@ interface RightInspectorProps {
   onEditWarpChange?: (layerId: string | null) => void;
   editingFadeLayerId?: string | null;
   onEditFadeChange?: (layerId: string | null) => void;
+  editingGradientTarget?: string | null;
+  onEditGradientChange?: (target: string | null) => void;
   onEditClipPhoto?: (imageId: string) => void;
   onOpenFilterGallery?: (layerId: string) => void;
   onOpenRemoveBg?: (layerId: string) => void;
@@ -365,6 +369,8 @@ const GradientFillEditor: React.FC<{
   gradient?: GradientFill;
   brandColors?: string[];
   allowNone?: boolean;
+  handlesActive?: boolean;
+  onToggleHandles?: () => void;
   onSaveSwatch?: (hex: string) => void;
   onSolidChange: (hex: string) => void;
   onGradientChange: (next: GradientFill) => void;
@@ -376,6 +382,8 @@ const GradientFillEditor: React.FC<{
   gradient,
   brandColors,
   allowNone = false,
+  handlesActive = false,
+  onToggleHandles,
   onSaveSwatch,
   onSolidChange,
   onGradientChange,
@@ -480,63 +488,14 @@ const GradientFillEditor: React.FC<{
           onSaveSwatch={onSaveSwatch}
         />
       ) : (
-        <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2">
-            <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-              <span className="text-[10px] text-[#637061]">From</span>
-              <input
-                type="color"
-                value={g.from}
-                onChange={(e) => onGradientChange({ ...g, from: e.target.value })}
-                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-              />
-            </label>
-            <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-              <span className="text-[10px] text-[#637061]">To</span>
-              <input
-                type="color"
-                value={g.to}
-                onChange={(e) => onGradientChange({ ...g, to: e.target.value })}
-                className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-              />
-            </label>
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-              <span>Gradient Angle</span>
-              <span className="font-mono tabular-nums">{g.angle}°</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={360}
-              value={g.angle}
-              onChange={(e) => onGradientChange({ ...g, angle: Number(e.target.value) })}
-              className="studio-range"
-            />
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {GRADIENT_PRESETS.slice(0, 4).map((preset) => (
-              <button
-                key={preset.name}
-                type="button"
-                onClick={() =>
-                  onGradientChange({
-                    enabled: true,
-                    from: preset.from,
-                    to: preset.to,
-                    angle: preset.angle,
-                  })
-                }
-                className="h-6 rounded border border-white/15 hover:border-[#84CC16] transition-colors cursor-pointer"
-                style={{
-                  background: `linear-gradient(${preset.angle}deg, ${preset.from}, ${preset.to})`,
-                }}
-                title={preset.name}
-              />
-            ))}
-          </div>
-        </div>
+        <GradientEditor
+          gradient={g}
+          brandColors={brandColors}
+          handlesActive={handlesActive}
+          onToggleHandles={onToggleHandles}
+          onChange={onGradientChange}
+          maxPresets={8}
+        />
       )}
     </div>
   );
@@ -1674,6 +1633,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onEditWarpChange,
   editingFadeLayerId = null,
   onEditFadeChange,
+  editingGradientTarget = null,
+  onEditGradientChange,
   onEditClipPhoto,
   onOpenFilterGallery,
   onOpenRemoveBg,
@@ -1893,86 +1854,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                <span className="text-[10px] text-[#637061]">From</span>
-                <input
-                  type="color"
-                  value={canvas.backgroundGradient.from}
-                  onChange={(e) =>
-                    onUpdateCanvas({
-                      backgroundGradient: {
-                        ...canvas.backgroundGradient,
-                        from: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                />
-              </label>
-              <label className="flex items-center justify-between h-8 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-                <span className="text-[10px] text-[#637061]">To</span>
-                <input
-                  type="color"
-                  value={canvas.backgroundGradient.to}
-                  onChange={(e) =>
-                    onUpdateCanvas({
-                      backgroundGradient: {
-                        ...canvas.backgroundGradient,
-                        to: e.target.value,
-                      },
-                    })
-                  }
-                  className="w-4 h-4 bg-transparent border-0 p-0 cursor-pointer"
-                />
-              </label>
-            </div>
-            <div>
-              <div className="flex items-center justify-between text-[11px] text-[#98A695] mb-1">
-                <span>Angle</span>
-                <span className="font-mono tabular-nums">{canvas.backgroundGradient.angle}°</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={360}
-                value={canvas.backgroundGradient.angle}
-                onChange={(e) =>
-                  onUpdateCanvas({
-                    backgroundGradient: {
-                      ...canvas.backgroundGradient,
-                      angle: Number(e.target.value),
-                    },
-                  })
-                }
-                className="studio-range"
-              />
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {GRADIENT_PRESETS.map((preset) => (
-                <button
-                  key={preset.name}
-                  type="button"
-                  onClick={() =>
-                    onUpdateCanvas({
-                      backgroundGradient: {
-                        enabled: true,
-                        from: preset.from,
-                        to: preset.to,
-                        angle: preset.angle,
-                      },
-                    })
-                  }
-                  className="h-8 rounded-md border border-white/15 hover:border-[#84CC16] transition-colors cursor-pointer"
-                  style={{
-                    background: `linear-gradient(${preset.angle}deg, ${preset.from}, ${preset.to})`,
-                  }}
-                  title={preset.name}
-                />
-              ))}
-            </div>
-          </div>
+          <GradientEditor
+            gradient={canvas.backgroundGradient}
+            brandColors={brandKit.colors}
+            handlesActive={editingGradientTarget === 'canvas'}
+            onToggleHandles={
+              onEditGradientChange
+                ? () =>
+                    onEditGradientChange(
+                      editingGradientTarget === 'canvas' ? null : 'canvas'
+                    )
+                : undefined
+            }
+            onChange={(next) => onUpdateCanvas({ backgroundGradient: next })}
+            maxPresets={12}
+          />
         )}
 
         {slideCount > 1 && (
@@ -2405,7 +2301,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         className="w-2.5 h-2.5 rounded-sm border border-white/20 shrink-0"
                         style={{
                           background: st.fillGradient?.enabled
-                            ? `linear-gradient(${st.fillGradient.angle}deg, ${st.fillGradient.from}, ${st.fillGradient.to})`
+                            ? gradientToCss(st.fillGradient)
                             : st.fill,
                         }}
                       />
@@ -2445,7 +2341,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   className="w-2.5 h-2.5 rounded-sm border border-white/25 inline-block shrink-0"
                   style={{
                     background: layer.fillGradient?.enabled
-                      ? `linear-gradient(${layer.fillGradient.angle}deg, ${layer.fillGradient.from}, ${layer.fillGradient.to})`
+                      ? gradientToCss(layer.fillGradient)
                       : layer.fill,
                   }}
                 />
@@ -2660,9 +2556,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 solidValue={layer.fill}
                 gradient={layer.fillGradient}
                 brandColors={brandKit.colors}
+                handlesActive={editingGradientTarget === layer.id}
+                onToggleHandles={
+                  onEditGradientChange
+                    ? () =>
+                        onEditGradientChange(
+                          editingGradientTarget === layer.id ? null : layer.id
+                        )
+                    : undefined
+                }
                 onSaveSwatch={onSaveCustomSwatch}
-                onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
-                onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+                onSolidChange={(fill) => {
+                  if (editingGradientTarget === layer.id) onEditGradientChange?.(null);
+                  onUpdateLayer(layer.id, { fill });
+                }}
+                onGradientChange={(fillGradient) => {
+                  if (!fillGradient.enabled && editingGradientTarget === layer.id) {
+                    onEditGradientChange?.(null);
+                  }
+                  onUpdateLayerLive(layer.id, { fillGradient });
+                }}
               />
             </div>
 
@@ -2773,7 +2686,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       onUpdateLayer(layer.id, {
                         fill: preset.fill,
                         fillGradient: preset.fillGradient
-                          ? { ...preset.fillGradient }
+                          ? cloneGradientFill(preset.fillGradient)
                           : { enabled: false, from: preset.fill, to: preset.fill, angle: 90 },
                         stroke: preset.stroke,
                         strokeWidth: preset.strokeWidth,
@@ -4823,9 +4736,26 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             gradient={layer.fillGradient}
             brandColors={brandKit.colors}
             allowNone
+            handlesActive={editingGradientTarget === layer.id}
+            onToggleHandles={
+              onEditGradientChange
+                ? () =>
+                    onEditGradientChange(
+                      editingGradientTarget === layer.id ? null : layer.id
+                    )
+                : undefined
+            }
             onSaveSwatch={onSaveCustomSwatch}
-            onSolidChange={(fill) => onUpdateLayer(layer.id, { fill })}
-            onGradientChange={(fillGradient) => onUpdateLayerLive(layer.id, { fillGradient })}
+            onSolidChange={(fill) => {
+              if (editingGradientTarget === layer.id) onEditGradientChange?.(null);
+              onUpdateLayer(layer.id, { fill });
+            }}
+            onGradientChange={(fillGradient) => {
+              if (!fillGradient.enabled && editingGradientTarget === layer.id) {
+                onEditGradientChange?.(null);
+              }
+              onUpdateLayerLive(layer.id, { fillGradient });
+            }}
             onNoneChange={() => {
               const disabledGrad: GradientFill = {
                 ...(layer.fillGradient || DEFAULT_GRADIENT),

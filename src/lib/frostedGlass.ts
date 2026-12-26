@@ -6,6 +6,7 @@ import type {
   ImageLayer,
   ShapeLayer,
 } from '../types/editor';
+import { createCanvasGradient } from './gradientUtils';
 
 export const DEFAULT_FROSTED_GLASS: FrostedGlassConfig = {
   enabled: false,
@@ -211,15 +212,12 @@ export function renderFrostedGlassCanvas(
 
     // 1. Canvas Background (solid or gradient)
     if (canvasConfig.backgroundGradient.enabled) {
-      const pts = getGradientPoints(
+      snapCtx.fillStyle = createCanvasGradient(
+        snapCtx,
+        canvasConfig.backgroundGradient,
         canvasConfig.width,
-        canvasConfig.height,
-        canvasConfig.backgroundGradient.angle
+        canvasConfig.height
       );
-      const grad = snapCtx.createLinearGradient(pts.sx, pts.sy, pts.ex, pts.ey);
-      grad.addColorStop(0, canvasConfig.backgroundGradient.from);
-      grad.addColorStop(1, canvasConfig.backgroundGradient.to);
-      snapCtx.fillStyle = grad;
     } else {
       snapCtx.fillStyle = canvasConfig.backgroundColor;
     }
@@ -257,11 +255,12 @@ export function renderFrostedGlassCanvas(
           if (lower.rotation) snapCtx.rotate((lower.rotation * Math.PI) / 180);
           traceShapePath(snapCtx, lower.type, lower.width, lower.height, lower.cornerRadius);
           if (lower.fillGradient?.enabled) {
-            const pts = getGradientPoints(lower.width, lower.height, lower.fillGradient.angle);
-            const grad = snapCtx.createLinearGradient(pts.sx, pts.sy, pts.ex, pts.ey);
-            grad.addColorStop(0, lower.fillGradient.from);
-            grad.addColorStop(1, lower.fillGradient.to);
-            snapCtx.fillStyle = grad;
+            snapCtx.fillStyle = createCanvasGradient(
+              snapCtx,
+              lower.fillGradient,
+              lower.width,
+              lower.height
+            );
           } else {
             snapCtx.fillStyle = lower.fill;
           }
@@ -319,11 +318,7 @@ export function renderFrostedGlassCanvas(
     outCtx.save();
     outCtx.globalAlpha = glass.tintOpacity / 100;
     if (card.fillGradient?.enabled) {
-      const pts = getGradientPoints(w, h, card.fillGradient.angle ?? 135);
-      const grad = outCtx.createLinearGradient(pts.sx, pts.sy, pts.ex, pts.ey);
-      grad.addColorStop(0, card.fillGradient.from);
-      grad.addColorStop(1, card.fillGradient.to);
-      outCtx.fillStyle = grad;
+      outCtx.fillStyle = createCanvasGradient(outCtx, card.fillGradient, w, h);
     } else {
       outCtx.fillStyle = card.fill || '#FFFFFF';
     }

@@ -128,11 +128,77 @@ export const SOLID_BACKGROUNDS = [
   '#D6CFC4',
 ];
 
-export const GRADIENT_PRESETS = [
+export interface GradientPresetItem {
+  name: string;
+  from: string;
+  to: string;
+  angle: number;
+  type?: 'linear' | 'radial';
+  stops?: Array<{ offset: number; color: string; opacity?: number }>;
+  centerX?: number;
+  centerY?: number;
+  radius?: number;
+}
+
+export const GRADIENT_PRESETS: GradientPresetItem[] = [
   { name: 'Midnight Slate', from: '#0F172A', to: '#1E293B', angle: 135 },
   { name: 'Deep Cobalt', from: '#0B132B', to: '#1D4ED8', angle: 135 },
   { name: 'Warm Obsidian', from: '#1A1614', to: '#3B2F2A', angle: 160 },
   { name: 'Editorial Cream', from: '#F7F5F0', to: '#E6DFD3', angle: 180 },
+  {
+    name: 'Aurora Lime',
+    type: 'linear',
+    from: '#D9F99D',
+    to: '#065F46',
+    angle: 135,
+    stops: [
+      { offset: 0, color: '#D9F99D', opacity: 1 },
+      { offset: 0.45, color: '#4ADE80', opacity: 1 },
+      { offset: 1, color: '#065F46', opacity: 1 },
+    ],
+  },
+  {
+    name: 'Sunset Prism',
+    type: 'linear',
+    from: '#FDE047',
+    to: '#7C3AED',
+    angle: 120,
+    stops: [
+      { offset: 0, color: '#FDE047', opacity: 1 },
+      { offset: 0.5, color: '#F97316', opacity: 1 },
+      { offset: 1, color: '#7C3AED', opacity: 1 },
+    ],
+  },
+  {
+    name: 'Lime Spotlight',
+    type: 'radial',
+    from: '#A3E635',
+    to: '#0A0D07',
+    angle: 0,
+    centerX: 0.5,
+    centerY: 0.35,
+    radius: 0.9,
+    stops: [
+      { offset: 0, color: '#A3E635', opacity: 1 },
+      { offset: 0.42, color: '#1E3A1E', opacity: 1 },
+      { offset: 1, color: '#090B09', opacity: 1 },
+    ],
+  },
+  {
+    name: 'Amber Halo',
+    type: 'radial',
+    from: '#FDE68A',
+    to: '#1C1917',
+    angle: 0,
+    centerX: 0.5,
+    centerY: 0.5,
+    radius: 0.85,
+    stops: [
+      { offset: 0, color: '#FDE68A', opacity: 1 },
+      { offset: 0.45, color: '#EA580C', opacity: 1 },
+      { offset: 1, color: '#1C1917', opacity: 1 },
+    ],
+  },
   { name: 'Forest Dusk', from: '#0F241C', to: '#1F4B3C', angle: 145 },
   { name: 'Crimson Velvet', from: '#2A0F1A', to: '#6B1D36', angle: 135 },
   { name: 'Amber Dusk', from: '#1F130B', to: '#9A4419', angle: 130 },

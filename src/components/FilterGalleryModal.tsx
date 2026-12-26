@@ -23,6 +23,7 @@ import type {
   ImageLayer,
   TextLayer,
 } from '../types/editor';
+import { createCanvasGradient } from '../lib/gradientUtils';
 import {
   applyFilterGalleryToCanvas,
   buildFilterGalleryConfigFromStack,
@@ -87,10 +88,7 @@ function renderBaseTextCanvas(layer: TextLayer, maxSide: number): HTMLCanvasElem
   const lh = layer.fontSize * (layer.lineHeight || 1.15);
 
   if (layer.fillGradient?.enabled) {
-    const g = ctx.createLinearGradient(0, 0, layer.width, layer.height);
-    g.addColorStop(0, layer.fillGradient.from);
-    g.addColorStop(1, layer.fillGradient.to);
-    ctx.fillStyle = g;
+    ctx.fillStyle = createCanvasGradient(ctx, layer.fillGradient, layer.width, layer.height);
   } else {
     ctx.fillStyle = layer.fill || '#F3F6F1';
   }

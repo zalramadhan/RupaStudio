@@ -10,6 +10,7 @@ import type {
   TextEffect3D,
   TextLayer,
 } from '../types/editor';
+import { cloneGradientFill } from './gradientUtils';
 
 export interface CopiedLayerStyle {
   sourceType: CanvasLayer['type'];
@@ -71,7 +72,7 @@ export function extractLayerStyle(layer: CanvasLayer): CopiedLayerStyle {
     return {
       ...base,
       fill: layer.fill,
-      fillGradient: layer.fillGradient ? { ...layer.fillGradient } : undefined,
+      fillGradient: layer.fillGradient ? cloneGradientFill(layer.fillGradient) : undefined,
       stroke: layer.stroke,
       strokeWidth: layer.strokeWidth,
       fontFamily: layer.fontFamily,
@@ -113,7 +114,7 @@ export function extractLayerStyle(layer: CanvasLayer): CopiedLayerStyle {
   return {
     ...base,
     fill: layer.fill,
-    fillGradient: layer.fillGradient ? { ...layer.fillGradient } : undefined,
+    fillGradient: layer.fillGradient ? cloneGradientFill(layer.fillGradient) : undefined,
     stroke: layer.stroke,
     strokeWidth: layer.strokeWidth,
     cornerRadius: layer.cornerRadius,
@@ -144,7 +145,7 @@ export function buildStylePatchForLayer(
       blurConfig: style.blurConfig ? structuredClone(style.blurConfig) : undefined,
     };
     if (style.fill !== undefined) patch.fill = style.fill;
-    if (style.fillGradient !== undefined) patch.fillGradient = { ...style.fillGradient };
+    if (style.fillGradient !== undefined) patch.fillGradient = cloneGradientFill(style.fillGradient);
     if (style.stroke !== undefined) patch.stroke = style.stroke;
     if (style.strokeWidth !== undefined) patch.strokeWidth = style.strokeWidth;
     if (style.sourceType === 'text') {
@@ -190,7 +191,7 @@ export function buildStylePatchForLayer(
     grainEffect: style.grainEffect ? { ...style.grainEffect } : undefined,
   };
   if (style.fill !== undefined) patch.fill = style.fill;
-  if (style.fillGradient !== undefined) patch.fillGradient = { ...style.fillGradient };
+  if (style.fillGradient !== undefined) patch.fillGradient = cloneGradientFill(style.fillGradient);
   if (style.stroke !== undefined) patch.stroke = style.stroke;
   if (style.strokeWidth !== undefined) patch.strokeWidth = style.strokeWidth;
   if (
@@ -239,7 +240,7 @@ export function captureTextStyle(layer: TextLayer, customName?: string): SavedTe
     lineHeight: layer.lineHeight,
     letterSpacing: layer.letterSpacing,
     fill: layer.fill,
-    fillGradient: layer.fillGradient ? { ...layer.fillGradient } : undefined,
+    fillGradient: layer.fillGradient ? cloneGradientFill(layer.fillGradient) : undefined,
     textTransform: layer.textTransform,
     stroke: layer.stroke,
     strokeWidth: layer.strokeWidth,
@@ -271,7 +272,7 @@ export function applySavedTextStyleToPatch(style: SavedTextStyle): Partial<TextL
     lineHeight: style.lineHeight,
     letterSpacing: style.letterSpacing,
     fill: style.fill,
-    fillGradient: style.fillGradient ? { ...style.fillGradient } : undefined,
+    fillGradient: style.fillGradient ? cloneGradientFill(style.fillGradient) : undefined,
     textTransform: style.textTransform,
     stroke: style.stroke,
     strokeWidth: style.strokeWidth,

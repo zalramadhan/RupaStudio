@@ -7,6 +7,7 @@ import type {
   TextEffectPresetId,
   TextLayer,
 } from '../types/editor';
+import { cloneGradientFill } from './gradientUtils';
 
 export interface TextEffectPreset {
   id: Exclude<TextEffectPresetId, 'custom' | 'none'>;
@@ -564,7 +565,7 @@ export function captureCustomTextEffectPreset(
     fontFamily: layer.fontFamily,
     fontWeight: layer.fontWeight,
     fill: layer.fill,
-    fillGradient: layer.fillGradient ? { ...layer.fillGradient } : undefined,
+    fillGradient: layer.fillGradient ? cloneGradientFill(layer.fillGradient) : undefined,
     stroke: layer.stroke,
     strokeWidth: layer.strokeWidth,
     effect3d: layer.effect3d ? { ...layer.effect3d } : undefined,

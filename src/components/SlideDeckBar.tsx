@@ -9,6 +9,7 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import type { Slide } from '../types/editor';
+import { gradientToCss } from '../lib/gradientUtils';
 
 interface SlideDeckBarProps {
   slides: Slide[];
@@ -47,7 +48,7 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
           const thumbH = isLandscape ? 32 : isTall ? 46 : 38;
           const bgStyle: React.CSSProperties = slide.canvas.backgroundGradient.enabled
             ? {
-                background: `linear-gradient(${slide.canvas.backgroundGradient.angle}deg, ${slide.canvas.backgroundGradient.from}, ${slide.canvas.backgroundGradient.to})`,
+                background: gradientToCss(slide.canvas.backgroundGradient),
               }
             : { backgroundColor: slide.canvas.backgroundColor };
 
