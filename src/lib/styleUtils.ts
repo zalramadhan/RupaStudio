@@ -23,6 +23,8 @@ export interface CopiedLayerStyle {
   shadowOffsetX?: number;
   shadowOffsetY?: number;
   shadowOpacity?: number;
+  shadowSpread?: number;
+  shadowForStroke?: boolean;
   grainEffect?: GrainEffect;
   blur?: number;
   blurConfig?: ImageBlurConfig;
@@ -68,6 +70,8 @@ export function extractLayerStyle(layer: CanvasLayer): CopiedLayerStyle {
     shadowOffsetX: layer.shadowOffsetX,
     shadowOffsetY: layer.shadowOffsetY,
     shadowOpacity: layer.shadowOpacity,
+    shadowSpread: layer.shadowSpread,
+    shadowForStroke: layer.shadowForStroke,
     opacityFade: layer.opacityFade ? { ...layer.opacityFade } : undefined,
   };
 
@@ -138,6 +142,8 @@ export function buildStylePatchForLayer(
     shadowOffsetX: style.shadowOffsetX,
     shadowOffsetY: style.shadowOffsetY,
     shadowOpacity: style.shadowOpacity,
+    shadowSpread: style.shadowSpread,
+    shadowForStroke: style.shadowForStroke,
     ...(style.opacityFade !== undefined ? { opacityFade: { ...style.opacityFade } } : {}),
   };
 

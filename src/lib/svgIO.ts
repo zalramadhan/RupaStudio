@@ -17,6 +17,7 @@ import {
 } from './vectorPath';
 import { getGradientBoxGeometry, getNormalizedStops } from './gradientUtils';
 import { isOpacityFadeActive, normalizeOpacityFade } from './photoGradients';
+import { buildSvgDropShadowFilterDef } from './shadowUtils';
 import type { PhotoOpacityFadeConfig } from '../types/editor';
 
 // ---------------------------------------------------------------------------
@@ -805,7 +806,12 @@ function computeLayerWorldBounds(layer: CanvasLayer): { minX: number; minY: numb
   const strokePad =
     layer.type !== 'image' ? Math.max(0, ((layer as ShapeLayer | TextLayer).strokeWidth || 0) / 2) : 0;
   const shadowPad = layer.shadowEnabled
-    ? Math.max(0, (layer.shadowBlur || 0) * 0.75 + Math.max(Math.abs(layer.shadowOffsetX || 0), Math.abs(layer.shadowOffsetY || 0)))
+    ? Math.max(
+        0,
+        (layer.shadowBlur || 0) * 0.75 +
+          Math.max(0, layer.shadowSpread || 0) +
+          Math.max(Math.abs(layer.shadowOffsetX || 0), Math.abs(layer.shadowOffsetY || 0))
+      )
     : 0;
   const pad = strokePad + shadowPad;
   const rad = ((layer.rotation || 0) * Math.PI) / 180;
@@ -842,6 +848,7 @@ export function exportCanvasToSvg(
   const body: string[] = [];
   let gradIdx = 0;
   let maskIdx = 0;
+  let filterIdx = 0;
 
   const filterSet = options.layerIds && options.layerIds.length > 0 ? new Set(options.layerIds) : null;
   const exportLayers = layers.filter((l) => l.visible && (!filterSet || filterSet.has(l.id)));
@@ -900,12 +907,18 @@ export function exportCanvasToSvg(
       defs.push(buildSvgOpacityFadeMaskDef(mid, mgid, normalizeOpacityFade(layer.opacityFade), layer.width, layer.height));
       maskAttr = ` mask="url(#${mid})"`;
     }
+    let filterAttr = '';
+    if (layer.shadowEnabled) {
+      const fid = `drop-shadow-${filterIdx++}`;
+      defs.push(buildSvgDropShadowFilterDef(fid, layer));
+      filterAttr = ` filter="url(#${fid})"`;
+    }
 
     if (layer.type === 'image') {
       const img = layer as ImageLayer;
       if (img.src) {
         body.push(
-          `<image ${transform}${opAttr}${maskAttr} width="${img.width.toFixed(2)}" height="${img.height.toFixed(2)}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid slice" />`
+          `<image ${transform}${opAttr}${maskAttr}${filterAttr} width="${img.width.toFixed(2)}" height="${img.height.toFixed(2)}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid slice" />`
         );
       }
       continue;
@@ -938,7 +951,7 @@ export function exportCanvasToSvg(
         )
         .join('');
       body.push(
-        `<text ${transform}${opAttr}${maskAttr} font-family="${escapeXml(t.fontFamily)}, sans-serif" font-size="${t.fontSize}" font-weight="${t.fontWeight}"${fontStyle}${letterSpacing} text-anchor="${alignAnchor}" fill="${fillAttr}"${strokeAttr}>${tspans}</text>`
+        `<text ${transform}${opAttr}${maskAttr}${filterAttr} font-family="${escapeXml(t.fontFamily)}, sans-serif" font-size="${t.fontSize}" font-weight="${t.fontWeight}"${fontStyle}${letterSpacing} text-anchor="${alignAnchor}" fill="${fillAttr}"${strokeAttr}>${tspans}</text>`
       );
       continue;
     }
@@ -966,13 +979,13 @@ export function exportCanvasToSvg(
       const d = buildNormalizedSubPathsD(subPaths, sh.width, sh.height);
       const fillRule = subPaths.length > 1 ? ' fill-rule="evenodd"' : '';
       body.push(
-        `<path ${transform}${opAttr}${maskAttr} d="${d}" fill="${fillAttr}"${fillRule}${strokeAttr} />`
+        `<path ${transform}${opAttr}${maskAttr}${filterAttr} d="${d}" fill="${fillAttr}"${fillRule}${strokeAttr} />`
       );
     } else if (sh.type === 'line') {
       const yMid = sh.height / 2;
       const lineColor = sh.stroke && sh.stroke !== 'transparent' ? sh.stroke : sh.fill;
       body.push(
-        `<line ${transform}${opAttr}${maskAttr} x1="0" y1="${yMid.toFixed(2)}" x2="${sh.width.toFixed(2)}" y2="${yMid.toFixed(2)}" stroke="${escapeXml(lineColor)}" stroke-width="${Math.max(1, sh.strokeWidth || sh.height)}" stroke-linecap="round"${strokeDashAttr(sh)} />`
+        `<line ${transform}${opAttr}${maskAttr}${filterAttr} x1="0" y1="${yMid.toFixed(2)}" x2="${sh.width.toFixed(2)}" y2="${yMid.toFixed(2)}" stroke="${escapeXml(lineColor)}" stroke-width="${Math.max(1, sh.strokeWidth || sh.height)}" stroke-linecap="round"${strokeDashAttr(sh)} />`
       );
     } else {
       const conv = shapeToVectorPath(sh);
@@ -982,10 +995,10 @@ export function exportCanvasToSvg(
           sh.width,
           sh.height
         );
-        body.push(`<path ${transform}${opAttr}${maskAttr} d="${d}" fill="${fillAttr}"${strokeAttr} />`);
+        body.push(`<path ${transform}${opAttr}${maskAttr}${filterAttr} d="${d}" fill="${fillAttr}"${strokeAttr} />`);
       } else {
         body.push(
-          `<rect ${transform}${opAttr}${maskAttr} width="${sh.width.toFixed(2)}" height="${sh.height.toFixed(2)}" rx="${sh.cornerRadius || 0}" fill="${fillAttr}"${strokeAttr} />`
+          `<rect ${transform}${opAttr}${maskAttr}${filterAttr} width="${sh.width.toFixed(2)}" height="${sh.height.toFixed(2)}" rx="${sh.cornerRadius || 0}" fill="${fillAttr}"${strokeAttr} />`
         );
       }
     }

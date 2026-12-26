@@ -111,6 +111,8 @@ export interface BaseLayer {
   shadowOffsetX?: number;
   shadowOffsetY?: number;
   shadowOpacity?: number;
+  shadowSpread?: number;
+  shadowForStroke?: boolean;
   /** Non-destructive linear or radial opacity fade mask (gradient tool). */
   opacityFade?: PhotoOpacityFadeConfig;
 }

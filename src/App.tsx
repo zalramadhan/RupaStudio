@@ -58,6 +58,7 @@ import type {
   ToolMode,
 } from './types/editor';
 import { cloneGradientFill, gradientToCss } from './lib/gradientUtils';
+import { buildGlobalLightUpdates } from './lib/shadowUtils';
 import { CanvasStage, type CanvasStageHandle } from './components/CanvasStage';
 import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
@@ -1302,6 +1303,19 @@ export default function App() {
       );
     },
     [pushUndo, setActiveLayers]
+  );
+
+  const handleApplyGlobalShadowAngle = useCallback(
+    (angleDeg: number) => {
+      const updates = buildGlobalLightUpdates(layersRef.current, angleDeg);
+      if (updates.length === 0) {
+        showToast('All shadowed layers already match this angle.');
+        return;
+      }
+      handleCommitBatchUpdates(updates);
+      showToast(`Shadow angle synced to ${Math.round(angleDeg)}° (${updates.length} updated).`);
+    },
+    [handleCommitBatchUpdates, showToast]
   );
 
   const handleAlignSelection = useCallback(
@@ -5025,6 +5039,7 @@ export default function App() {
             }}
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
+            onApplyGlobalShadowAngle={handleApplyGlobalShadowAngle}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -5238,6 +5253,7 @@ export default function App() {
                   }}
                   onOpenFilterGallery={setFilterGalleryLayerId}
                   onOpenRemoveBg={setRemoveBgLayerId}
+                  onApplyGlobalShadowAngle={handleApplyGlobalShadowAngle}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}

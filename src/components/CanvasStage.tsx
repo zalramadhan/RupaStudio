@@ -171,6 +171,11 @@ import {
   normalizeOpacityFade,
 } from '../lib/photoGradients';
 import {
+  buildSpreadShadowCanvas,
+  clampShadowSpread,
+  shadowColorWithOpacity,
+} from '../lib/shadowUtils';
+import {
   applyFilterGalleryToCanvas,
   isFilterGalleryActive,
 } from '../lib/filterGallery';
@@ -760,6 +765,7 @@ const FilteredImageNode: React.FC<ImageNodeProps> = ({
       shadowOffsetX={layer.shadowOffsetX ?? 0}
       shadowOffsetY={layer.shadowOffsetY ?? 10}
       shadowOpacity={!useVectorParentClip && layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0}
+      shadowForStrokeEnabled={layer.shadowForStroke ?? true}
     >
       <Group
         clipFunc={
@@ -991,7 +997,12 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
       targetCtx.lineJoin = 'round';
       targetCtx.miterLimit = 2;
 
-      if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+      if (
+        opts.shadowColor &&
+        ((opts.shadowBlur ?? 0) > 0 ||
+          (opts.shadowOffsetX ?? 0) !== 0 ||
+          (opts.shadowOffsetY ?? 0) !== 0)
+      ) {
         targetCtx.shadowColor = opts.shadowColor;
         targetCtx.shadowBlur = (opts.shadowBlur ?? 0) * scale;
         targetCtx.shadowOffsetX = (opts.shadowOffsetX ?? 0) * scale;
@@ -1123,7 +1134,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
 
     const backShadow = layer.shadowEnabled
       ? {
-          shadowColor: layer.shadowColor || '#000000',
+          shadowColor: shadowColorWithOpacity(layer.shadowColor, layer.shadowOpacity ?? 0.55),
           shadowBlur: layer.shadowBlur ?? 16,
           shadowOffsetX: layer.shadowOffsetX ?? 0,
           shadowOffsetY: layer.shadowOffsetY ?? 6,
@@ -1358,7 +1369,10 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               }
 
               if (layer.shadowEnabled) {
-                rawCtx.shadowColor = layer.shadowColor || '#000000';
+                rawCtx.shadowColor = shadowColorWithOpacity(
+                  layer.shadowColor,
+                  layer.shadowOpacity ?? 0.55
+                );
                 rawCtx.shadowBlur = layer.shadowBlur ?? 16;
                 rawCtx.shadowOffsetX = layer.shadowOffsetX ?? 0;
                 rawCtx.shadowOffsetY = layer.shadowOffsetY ?? 6;
@@ -1408,7 +1422,12 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               ) => {
                 rawCtx.save();
                 rawCtx.translate(offsetX, offsetY);
-                if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+                if (
+                  opts.shadowColor &&
+                  ((opts.shadowBlur ?? 0) > 0 ||
+                    (opts.shadowOffsetX ?? 0) !== 0 ||
+                    (opts.shadowOffsetY ?? 0) !== 0)
+                ) {
                   rawCtx.shadowColor = opts.shadowColor;
                   rawCtx.shadowBlur = opts.shadowBlur ?? 0;
                   rawCtx.shadowOffsetX = opts.shadowOffsetX ?? 0;
@@ -1463,7 +1482,10 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                 const outerTotalW = layer.strokeWidth + fx3d.outerStrokeWidth;
                 const backShadow = layer.shadowEnabled
                   ? {
-                      shadowColor: layer.shadowColor || '#000000',
+                      shadowColor: shadowColorWithOpacity(
+                        layer.shadowColor,
+                        layer.shadowOpacity ?? 0.55
+                      ),
                       shadowBlur: layer.shadowBlur ?? 16,
                       shadowOffsetX: layer.shadowOffsetX ?? 0,
                       shadowOffsetY: layer.shadowOffsetY ?? 6,
@@ -1526,7 +1548,9 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                   strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
                   strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
                   fillColor: fillStyle,
-                  shadowColor: layer.shadowEnabled ? layer.shadowColor || '#000000' : undefined,
+                  shadowColor: layer.shadowEnabled
+                    ? shadowColorWithOpacity(layer.shadowColor, layer.shadowOpacity ?? 0.55)
+                    : undefined,
                   shadowBlur: layer.shadowEnabled ? (layer.shadowBlur ?? 16) : 0,
                   shadowOffsetX: layer.shadowEnabled ? (layer.shadowOffsetX ?? 0) : 0,
                   shadowOffsetY: layer.shadowEnabled ? (layer.shadowOffsetY ?? 6) : 0,
@@ -1566,7 +1590,10 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               }
 
               if (layer.shadowEnabled) {
-                rawCtx.shadowColor = layer.shadowColor || '#000000';
+                rawCtx.shadowColor = shadowColorWithOpacity(
+                  layer.shadowColor,
+                  layer.shadowOpacity ?? 0.55
+                );
                 rawCtx.shadowBlur = layer.shadowBlur ?? 16;
                 rawCtx.shadowOffsetX = layer.shadowOffsetX ?? 0;
                 rawCtx.shadowOffsetY = layer.shadowOffsetY ?? 6;
@@ -1611,7 +1638,12 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
               ) => {
                 rawCtx.save();
                 rawCtx.translate(offsetX / sx, offsetY / sy);
-                if (opts.shadowColor && (opts.shadowBlur ?? 0) > 0) {
+                if (
+                  opts.shadowColor &&
+                  ((opts.shadowBlur ?? 0) > 0 ||
+                    (opts.shadowOffsetX ?? 0) !== 0 ||
+                    (opts.shadowOffsetY ?? 0) !== 0)
+                ) {
                   rawCtx.shadowColor = opts.shadowColor;
                   rawCtx.shadowBlur = opts.shadowBlur ?? 0;
                   rawCtx.shadowOffsetX = opts.shadowOffsetX ?? 0;
@@ -1673,7 +1705,10 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                 const outerTotalW = layer.strokeWidth + fx3d.outerStrokeWidth;
                 const backShadow = layer.shadowEnabled
                   ? {
-                      shadowColor: layer.shadowColor || '#000000',
+                      shadowColor: shadowColorWithOpacity(
+                        layer.shadowColor,
+                        layer.shadowOpacity ?? 0.55
+                      ),
                       shadowBlur: layer.shadowBlur ?? 16,
                       shadowOffsetX: layer.shadowOffsetX ?? 0,
                       shadowOffsetY: layer.shadowOffsetY ?? 6,
@@ -1744,7 +1779,9 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
                   strokeColor: layer.strokeWidth > 0 ? layer.stroke || '#000000' : null,
                   strokeW: layer.strokeWidth > 0 ? layer.strokeWidth : 0,
                   fillColor: fillStyle,
-                  shadowColor: layer.shadowEnabled ? layer.shadowColor || '#000000' : undefined,
+                  shadowColor: layer.shadowEnabled
+                    ? shadowColorWithOpacity(layer.shadowColor, layer.shadowOpacity ?? 0.55)
+                    : undefined,
                   shadowBlur: layer.shadowEnabled ? (layer.shadowBlur ?? 16) : 0,
                   shadowOffsetX: layer.shadowEnabled ? (layer.shadowOffsetX ?? 0) : 0,
                   shadowOffsetY: layer.shadowEnabled ? (layer.shadowOffsetY ?? 6) : 0,
@@ -1782,6 +1819,7 @@ const StyledTextNode: React.FC<TextNodeProps> = ({
           shadowOffsetX={layer.shadowOffsetX ?? 0}
           shadowOffsetY={layer.shadowOffsetY}
           shadowOpacity={layer.shadowEnabled ? (layer.shadowOpacity ?? 0.65) : 0}
+          shadowForStrokeEnabled={layer.shadowForStroke ?? true}
           wrap={layer.autoFitBox === false ? 'word' : 'none'}
         />
       )}
@@ -2107,6 +2145,7 @@ const OpacityFadeMaskedGroup: React.FC<{
     const strokePad = (layer.strokeWidth || 0) * 2;
     const shadowPad = layer.shadowEnabled
       ? (layer.shadowBlur || 0) * 2.2 +
+        Math.max(0, layer.shadowSpread || 0) * 1.5 +
         Math.max(Math.abs(layer.shadowOffsetX || 0), Math.abs(layer.shadowOffsetY || 0))
       : 0;
     const fxPad =
@@ -2138,7 +2177,7 @@ const OpacityFadeMaskedGroup: React.FC<{
     fg: layer.fillGradient,
     stroke: layer.stroke,
     sw: layer.strokeWidth,
-    sh: [layer.shadowEnabled, layer.shadowColor, layer.shadowBlur, layer.shadowOffsetX, layer.shadowOffsetY, layer.shadowOpacity],
+    sh: [layer.shadowEnabled, layer.shadowColor, layer.shadowBlur, layer.shadowSpread, layer.shadowOffsetX, layer.shadowOffsetY, layer.shadowOpacity, layer.shadowForStroke],
     bm: layer.blendMode,
     extra:
       layer.type === 'text'
@@ -2246,6 +2285,212 @@ const OpacityFadeMaskedGroup: React.FC<{
   );
 };
 
+/**
+ * Wraps any layer (image, text, or shape) when shadowSpread !== 0 so true dilated/contracted
+ * drop shadows render behind the layer without distorting Transformer bounds or double-shadowing.
+ */
+const SpreadShadowGroup: React.FC<{
+  layer: CanvasLayer;
+  commonProps: Record<string, unknown>;
+  onRegisterNode: (id: string, node: Konva.Node | null) => void;
+  onDblClick?: () => void;
+  children: React.ReactNode;
+}> = ({ layer, commonProps, onRegisterNode, onDblClick, children }) => {
+  const outerRef = useRef<Konva.Group | null>(null);
+  const contentRef = useRef<Konva.Group | null>(null);
+  const shadowCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const w = Math.max(1, layer.width);
+  const h = Math.max(1, layer.height);
+  const spread = clampShadowSpread(layer.shadowSpread);
+  const blur = Math.max(0, layer.shadowBlur ?? 16);
+  const ox = layer.shadowOffsetX ?? 0;
+  const oy = layer.shadowOffsetY ?? 8;
+  const color = layer.shadowColor || '#000000';
+  const opacity = Math.max(0, Math.min(1, layer.shadowOpacity ?? 0.55));
+  const rotDeg = layer.rotation || 0;
+
+  const srcPad = useMemo(() => {
+    const strokePad = layer.type !== 'image' ? (layer.strokeWidth || 0) * 2 : 0;
+    const fxPad =
+      layer.type === 'text' && layer.effect3d?.enabled
+        ? (layer.effect3d.depth || 0) + (layer.effect3d.outerStrokeWidth || 0) * 2 + (layer.effect3d.neonBlur || 0)
+        : 0;
+    const blurPad =
+      layer.type === 'text' || layer.type === 'image'
+        ? Math.max(layer.blur || 0, layer.blurConfig?.amount || 0) * 2
+        : 0;
+    const curvePad =
+      layer.type === 'text' && Math.abs(layer.curveAngle || 0) > 0
+        ? Math.max(w, h) * 0.4
+        : 0;
+    return Math.ceil(Math.max(24, strokePad + fxPad + blurPad + curvePad));
+  }, [layer, w, h]);
+
+  const outPad = useMemo(() => {
+    const dist = Math.hypot(ox, oy);
+    return Math.ceil(srcPad + Math.max(0, spread) + blur * 2.2 + dist + 16);
+  }, [srcPad, spread, blur, ox, oy]);
+
+  const maxDim = Math.max(w + outPad * 2, h + outPad * 2);
+  // Keep offscreen shadow raster lightweight for ultra-large shapes/blur halos
+  const shadowScale = maxDim > 1800 ? 0.6 : maxDim > 1100 ? 0.85 : 1;
+
+  // Signature for when the underlying silhouette OR shadow params change
+  const contentSig = useMemo(
+    () =>
+      JSON.stringify({
+        w,
+        h,
+        srcPad,
+        outPad,
+        shadowScale,
+        t: layer.type,
+        op: layer.opacity,
+        rot: rotDeg,
+        spread,
+        blur,
+        ox,
+        oy,
+        color,
+        shOp: opacity,
+        forStroke: layer.shadowForStroke,
+        extra:
+          layer.type === 'image'
+            ? [
+                layer.src?.slice(0, 48),
+                layer.src?.length,
+                layer.cornerRadius,
+                layer.frameShape,
+                layer.cropScale,
+                layer.cropX,
+                layer.cropY,
+                layer.flipX,
+                layer.flipY,
+                layer.clipMaskId,
+                layer.cutoutMask?.enabled,
+              ]
+            : layer.type === 'text'
+              ? [
+                  layer.text,
+                  layer.fontFamily,
+                  layer.fontSize,
+                  layer.fontWeight,
+                  layer.fontStyle,
+                  layer.textAlign,
+                  layer.lineHeight,
+                  layer.letterSpacing,
+                  layer.textTransform,
+                  layer.fill,
+                  layer.stroke,
+                  layer.strokeWidth,
+                  layer.backgroundColor,
+                  layer.backgroundOpacity,
+                  layer.backgroundPadding,
+                  layer.backgroundRadius,
+                  layer.curveAngle,
+                  layer.curveRadius,
+                  layer.curveOffset,
+                  layer.curveFlip,
+                  layer.effect3d,
+                  layer.transformConfig,
+                ]
+              : [
+                  layer.fill,
+                  layer.stroke,
+                  layer.strokeWidth,
+                  layer.cornerRadius,
+                  layer.cornerRadii,
+                  layer.strokeStyle,
+                  layer.lineStartCap,
+                  layer.lineEndCap,
+                  layer.starPoints,
+                  layer.starInnerRatio,
+                  layer.pathNodes,
+                  layer.pathClosed,
+                  layer.pathSubPaths,
+                  layer.iconId,
+                ],
+      }),
+    [layer, w, h, srcPad, outPad, shadowScale, rotDeg, spread, blur, ox, oy, color, opacity]
+  );
+
+  useEffect(() => {
+    onRegisterNode(layer.id, outerRef.current);
+    return () => onRegisterNode(layer.id, null);
+  }, [layer.id, onRegisterNode]);
+
+  useLayoutEffect(() => {
+    const cg = contentRef.current;
+    if (!cg) return;
+    try {
+      cg.clearCache();
+      cg.cache({
+        x: -srcPad,
+        y: -srcPad,
+        width: w + srcPad * 2,
+        height: h + srcPad * 2,
+        pixelRatio: shadowScale,
+      });
+      const cached = (
+        cg as unknown as { _cache?: Map<string, { scene?: { _canvas?: HTMLCanvasElement } }> }
+      )._cache?.get('canvas')?.scene?._canvas;
+      if (cached && cached.width > 0 && cached.height > 0) {
+        const rad = (-rotDeg * Math.PI) / 180;
+        const localOffsetX = ox * Math.cos(rad) - oy * Math.sin(rad);
+        const localOffsetY = ox * Math.sin(rad) + oy * Math.cos(rad);
+        shadowCanvasRef.current = buildSpreadShadowCanvas(cached, {
+          layerWidth: w,
+          layerHeight: h,
+          srcPad,
+          outPad,
+          scale: shadowScale,
+          color,
+          opacity,
+          blur,
+          spread,
+          localOffsetX,
+          localOffsetY,
+        });
+      }
+      cg.clearCache();
+      outerRef.current?.getLayer()?.batchDraw();
+    } catch {
+      // Ignore transient Konva errors during rapid unmount/edits
+    }
+  }, [contentSig, srcPad, outPad, w, h, shadowScale, rotDeg, ox, oy, color, opacity, blur, spread]);
+
+  return (
+    <Group
+      ref={outerRef}
+      {...commonProps}
+      width={w}
+      height={h}
+      globalCompositeOperation={layer.blendMode || 'source-over'}
+      onDblClick={onDblClick}
+    >
+      {/* Shadow-only backdrop drawn inside layer-sized Shape so Transformer stays tightly fitted */}
+      <Shape
+        x={0}
+        y={0}
+        width={w}
+        height={h}
+        listening={false}
+        perfectDrawEnabled={false}
+        sceneFunc={(ctx) => {
+          const sc = shadowCanvasRef.current;
+          if (!sc) return;
+          const rawCtx = ctx._context as CanvasRenderingContext2D;
+          rawCtx.drawImage(sc, -outPad, -outPad, w + outPad * 2, h + outPad * 2);
+        }}
+      />
+      <Group ref={contentRef} x={0} y={0} listening={true}>
+        {children}
+      </Group>
+    </Group>
+  );
+};
+
 const ShapeNode: React.FC<ShapeNodeProps> = ({
   layer,
   commonProps,
@@ -2280,6 +2525,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
     shadowOffsetX: layer.shadowOffsetX ?? 0,
     shadowOffsetY: layer.shadowOffsetY ?? 8,
     shadowOpacity: layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0,
+    shadowForStrokeEnabled: layer.shadowForStroke ?? true,
   };
 
   const frostedResult = useMemo(() => {
@@ -5498,6 +5744,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
                 if (layer.type === 'image') {
                   const clipMask = findClipMaskTarget(layers, layer);
+                  const imgSpread = Boolean(
+                    layer.shadowEnabled && clampShadowSpread(layer.shadowSpread) !== 0
+                  );
                   if (clipMask && usesVectorClipFunc(clipMask)) {
                     return (
                       <Group
@@ -5508,6 +5757,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         shadowOffsetX={layer.shadowOffsetX ?? 0}
                         shadowOffsetY={layer.shadowOffsetY ?? 10}
                         shadowOpacity={layer.shadowEnabled ? (layer.shadowOpacity ?? 0.45) : 0}
+                        shadowForStrokeEnabled={layer.shadowForStroke ?? true}
                         clipFunc={(ctx) =>
                           traceShapeMaskInStageCoords(
                             ctx as unknown as CanvasRenderingContext2D,
@@ -5524,6 +5774,30 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       </Group>
                     );
                   }
+                  if (imgSpread) {
+                    const innerProps = {
+                      x: 0,
+                      y: 0,
+                      rotation: 0,
+                      opacity: 1,
+                      draggable: false,
+                    };
+                    return (
+                      <SpreadShadowGroup
+                        key={layer.id}
+                        layer={layer}
+                        commonProps={commonProps}
+                        onRegisterNode={registerNode}
+                      >
+                        <FilteredImageNode
+                          layer={{ ...layer, x: 0, y: 0, rotation: 0, opacity: 1, shadowEnabled: false }}
+                          clipMaskLayer={clipMask}
+                          commonProps={innerProps}
+                          onRegisterNode={() => {}}
+                        />
+                      </SpreadShadowGroup>
+                    );
+                  }
                   return (
                     <FilteredImageNode
                       key={layer.id}
@@ -5535,8 +5809,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                   );
                 }
                 const hasLayerFade = isOpacityFadeActive(layer.opacityFade);
+                const hasSpreadShadow = Boolean(
+                  layer.shadowEnabled && clampShadowSpread(layer.shadowSpread) !== 0
+                );
                 if (layer.type === 'text') {
-                  if (hasLayerFade && editingTextId !== layer.id) {
+                  const textDblClick = () => {
+                    if (layer.locked) return;
+                    if (linkedPhotos.length > 0) {
+                      onEditFadeChange?.(null);
+                      onEditClipPhotoChange?.(linkedPhotos[0].id);
+                      onSelectLayers([linkedPhotos[0].id]);
+                      return;
+                    }
+                    onSelectLayers([layer.id]);
+                    beginTextEdit(layer);
+                  };
+                  if ((hasLayerFade || hasSpreadShadow) && editingTextId !== layer.id) {
                     const innerProps = {
                       x: 0,
                       y: 0,
@@ -5544,33 +5832,42 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       opacity: 1,
                       draggable: false,
                     };
-                    return (
-                      <OpacityFadeMaskedGroup
-                        key={layer.id}
-                        layer={layer}
-                        commonProps={commonProps}
-                        onRegisterNode={registerNode}
-                        onDblClick={() => {
-                          if (layer.locked) return;
-                          if (linkedPhotos.length > 0) {
-                            onEditFadeChange?.(null);
-                            onEditClipPhotoChange?.(linkedPhotos[0].id);
-                            onSelectLayers([linkedPhotos[0].id]);
-                            return;
-                          }
-                          onSelectLayers([layer.id]);
-                          beginTextEdit(layer);
-                        }}
-                      >
-                        <StyledTextNode
-                          layer={layer}
-                          isEditing={false}
-                          commonProps={innerProps}
-                          onRegisterNode={() => {}}
-                          onDblClick={() => {}}
-                        />
-                      </OpacityFadeMaskedGroup>
+                    const textContent = (
+                      <StyledTextNode
+                        layer={hasSpreadShadow ? { ...layer, shadowEnabled: false } : layer}
+                        isEditing={false}
+                        commonProps={innerProps}
+                        onRegisterNode={() => {}}
+                        onDblClick={() => {}}
+                      />
                     );
+                    const wrappedText = hasSpreadShadow ? (
+                      <SpreadShadowGroup
+                        key={hasLayerFade ? `spread-${layer.id}` : layer.id}
+                        layer={layer}
+                        commonProps={hasLayerFade ? innerProps : commonProps}
+                        onRegisterNode={hasLayerFade ? () => {} : registerNode}
+                        onDblClick={hasLayerFade ? () => {} : textDblClick}
+                      >
+                        {textContent}
+                      </SpreadShadowGroup>
+                    ) : (
+                      textContent
+                    );
+                    if (hasLayerFade) {
+                      return (
+                        <OpacityFadeMaskedGroup
+                          key={layer.id}
+                          layer={layer}
+                          commonProps={commonProps}
+                          onRegisterNode={registerNode}
+                          onDblClick={textDblClick}
+                        >
+                          {wrappedText}
+                        </OpacityFadeMaskedGroup>
+                      );
+                    }
+                    return wrappedText;
                   }
                   return (
                     <StyledTextNode
@@ -5579,24 +5876,27 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       isEditing={editingTextId === layer.id}
                       commonProps={commonProps}
                       onRegisterNode={registerNode}
-                      onDblClick={() => {
-                        if (layer.locked) return;
-                        if (linkedPhotos.length > 0) {
-                          onEditFadeChange?.(null);
-                          onEditClipPhotoChange?.(linkedPhotos[0].id);
-                          onSelectLayers([linkedPhotos[0].id]);
-                          return;
-                        }
-                        onSelectLayers([layer.id]);
-                        beginTextEdit(layer);
-                      }}
+                      onDblClick={textDblClick}
                     />
                   );
                 }
                 const shapeLowerLayers = isFrostedGlassActive(layer)
                   ? layers.slice(0, layers.findIndex((item) => item.id === layer.id))
                   : undefined;
-                if (hasLayerFade) {
+                const shapeDblClick = () => {
+                  if (layer.locked) return;
+                  if (linkedPhotos.length > 0) {
+                    onEditFadeChange?.(null);
+                    onEditClipPhotoChange?.(linkedPhotos[0].id);
+                    onSelectLayers([linkedPhotos[0].id]);
+                    return;
+                  }
+                  if (layer.type === 'path') {
+                    onSelectLayers([layer.id]);
+                    onEditPathChange?.(layer.id);
+                  }
+                };
+                if (hasLayerFade || hasSpreadShadow) {
                   const innerProps = {
                     x: 0,
                     y: 0,
@@ -5604,38 +5904,52 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     opacity: 1,
                     draggable: false,
                   };
-                  return (
-                    <OpacityFadeMaskedGroup
-                      key={layer.id}
-                      layer={layer}
-                      commonProps={commonProps}
-                      onRegisterNode={registerNode}
-                      onDblClick={() => {
-                        if (layer.locked) return;
-                        if (linkedPhotos.length > 0) {
-                          onEditFadeChange?.(null);
-                          onEditClipPhotoChange?.(linkedPhotos[0].id);
-                          onSelectLayers([linkedPhotos[0].id]);
-                          return;
-                        }
-                        if (layer.type === 'path') {
-                          onSelectLayers([layer.id]);
-                          onEditPathChange?.(layer.id);
-                        }
+                  const shapeContent = (
+                    <ShapeNode
+                      layer={{
+                        ...layer,
+                        x: 0,
+                        y: 0,
+                        rotation: 0,
+                        opacity: 1,
+                        ...(hasSpreadShadow ? { shadowEnabled: false } : {}),
                       }}
-                    >
-                      <ShapeNode
-                        layer={{ ...layer, x: 0, y: 0, rotation: 0, opacity: 1 }}
-                        commonProps={innerProps}
-                        onRegisterNode={() => {}}
-                        canvasConfig={isFrostedGlassActive(layer) ? canvas : undefined}
-                        lowerLayers={shapeLowerLayers}
-                        nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
-                        backdropTick={backdropTick}
-                        onDblClick={() => {}}
-                      />
-                    </OpacityFadeMaskedGroup>
+                      commonProps={innerProps}
+                      onRegisterNode={() => {}}
+                      canvasConfig={isFrostedGlassActive(layer) ? canvas : undefined}
+                      lowerLayers={shapeLowerLayers}
+                      nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
+                      backdropTick={backdropTick}
+                      onDblClick={() => {}}
+                    />
                   );
+                  const wrappedShape = hasSpreadShadow ? (
+                    <SpreadShadowGroup
+                      key={hasLayerFade ? `spread-${layer.id}` : layer.id}
+                      layer={layer}
+                      commonProps={hasLayerFade ? innerProps : commonProps}
+                      onRegisterNode={hasLayerFade ? () => {} : registerNode}
+                      onDblClick={hasLayerFade ? () => {} : shapeDblClick}
+                    >
+                      {shapeContent}
+                    </SpreadShadowGroup>
+                  ) : (
+                    shapeContent
+                  );
+                  if (hasLayerFade) {
+                    return (
+                      <OpacityFadeMaskedGroup
+                        key={layer.id}
+                        layer={layer}
+                        commonProps={commonProps}
+                        onRegisterNode={registerNode}
+                        onDblClick={shapeDblClick}
+                      >
+                        {wrappedShape}
+                      </OpacityFadeMaskedGroup>
+                    );
+                  }
+                  return wrappedShape;
                 }
                 return (
                   <ShapeNode
@@ -5647,19 +5961,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     lowerLayers={shapeLowerLayers}
                     nodeMap={isFrostedGlassActive(layer) ? nodeMapRef.current : undefined}
                     backdropTick={backdropTick}
-                    onDblClick={() => {
-                      if (layer.locked) return;
-                      if (linkedPhotos.length > 0) {
-                        onEditFadeChange?.(null);
-                        onEditClipPhotoChange?.(linkedPhotos[0].id);
-                        onSelectLayers([linkedPhotos[0].id]);
-                        return;
-                      }
-                      if (layer.type === 'path') {
-                        onSelectLayers([layer.id]);
-                        onEditPathChange?.(layer.id);
-                      }
-                    }}
+                    onDblClick={shapeDblClick}
                   />
                 );
               })}

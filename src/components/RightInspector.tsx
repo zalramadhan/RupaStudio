@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignLeft,
   AlignCenter,
@@ -155,6 +155,15 @@ import {
   normalizeOpacityFade,
   OPACITY_FADE_PRESETS,
 } from '../lib/photoGradients';
+import {
+  formatShadowSummary,
+  getNormalizedShadow,
+  normalizeHexColor,
+  normalizeShadowAngle,
+  offsetToPolar,
+  polarToOffset,
+} from '../lib/shadowUtils';
+import { ShadowAngleDial } from './ShadowAngleDial';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
@@ -225,6 +234,7 @@ interface RightInspectorProps {
   onRenameLayer?: (id: string, name: string) => void;
   onDuplicateLayerById?: (id: string) => void;
   onDeleteLayerById?: (id: string) => void;
+  onApplyGlobalShadowAngle?: (angleDeg: number) => void;
   onOpenLayers?: () => void;
   onHidePanel?: () => void;
   mobileMode?: boolean;
@@ -684,28 +694,45 @@ const GradientFillEditor: React.FC<{
   );
 };
 
+const SHADOW_QUICK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+
 const DropShadowEditor: React.FC<{
   layer: CanvasLayer;
+  shadowedLayerCount?: number;
+  onApplyGlobalLight?: (angleDeg: number) => void;
   onUpdate: (patch: Partial<CanvasLayer>) => void;
   onUpdateLive: (patch: Partial<CanvasLayer>) => void;
-}> = ({ layer, onUpdate, onUpdateLive }) => {
-  const enabled = Boolean(layer.shadowEnabled);
-  const color =
-    layer.shadowColor && layer.shadowColor.startsWith('#') ? layer.shadowColor : '#000000';
-  const blur = layer.shadowBlur ?? 16;
-  const offsetX = layer.shadowOffsetX ?? 0;
-  const offsetY = layer.shadowOffsetY ?? 8;
-  const opacity = layer.shadowOpacity ?? 0.55;
+}> = ({ layer, shadowedLayerCount = 0, onApplyGlobalLight, onUpdate, onUpdateLive }) => {
+  const cfg = getNormalizedShadow(layer);
+  const { enabled, color, blur, spread, offsetX, offsetY, opacity, angle, distance, forStroke } = cfg;
+  const [hexDraft, setHexDraft] = useState(color.toUpperCase());
+  const lastAngleRef = useRef<number>(angle);
+
+  // Keep local angle sticky when distance drops to 0 so dragging distance back up remembers direction
+  if (distance > 0) {
+    lastAngleRef.current = angle;
+  }
+  const activeAngle = distance > 0 ? angle : lastAngleRef.current;
+
+  useEffect(() => {
+    setHexDraft(color.toUpperCase());
+  }, [color]);
 
   const accentGlow =
-    (layer.type === 'text' || layer.type === 'rect' || layer.type === 'circle' || layer.type === 'star' || layer.type === 'badge' || layer.type === 'arrow' || layer.type === 'icon' || layer.type === 'line' || layer.type === 'path') &&
+    layer.type !== 'image' &&
     layer.fill &&
     layer.fill !== 'transparent' &&
     layer.fill.startsWith('#') &&
     layer.fill.toLowerCase() !== '#000000' &&
     layer.fill.toLowerCase() !== '#090b09'
-      ? layer.fill
+      ? layer.fill.toUpperCase()
       : '#84CC16';
+
+  const quickSwatches = Array.from(
+    new Set(['#000000', '#0F172A', '#FFFFFF', '#84CC16', accentGlow])
+  );
+
+  const hasStroke = layer.type !== 'image' && (layer.strokeWidth ?? 0) > 0;
 
   const shadowPresets: Array<{
     id: string;
@@ -731,10 +758,22 @@ const DropShadowEditor: React.FC<{
       patch: {
         shadowEnabled: true,
         shadowColor: '#000000',
-        shadowBlur: 38,
+        shadowBlur: 40,
         shadowOffsetX: 0,
-        shadowOffsetY: 20,
+        shadowOffsetY: 22,
         shadowOpacity: 0.58,
+      },
+    },
+    {
+      id: 'float',
+      label: 'Float',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 54,
+        shadowOffsetX: 0,
+        shadowOffsetY: 32,
+        shadowOpacity: 0.36,
       },
     },
     {
@@ -747,6 +786,18 @@ const DropShadowEditor: React.FC<{
         shadowOffsetX: 6,
         shadowOffsetY: 6,
         shadowOpacity: 0.95,
+      },
+    },
+    {
+      id: 'long',
+      label: 'Long',
+      patch: {
+        shadowEnabled: true,
+        shadowColor: '#000000',
+        shadowBlur: 6,
+        shadowOffsetX: 16,
+        shadowOffsetY: 16,
+        shadowOpacity: 0.48,
       },
     },
     {
@@ -767,7 +818,7 @@ const DropShadowEditor: React.FC<{
       patch: {
         shadowEnabled: true,
         shadowColor: accentGlow,
-        shadowBlur: 40,
+        shadowBlur: 44,
         shadowOffsetX: 0,
         shadowOffsetY: 0,
         shadowOpacity: 1,
@@ -775,28 +826,45 @@ const DropShadowEditor: React.FC<{
     },
   ];
 
-  return (
-    <div className="space-y-2.5">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-[#98A695]">Drop Shadow &amp; Glow</span>
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(e) =>
-            onUpdate({
-              shadowEnabled: e.target.checked,
-              shadowColor: color,
-              shadowBlur: blur,
-              shadowOffsetX: offsetX,
-              shadowOffsetY: offsetY,
-              shadowOpacity: opacity,
-            })
-          }
-          className="accent-[#84CC16] cursor-pointer"
-        />
-      </div>
+  const applyPolar = (nextAngle: number, nextDist: number, commit: boolean) => {
+    const a = normalizeShadowAngle(nextAngle);
+    const d = Math.max(0, Math.min(120, Math.round(nextDist)));
+    lastAngleRef.current = a;
+    const { shadowOffsetX, shadowOffsetY } = polarToOffset(a, d);
+    const patch: Partial<CanvasLayer> = {
+      shadowEnabled: true,
+      shadowOffsetX,
+      shadowOffsetY,
+    };
+    if (commit) onUpdate(patch);
+    else onUpdateLive(patch);
+  };
 
-      <div className="grid grid-cols-6 gap-1">
+  const commitOffset = () => {
+    onUpdate({
+      shadowEnabled: true,
+      shadowColor: color,
+      shadowBlur: blur,
+      shadowSpread: spread,
+      shadowOffsetX: offsetX,
+      shadowOffsetY: offsetY,
+      shadowOpacity: opacity,
+      shadowForStroke: forStroke,
+    });
+  };
+
+  const handleHexCommit = () => {
+    const normalized = normalizeHexColor(hexDraft, color.toUpperCase());
+    setHexDraft(normalized);
+    if (normalized !== color.toUpperCase()) {
+      onUpdate({ shadowColor: normalized });
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      {/* Presets Grid (4x2) */}
+      <div className="grid grid-cols-4 gap-1">
         {shadowPresets.map((p) => {
           const isActive =
             p.id === 'off'
@@ -810,12 +878,12 @@ const DropShadowEditor: React.FC<{
               key={p.id}
               type="button"
               onClick={() => onUpdate(p.patch)}
-              className={`h-6 rounded border text-[9.5px] font-medium transition-colors cursor-pointer ${
+              className={`h-6 rounded border text-[10px] font-medium transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
-                  : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                  : 'bg-[#090B09] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1] hover:border-[#313B31]'
               }`}
-              title={`Apply ${p.label} preset`}
+              title={`Apply ${p.label} shadow preset`}
             >
               {p.label}
             </button>
@@ -824,33 +892,247 @@ const DropShadowEditor: React.FC<{
       </div>
 
       {enabled && (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-[#98A695]">Color</span>
-            <label className="flex items-center gap-2 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] cursor-pointer">
-              <input
-                type="color"
-                value={color}
-                onChange={(e) => onUpdateLive({ shadowColor: e.target.value })}
-                className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+        <div className="space-y-3">
+          {/* Interactive Angle Dial + Polar Angle/Distance */}
+          <div className="rounded-lg bg-[#0B0E0B] border border-[#222A22] p-2.5 space-y-2.5">
+            <div className="flex items-center gap-3">
+              <ShadowAngleDial
+                angle={activeAngle}
+                distance={distance}
+                maxDistance={80}
+                color={color}
+                size={76}
+                onChangeLive={(deg) => applyPolar(deg, distance > 0 ? distance : 12, false)}
+                onCommit={(deg) => applyPolar(deg, distance > 0 ? distance : 12, true)}
               />
-              <span className="text-[11px] font-mono text-[#E3E9E0] uppercase">{color}</span>
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Blur</span>
-                <span className="font-mono tabular-nums">{blur}px</span>
+
+              <div className="flex-1 min-w-0 space-y-2">
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-[#7D8C7B] mb-1">
+                    <span>Angle</span>
+                    <div className="flex items-center gap-0.5 bg-[#090B09] border border-[#242C24] rounded px-1.5 h-5 focus-within:border-[#84CC16]">
+                      <input
+                        type="number"
+                        min={0}
+                        max={359}
+                        value={activeAngle}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (Number.isFinite(val)) {
+                            applyPolar(val, distance > 0 ? distance : 12, true);
+                          }
+                        }}
+                        className="w-8 bg-transparent text-[10px] font-mono tabular-nums text-[#F3F6F1] outline-none text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="text-[9.5px] font-mono text-[#637061]">°</span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={359}
+                    value={activeAngle}
+                    onChange={(e) =>
+                      applyPolar(Number(e.target.value), distance > 0 ? distance : 12, false)
+                    }
+                    onMouseUp={() =>
+                      applyPolar(activeAngle, distance > 0 ? distance : 12, true)
+                    }
+                    onTouchEnd={() =>
+                      applyPolar(activeAngle, distance > 0 ? distance : 12, true)
+                    }
+                    className="studio-range"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between text-[10px] text-[#7D8C7B] mb-1">
+                    <span>Distance</span>
+                    <div className="flex items-center gap-0.5 bg-[#090B09] border border-[#242C24] rounded px-1.5 h-5 focus-within:border-[#84CC16]">
+                      <input
+                        type="number"
+                        min={0}
+                        max={120}
+                        value={distance}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (Number.isFinite(val)) {
+                            applyPolar(activeAngle, val, true);
+                          }
+                        }}
+                        className="w-8 bg-transparent text-[10px] font-mono tabular-nums text-[#F3F6F1] outline-none text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="text-[9.5px] font-mono text-[#637061]">px</span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={120}
+                    value={Math.min(120, distance)}
+                    onChange={(e) => applyPolar(activeAngle, Number(e.target.value), false)}
+                    onMouseUp={() => applyPolar(activeAngle, distance, true)}
+                    onTouchEnd={() => applyPolar(activeAngle, distance, true)}
+                    className="studio-range"
+                  />
+                </div>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={60}
-                value={blur}
-                onChange={(e) => onUpdateLive({ shadowBlur: Number(e.target.value) })}
-                className="studio-range"
-              />
+            </div>
+
+            {/* Quick 8-way compass angles */}
+            <div className="grid grid-cols-8 gap-0.5">
+              {SHADOW_QUICK_ANGLES.map((a) => {
+                const selected = distance > 0 && Math.abs(activeAngle - a) <= 2;
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => applyPolar(a, distance > 0 ? distance : 12, true)}
+                    className={`h-5 rounded border text-[8.5px] font-mono tabular-nums transition-colors cursor-pointer ${
+                      selected
+                        ? 'bg-[#84CC16]/20 border-[#84CC16] text-[#A3E635]'
+                        : 'bg-[#090B09] border-[#202720] text-[#6E7D6C] hover:text-[#F3F6F1] hover:border-[#313B31]'
+                    }`}
+                    title={`Set angle to ${a}°`}
+                  >
+                    {a}°
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Global Light sync action */}
+            {onApplyGlobalLight && distance > 0 && shadowedLayerCount > 1 && (
+              <button
+                type="button"
+                onClick={() => onApplyGlobalLight(activeAngle)}
+                className="w-full h-6 rounded-md bg-[#161B16] hover:bg-[#1E261E] border border-[#242C24] hover:border-[#84CC16]/50 text-[10px] font-medium text-[#CBD5C8] hover:text-[#A3E635] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="Match the shadow cast angle across all shadowed layers on this slide"
+              >
+                <SunMedium className="w-3 h-3" />
+                Sync {activeAngle}° angle to all ({shadowedLayerCount})
+              </button>
+            )}
+          </div>
+
+          {/* Color picker + editable hex + quick swatches */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#98A695]">Color</span>
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-[#090B09] border border-[#242C24] focus-within:border-[#84CC16]">
+                  <input
+                    type="color"
+                    value={color}
+                    onChange={(e) => onUpdateLive({ shadowColor: e.target.value })}
+                    onBlur={() => onUpdate({ shadowColor: color })}
+                    className="w-4 h-4 rounded-sm border-0 bg-transparent cursor-pointer p-0"
+                  />
+                  <input
+                    type="text"
+                    value={hexDraft}
+                    maxLength={7}
+                    onChange={(e) => {
+                      const v = e.target.value.toUpperCase();
+                      setHexDraft(v);
+                      if (/^#[0-9A-F]{6}$/.test(v)) {
+                        onUpdateLive({ shadowColor: v });
+                      }
+                    }}
+                    onBlur={handleHexCommit}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleHexCommit();
+                    }}
+                    className="w-16 bg-transparent text-[11px] font-mono text-[#E3E9E0] outline-none uppercase"
+                    aria-label="Shadow color hex"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {quickSwatches.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onUpdate({ shadowColor: hex })}
+                  style={{ backgroundColor: hex }}
+                  title={`Use ${hex}`}
+                  className={`w-5 h-5 rounded-md border transition-transform cursor-pointer hover:scale-105 ${
+                    color.toUpperCase() === hex
+                      ? 'border-[#84CC16] ring-1 ring-[#84CC16]/60'
+                      : 'border-white/20'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Blur, Spread & Opacity */}
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Blur</span>
+                  <span className="font-mono tabular-nums">{blur}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={120}
+                  value={Math.min(120, blur)}
+                  onChange={(e) => onUpdateLive({ shadowBlur: Number(e.target.value) })}
+                  onMouseUp={commitOffset}
+                  onTouchEnd={commitOffset}
+                  className="studio-range"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between text-[10px] text-[#637061] mb-1">
+                  <span className="inline-flex items-center gap-1">
+                    Spread
+                    {spread !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdate({ shadowSpread: 0 })}
+                        className="text-[#6E7D6C] hover:text-[#A3E635] cursor-pointer"
+                        title="Reset spread to 0px"
+                      >
+                        <RotateCcw className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </span>
+                  <div className="flex items-center gap-0.5 bg-[#090B09] border border-[#242C24] rounded px-1 h-4 focus-within:border-[#84CC16]">
+                    <input
+                      type="number"
+                      min={-20}
+                      max={40}
+                      value={spread}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) {
+                          const clamped = Math.max(-20, Math.min(40, Math.round(val)));
+                          onUpdate({ shadowSpread: clamped });
+                        }
+                      }}
+                      className="w-7 bg-transparent text-[9.5px] font-mono tabular-nums text-[#F3F6F1] outline-none text-right [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      aria-label="Shadow spread radius"
+                    />
+                    <span className="text-[9px] font-mono text-[#637061]">px</span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={-20}
+                  max={40}
+                  step={1}
+                  value={spread}
+                  onChange={(e) => onUpdateLive({ shadowSpread: Number(e.target.value) })}
+                  onMouseUp={commitOffset}
+                  onTouchEnd={commitOffset}
+                  className="studio-range"
+                  aria-label="Shadow spread slider"
+                />
+              </div>
             </div>
             <div>
               <div className="flex justify-between text-[10px] text-[#637061] mb-1">
@@ -861,43 +1143,90 @@ const DropShadowEditor: React.FC<{
                 type="range"
                 min={0.05}
                 max={1}
-                step={0.05}
+                step={0.01}
                 value={opacity}
                 onChange={(e) => onUpdateLive({ shadowOpacity: Number(e.target.value) })}
+                onMouseUp={commitOffset}
+                onTouchEnd={commitOffset}
                 className="studio-range"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Offset X</span>
-                <span className="font-mono tabular-nums">{offsetX}px</span>
-              </div>
-              <input
-                type="range"
-                min={-50}
-                max={50}
-                value={offsetX}
-                onChange={(e) => onUpdateLive({ shadowOffsetX: Number(e.target.value) })}
-                className="studio-range"
-              />
+
+          {/* Fine Offset X / Y (bidirectionally synced with Angle & Distance) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-medium text-[#7D8C7B]">Fine Offset</span>
+              {(offsetX !== 0 || offsetY !== 0) && (
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ shadowOffsetX: 0, shadowOffsetY: 0 })}
+                  className="text-[9.5px] text-[#6E7D6C] hover:text-[#A3E635] inline-flex items-center gap-1 cursor-pointer"
+                  title="Center shadow (0, 0)"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  Center
+                </button>
+              )}
             </div>
-            <div>
-              <div className="flex justify-between text-[10px] text-[#637061] mb-1">
-                <span>Offset Y</span>
-                <span className="font-mono tabular-nums">{offsetY}px</span>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Offset X</span>
+                  <span className="font-mono tabular-nums">{offsetX}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={Math.max(-100, Math.min(100, offsetX))}
+                  onChange={(e) => {
+                    const nextX = Number(e.target.value);
+                    const p = offsetToPolar(nextX, offsetY);
+                    if (p.distance > 0) lastAngleRef.current = p.angle;
+                    onUpdateLive({ shadowOffsetX: nextX });
+                  }}
+                  onMouseUp={commitOffset}
+                  onTouchEnd={commitOffset}
+                  className="studio-range"
+                />
               </div>
-              <input
-                type="range"
-                min={-50}
-                max={50}
-                value={offsetY}
-                onChange={(e) => onUpdateLive({ shadowOffsetY: Number(e.target.value) })}
-                className="studio-range"
-              />
+              <div>
+                <div className="flex justify-between text-[10px] text-[#637061] mb-1">
+                  <span>Offset Y</span>
+                  <span className="font-mono tabular-nums">{offsetY}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={-100}
+                  max={100}
+                  value={Math.max(-100, Math.min(100, offsetY))}
+                  onChange={(e) => {
+                    const nextY = Number(e.target.value);
+                    const p = offsetToPolar(offsetX, nextY);
+                    if (p.distance > 0) lastAngleRef.current = p.angle;
+                    onUpdateLive({ shadowOffsetY: nextY });
+                  }}
+                  onMouseUp={commitOffset}
+                  onTouchEnd={commitOffset}
+                  className="studio-range"
+                />
+              </div>
             </div>
           </div>
+
+          {/* Stroke shadow toggle when layer has border/outline */}
+          {hasStroke && (
+            <label className="flex items-center justify-between gap-2 rounded-md bg-[#090B09] border border-[#242C24] px-2.5 py-1.5 text-[10.5px] text-[#CBD5C8] cursor-pointer">
+              <span>Cast shadow from stroke/outline</span>
+              <input
+                type="checkbox"
+                checked={forStroke}
+                onChange={(e) => onUpdate({ shadowForStroke: e.target.checked })}
+                className="accent-[#84CC16] cursor-pointer"
+              />
+            </label>
+          )}
         </div>
       )}
     </div>
@@ -1854,6 +2183,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onRenameLayer,
   onDuplicateLayerById,
   onDeleteLayerById,
+  onApplyGlobalShadowAngle,
   onOpenLayers,
   onHidePanel,
   mobileMode = false,
@@ -1884,6 +2214,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     shapeGrain: false,
     shapeOpacityFade: false,
     shadow: false,
+    blendMode: false,
     transform: false,
   });
   const toggleSection = (key: string) =>
@@ -5438,24 +5769,59 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             {/* Unified Collapsible Effects & Transform */}
             <div className="space-y-1.5">
               <InspectorAccordion
-                title="Blend & Shadow"
-                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                title="Drop Shadow & Angle"
+                icon={<SunMedium className="w-3.5 h-3.5" />}
                 open={Boolean(openSections.shadow)}
                 onToggle={() => toggleSection('shadow')}
-                active={
-                  Boolean(selectedLayer.shadowEnabled) ||
-                  (selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over')
+                active={Boolean(selectedLayer.shadowEnabled)}
+                summary={formatShadowSummary(selectedLayer)}
+                trailingAction={
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedLayer.shadowEnabled)}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      const cfg = getNormalizedShadow(selectedLayer);
+                      onUpdateLayer(selectedLayer.id, {
+                        shadowEnabled: on,
+                        shadowColor: cfg.color,
+                        shadowBlur: cfg.blur,
+                        shadowSpread: cfg.spread,
+                        shadowOffsetX: cfg.offsetX,
+                        shadowOffsetY: cfg.offsetY,
+                        shadowOpacity: cfg.opacity,
+                        shadowForStroke: cfg.forStroke,
+                      });
+                      if (on) setSectionOpen('shadow', true);
+                    }}
+                    className="accent-[#84CC16] cursor-pointer"
+                    aria-label="Toggle Drop Shadow"
+                  />
                 }
+              >
+                <DropShadowEditor
+                  layer={selectedLayer}
+                  shadowedLayerCount={allLayers.filter((l) => l.shadowEnabled && !l.locked).length}
+                  onApplyGlobalLight={onApplyGlobalShadowAngle}
+                  onUpdate={(patch) => onUpdateLayer(selectedLayer.id, patch)}
+                  onUpdateLive={(patch) => onUpdateLayerLive(selectedLayer.id, patch)}
+                />
+              </InspectorAccordion>
+
+              <InspectorAccordion
+                title="Blend Mode"
+                icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                open={Boolean(openSections.blendMode)}
+                onToggle={() => toggleSection('blendMode')}
+                active={Boolean(selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over')}
                 summary={
-                  selectedLayer.shadowEnabled
-                    ? 'Shadow'
-                    : selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over'
-                      ? BLEND_MODES.find((m) => m.id === selectedLayer.blendMode)?.label || 'Blend'
-                      : 'Normal'
+                  selectedLayer.blendMode && selectedLayer.blendMode !== 'source-over'
+                    ? BLEND_MODES.find((m) => m.id === selectedLayer.blendMode)?.label || 'Blend'
+                    : 'Normal'
                 }
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#98A695]">Blend Mode</span>
+                  <span className="text-[11px] text-[#98A695]">Composite Mode</span>
                   <select
                     value={selectedLayer.blendMode || 'source-over'}
                     onChange={(e) =>
@@ -5470,11 +5836,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     ))}
                   </select>
                 </div>
-                <DropShadowEditor
-                  layer={selectedLayer}
-                  onUpdate={(patch) => onUpdateLayer(selectedLayer.id, patch)}
-                  onUpdateLive={(patch) => onUpdateLayerLive(selectedLayer.id, patch)}
-                />
               </InspectorAccordion>
 
               <InspectorAccordion
