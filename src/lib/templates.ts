@@ -1,7 +1,10 @@
 import type { CanvasLayer, TextTemplate } from '../types/editor';
 import { EXTRA_TEXT_TEMPLATES } from './extraTemplates';
+import { SHOWCASE_TEXT_TEMPLATES } from './showcaseTemplates';
+import { cloneGradientFill } from './gradientUtils';
 
 export const TEXT_TEMPLATES: TextTemplate[] = [
+  ...SHOWCASE_TEXT_TEMPLATES,
   // -------------------------------------------------------------------------
   // Editorial & Poster
   // -------------------------------------------------------------------------
@@ -1130,7 +1133,7 @@ export function instantiateTemplate(
         lineHeight: spec.lineHeight ?? 1.2,
         letterSpacing: Math.round((spec.letterSpacing || 0) * scale * 10) / 10,
         fill: spec.fill || '#FFFFFF',
-        fillGradient: spec.fillGradient ? { ...spec.fillGradient } : undefined,
+        fillGradient: spec.fillGradient ? cloneGradientFill(spec.fillGradient) : undefined,
         textTransform: spec.textTransform || 'none',
         backgroundColor: spec.backgroundColor || '#000000',
         backgroundOpacity: spec.backgroundOpacity ?? 0,
@@ -1142,6 +1145,9 @@ export function instantiateTemplate(
         shadowOffsetX: spec.shadowOffsetX ?? 0,
         shadowOffsetY: spec.shadowOffsetY ?? 4,
         shadowOpacity: spec.shadowOpacity ?? 0.5,
+        shadowSpread: spec.shadowSpread,
+        shadowForStroke: spec.shadowForStroke,
+        opacityFade: spec.opacityFade ? { ...spec.opacityFade } : undefined,
         stroke: spec.stroke || '#000000',
         strokeWidth: spec.strokeWidth ?? 0,
         curveAngle: spec.curveAngle ?? 0,
@@ -1168,7 +1174,7 @@ export function instantiateTemplate(
       locked: false,
       blendMode: spec.blendMode || 'source-over',
       fill: spec.fill || '#84CC16',
-      fillGradient: spec.fillGradient ? { ...spec.fillGradient } : undefined,
+      fillGradient: spec.fillGradient ? cloneGradientFill(spec.fillGradient) : undefined,
       stroke: spec.stroke || 'transparent',
       strokeWidth: spec.strokeWidth || 0,
       cornerRadius: Math.round((spec.cornerRadius || 0) * scale),
@@ -1178,6 +1184,9 @@ export function instantiateTemplate(
       shadowOffsetX: spec.shadowOffsetX ?? 0,
       shadowOffsetY: spec.shadowOffsetY ?? 4,
       shadowOpacity: spec.shadowOpacity ?? 0.45,
+      shadowSpread: spec.shadowSpread,
+      shadowForStroke: spec.shadowForStroke,
+      opacityFade: spec.opacityFade ? { ...spec.opacityFade } : undefined,
     };
   });
 }
@@ -1237,6 +1246,16 @@ export function buildTemplateFromSlide(
       baseSpec.shadowOffsetX = Math.round(layer.shadowOffsetX ?? 0);
       baseSpec.shadowOffsetY = Math.round(layer.shadowOffsetY ?? 4);
       baseSpec.shadowOpacity = Math.round((layer.shadowOpacity ?? 0.5) * 100) / 100;
+      if (layer.shadowSpread !== undefined && layer.shadowSpread !== 0) {
+        baseSpec.shadowSpread = Math.max(-20, Math.min(40, Math.round(layer.shadowSpread)));
+      }
+      if (layer.shadowForStroke !== undefined) {
+        baseSpec.shadowForStroke = Boolean(layer.shadowForStroke);
+      }
+    }
+
+    if (layer.opacityFade && layer.opacityFade.enabled) {
+      baseSpec.opacityFade = { ...layer.opacityFade };
     }
 
     if (layer.type === 'text') {
@@ -1253,6 +1272,7 @@ export function buildTemplateFromSlide(
       baseSpec.fill = (layer.fill || '#FFFFFF').slice(0, 32);
       if (layer.fillGradient && layer.fillGradient.enabled) {
         baseSpec.fillGradient = {
+          ...cloneGradientFill(layer.fillGradient),
           enabled: true,
           from: (layer.fillGradient.from || '#84CC16').slice(0, 32),
           to: (layer.fillGradient.to || '#22C55E').slice(0, 32),
@@ -1281,12 +1301,11 @@ export function buildTemplateFromSlide(
     baseSpec.fill = (shape.fill || '#84CC16').slice(0, 32);
     if (shape.fillGradient && shape.fillGradient.enabled) {
       baseSpec.fillGradient = {
-        ...shape.fillGradient,
+        ...cloneGradientFill(shape.fillGradient),
         enabled: true,
         from: (shape.fillGradient.from || '#84CC16').slice(0, 32),
         to: (shape.fillGradient.to || '#22C55E').slice(0, 32),
         angle: Math.max(0, Math.min(360, Math.round(shape.fillGradient.angle ?? 90))),
-        stops: shape.fillGradient.stops?.map((s) => ({ ...s })),
       };
     }
     if (shape.strokeWidth > 0 && shape.stroke && shape.stroke !== 'transparent') {

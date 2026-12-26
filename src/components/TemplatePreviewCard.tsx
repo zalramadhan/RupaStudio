@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Globe, Trash2 } from 'lucide-react';
-import type { GoogleFontMeta, TextTemplate } from '../types/editor';
+import type { GoogleFontMeta, PhotoOpacityFadeConfig, TextTemplate } from '../types/editor';
 import { loadGoogleFont } from '../lib/googleFonts';
+import { gradientToCss } from '../lib/gradientUtils';
+import { shadowColorWithOpacity } from '../lib/shadowUtils';
+import { isOpacityFadeActive, normalizeOpacityFade } from '../lib/photoGradients';
 
 interface TemplatePreviewCardProps {
   template: TextTemplate;
@@ -11,6 +14,41 @@ interface TemplatePreviewCardProps {
 }
 
 const VIRTUAL_CANVAS = 240;
+
+function opacityFadeToCssMask(cfg?: PhotoOpacityFadeConfig): string | undefined {
+  if (!isOpacityFadeActive(cfg)) return undefined;
+  const f = normalizeOpacityFade(cfg);
+  const alphaStart = f.invert ? 0 : 1;
+  const alphaEnd = f.invert ? 1 : 0;
+  const soft = Math.max(0.02, Math.min(1, f.softness));
+  const holdStop = Math.max(0, Math.min(0.92, (1 - soft) * 0.48));
+  const endStop = Math.min(1, Math.max(holdStop + 0.04, 1 - (1 - soft) * 0.48));
+  const midStop = (holdStop + endStop) * 0.5;
+  const aMid = ((alphaStart + alphaEnd) * 0.5).toFixed(3);
+
+  const stops = [
+    `rgba(255,255,255,${alphaStart}) 0%`,
+    `rgba(255,255,255,${alphaStart}) ${(holdStop * 100).toFixed(1)}%`,
+    `rgba(255,255,255,${aMid}) ${(midStop * 100).toFixed(1)}%`,
+    `rgba(255,255,255,${alphaEnd}) ${(endStop * 100).toFixed(1)}%`,
+    `rgba(255,255,255,${alphaEnd}) 100%`,
+  ].join(', ');
+
+  if (f.mode === 'radial') {
+    const cx = (f.startX * 100).toFixed(1);
+    const cy = (f.startY * 100).toFixed(1);
+    const r = Math.max(8, Math.hypot(f.endX - f.startX, f.endY - f.startY) * 100).toFixed(1);
+    return `radial-gradient(${r}% ${r}% at ${cx}% ${cy}%, ${stops})`;
+  }
+
+  const dx = f.endX - f.startX;
+  const dy = f.endY - f.startY;
+  const angleDeg =
+    Math.hypot(dx, dy) < 0.01
+      ? 180
+      : Math.round(((Math.atan2(dy, dx) * 180) / Math.PI + 450) % 360);
+  return `linear-gradient(${angleDeg}deg, ${stops})`;
+}
 
 export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
   template,
@@ -56,7 +94,7 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
   const bgStyle: React.CSSProperties =
     template.suggestedGradient && template.suggestedGradient.enabled
       ? {
-          background: `linear-gradient(${template.suggestedGradient.angle ?? 135}deg, ${template.suggestedGradient.from}, ${template.suggestedGradient.to})`,
+          background: gradientToCss(template.suggestedGradient),
         }
       : {
           backgroundColor: template.suggestedCanvasBg || template.previewBg,
@@ -91,47 +129,82 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                 const width = `${spec.nw * 100}%`;
                 const height = `${spec.nh * 100}%`;
                 const transform = spec.rotation ? `rotate(${spec.rotation}deg)` : undefined;
+                const maskCss = opacityFadeToCssMask(spec.opacityFade);
+                const maskStyle: React.CSSProperties = maskCss
+                  ? { maskImage: maskCss, WebkitMaskImage: maskCss }
+                  : {};
+                const hasShadow = Boolean(spec.shadowEnabled);
+                const sx = (spec.shadowOffsetX ?? 0) * scale;
+                const sy = (spec.shadowOffsetY ?? 4) * scale;
+                const sBlur = Math.max(0, (spec.shadowBlur ?? 16) * scale);
+                const sSpread = (spec.shadowSpread ?? 0) * scale;
+                const sColor = shadowColorWithOpacity(
+                  spec.shadowColor || '#000000',
+                  spec.shadowOpacity ?? 0.5
+                );
+                const hasStroke = Boolean(
+                  spec.strokeWidth && spec.strokeWidth > 0 && spec.stroke && spec.stroke !== 'transparent'
+                );
 
                 if (spec.type === 'rect') {
+                  const hasGrad = Boolean(spec.fillGradient?.enabled);
                   return (
                     <div
                       key={idx}
-                      className="absolute"
+                      className="absolute box-border"
                       style={{
                         left,
                         top,
                         width,
                         height,
                         transform,
-                        backgroundColor: spec.fill || '#84CC16',
+                        background: hasGrad ? gradientToCss(spec.fillGradient) : undefined,
+                        backgroundColor: hasGrad ? undefined : spec.fill || '#84CC16',
                         opacity: spec.opacity ?? 1,
                         borderRadius: spec.cornerRadius
                           ? `${spec.cornerRadius * scale}px`
                           : undefined,
+                        border: hasStroke
+                          ? `${Math.max(0.5, (spec.strokeWidth || 0) * scale)}px solid ${spec.stroke}`
+                          : undefined,
+                        boxShadow: hasShadow
+                          ? `${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sSpread.toFixed(2)}px ${sColor}`
+                          : undefined,
+                        ...maskStyle,
                       }}
                     />
                   );
                 }
 
                 if (spec.type === 'circle') {
+                  const hasGrad = Boolean(spec.fillGradient?.enabled);
                   return (
                     <div
                       key={idx}
-                      className="absolute rounded-full"
+                      className="absolute rounded-full box-border"
                       style={{
                         left,
                         top,
                         width,
                         height,
                         transform,
-                        backgroundColor: spec.fill || '#84CC16',
+                        background: hasGrad ? gradientToCss(spec.fillGradient) : undefined,
+                        backgroundColor: hasGrad ? undefined : spec.fill || '#84CC16',
                         opacity: spec.opacity ?? 1,
+                        border: hasStroke
+                          ? `${Math.max(0.5, (spec.strokeWidth || 0) * scale)}px solid ${spec.stroke}`
+                          : undefined,
+                        boxShadow: hasShadow
+                          ? `${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sSpread.toFixed(2)}px ${sColor}`
+                          : undefined,
+                        ...maskStyle,
                       }}
                     />
                   );
                 }
 
                 if (spec.type === 'line') {
+                  const hasGrad = Boolean(spec.fillGradient?.enabled);
                   return (
                     <div
                       key={idx}
@@ -140,21 +213,44 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                         left,
                         top,
                         width,
-                        height: '1.5px',
+                        height: `${Math.max(1.2, spec.nh * VIRTUAL_CANVAS)}px`,
                         transform,
-                        backgroundColor: spec.fill || '#CBD5E1',
+                        background: hasGrad ? gradientToCss(spec.fillGradient) : undefined,
+                        backgroundColor: hasGrad ? undefined : spec.fill || '#CBD5E1',
                         opacity: spec.opacity ?? 1,
+                        boxShadow: hasShadow
+                          ? `${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sSpread.toFixed(2)}px ${sColor}`
+                          : undefined,
+                        ...maskStyle,
                       }}
                     />
                   );
                 }
 
-                if (spec.type === 'arrow') {
+                if (spec.type === 'arrow' || spec.type === 'star' || spec.type === 'badge') {
+                  const gradId = `tpl-g-${template.id}-${idx}`;
+                  const useGrad = Boolean(spec.fillGradient?.enabled);
+                  const filterCss = hasShadow
+                    ? `drop-shadow(${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sColor})`
+                    : undefined;
+                  const points =
+                    spec.type === 'arrow'
+                      ? '0,17 64,17 64,4 100,25 64,46 64,33 0,33'
+                      : spec.type === 'star'
+                        ? '50,5 63,35 96,38 71,60 78,92 50,75 22,92 29,60 4,38 37,35'
+                        : '50,2 60,12 74,8 78,22 92,26 88,40 98,50 88,60 92,74 78,78 74,92 60,88 50,98 40,88 26,92 22,78 8,74 12,60 2,50 12,40 8,26 22,22 26,8 40,12';
+                  const defaultFill =
+                    spec.type === 'arrow'
+                      ? '#84CC16'
+                      : spec.type === 'star'
+                        ? '#F59E0B'
+                        : '#10B981';
+
                   return (
                     <svg
                       key={idx}
-                      viewBox="0 0 100 50"
-                      preserveAspectRatio="none"
+                      viewBox={spec.type === 'arrow' ? '0 0 100 50' : '0 0 100 100'}
+                      preserveAspectRatio={spec.type === 'arrow' ? 'none' : 'xMidYMid meet'}
                       className="absolute overflow-visible"
                       style={{
                         left,
@@ -163,59 +259,21 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                         height,
                         transform,
                         opacity: spec.opacity ?? 1,
+                        filter: filterCss,
+                        ...maskStyle,
                       }}
                     >
+                      {useGrad && spec.fillGradient && (
+                        <defs>
+                          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor={spec.fillGradient.from} />
+                            <stop offset="100%" stopColor={spec.fillGradient.to} />
+                          </linearGradient>
+                        </defs>
+                      )}
                       <polygon
-                        points="0,17 64,17 64,4 100,25 64,46 64,33 0,33"
-                        fill={spec.fill || '#84CC16'}
-                      />
-                    </svg>
-                  );
-                }
-
-                if (spec.type === 'star') {
-                  return (
-                    <svg
-                      key={idx}
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="xMidYMid meet"
-                      className="absolute"
-                      style={{
-                        left,
-                        top,
-                        width,
-                        height,
-                        transform,
-                        opacity: spec.opacity ?? 1,
-                      }}
-                    >
-                      <polygon
-                        points="50,5 63,35 96,38 71,60 78,92 50,75 22,92 29,60 4,38 37,35"
-                        fill={spec.fill || '#F59E0B'}
-                      />
-                    </svg>
-                  );
-                }
-
-                if (spec.type === 'badge') {
-                  return (
-                    <svg
-                      key={idx}
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="xMidYMid meet"
-                      className="absolute"
-                      style={{
-                        left,
-                        top,
-                        width,
-                        height,
-                        transform,
-                        opacity: spec.opacity ?? 1,
-                      }}
-                    >
-                      <polygon
-                        points="50,2 60,12 74,8 78,22 92,26 88,40 98,50 88,60 92,74 78,78 74,92 60,88 50,98 40,88 26,92 22,78 8,74 12,60 2,50 12,40 8,26 22,22 26,8 40,12"
-                        fill={spec.fill || '#10B981'}
+                        points={points}
+                        fill={useGrad ? `url(#${gradId})` : spec.fill || defaultFill}
                       />
                     </svg>
                   );
@@ -231,6 +289,7 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                       ? rawText.toLowerCase()
                       : rawText;
                 const isCurved = Boolean(spec.curveAngle && Math.abs(spec.curveAngle) >= 2);
+                const hasTextGrad = Boolean(spec.fillGradient?.enabled);
 
                 return (
                   <div
@@ -250,15 +309,26 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                       letterSpacing: spec.letterSpacing
                         ? `${spec.letterSpacing * scale}px`
                         : undefined,
-                      color: spec.fillGradient?.enabled
-                        ? spec.fillGradient.from
-                        : spec.fill || '#FFFFFF',
+                      color: hasTextGrad ? 'transparent' : spec.fill || '#FFFFFF',
+                      backgroundImage: hasTextGrad ? gradientToCss(spec.fillGradient) : undefined,
+                      WebkitBackgroundClip: hasTextGrad ? 'text' : undefined,
+                      backgroundClip: hasTextGrad ? 'text' : undefined,
+                      WebkitTextFillColor: hasTextGrad ? 'transparent' : undefined,
                       opacity: spec.opacity ?? 1,
+                      textShadow:
+                        hasShadow && !hasTextGrad
+                          ? `${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sColor}`
+                          : undefined,
+                      filter:
+                        hasShadow && hasTextGrad
+                          ? `drop-shadow(${sx.toFixed(2)}px ${sy.toFixed(2)}px ${sBlur.toFixed(2)}px ${sColor})`
+                          : undefined,
                       borderBottom: isCurved
                         ? `1px dashed ${spec.fill || '#A3E635'}`
                         : undefined,
                       borderRadius: isCurved ? '50%' : undefined,
                       paddingBottom: isCurved ? '2px' : undefined,
+                      ...maskStyle,
                     }}
                   >
                     {displayed}

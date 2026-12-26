@@ -608,6 +608,9 @@ export interface TextTemplateLayerSpec {
   shadowOffsetX?: number;
   shadowOffsetY?: number;
   shadowOpacity?: number;
+  shadowSpread?: number;
+  shadowForStroke?: boolean;
+  opacityFade?: PhotoOpacityFadeConfig;
   stroke?: string;
   strokeWidth?: number;
   cornerRadius?: number;
