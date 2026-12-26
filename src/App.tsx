@@ -2592,16 +2592,57 @@ export default function App() {
       );
 
       const newLayers = instantiateTemplate(template, canvas.width, canvas.height);
+      const tplBgLayer: CanvasLayer | null = template.backgroundImage
+        ? {
+            id: makeLayerId('img'),
+            type: 'image',
+            name: template.backgroundImage.name || 'Template Background',
+            x: 0,
+            y: 0,
+            width: canvas.width,
+            height: canvas.height,
+            rotation: 0,
+            opacity: 1,
+            visible: true,
+            locked: false,
+            blendMode: 'source-over',
+            src: template.backgroundImage.src,
+            naturalWidth: template.backgroundImage.naturalWidth,
+            naturalHeight: template.backgroundImage.naturalHeight,
+            cornerRadius: 0,
+            brightness: 0,
+            contrast: 0,
+            saturation: 0,
+            blur: 0,
+            grayscale: false,
+            cropScale: 1,
+            cropX: 0,
+            cropY: template.backgroundImage.cropY ?? 0,
+            filterPreset: 'none',
+          }
+        : null;
+
       pushUndo();
 
       if (replaceExisting) {
-        const keepImages = layersRef.current.filter((l) => l.type === 'image');
-        setActiveLayers([...keepImages, ...newLayers]);
+        if (tplBgLayer) {
+          setActiveLayers([tplBgLayer, ...newLayers]);
+        } else {
+          const keepImages = layersRef.current.filter((l) => l.type === 'image');
+          setActiveLayers([...keepImages, ...newLayers]);
+        }
       } else {
-        setActiveLayers((prev) => [...prev, ...newLayers]);
+        setActiveLayers((prev) => {
+          const alreadyHasImage = prev.some((l) => l.type === 'image');
+          if (tplBgLayer && !alreadyHasImage) {
+            return [tplBgLayer, ...prev, ...newLayers];
+          }
+          return [...prev, ...newLayers];
+        });
       }
 
-      const hasImageLayer = layersRef.current.some((l) => l.type === 'image');
+      const hasImageLayer =
+        Boolean(tplBgLayer) || layersRef.current.some((l) => l.type === 'image');
       if (!hasImageLayer) {
         if (template.suggestedGradient && template.suggestedGradient.enabled) {
           handleUpdateCanvas({

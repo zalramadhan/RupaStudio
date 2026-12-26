@@ -1163,6 +1163,7 @@ export function instantiateTemplate(
     return {
       id: makeLayerId('shp'),
       type: spec.type,
+      iconId: spec.iconId,
       name: spec.name,
       x,
       y,
@@ -1298,6 +1299,9 @@ export function buildTemplateFromSlide(
 
     // Shape layer
     const shape = layer as import('../types/editor').ShapeLayer;
+    if (shape.type === 'icon' && shape.iconId) {
+      baseSpec.iconId = shape.iconId;
+    }
     baseSpec.fill = (shape.fill || '#84CC16').slice(0, 32);
     if (shape.fillGradient && shape.fillGradient.enabled) {
       baseSpec.fillGradient = {

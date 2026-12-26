@@ -126,6 +126,7 @@ import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
   buildScaledTextEffectsPatch,
   computeImageCropRect,
+  computeLiveDistanceBadges,
   computeSmartSnap,
   type GapIndicator,
   type SnapGuideLine,
@@ -3117,7 +3118,7 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
 const SmartGuidesOverlay: React.FC<{
   guides: SnapGuideLine[];
   gaps: GapIndicator[];
-  dragReadout: { x: number; y: number; boxX: number; boxY: number; boxW: number } | null;
+  dragReadout: { x: number; y: number; boxX: number; boxY: number; boxW: number; boxH: number } | null;
   zoom: number;
 }> = ({ guides, gaps, dragReadout, zoom }) => {
   if (guides.length === 0 && gaps.length === 0 && !dragReadout) return null;
@@ -3204,53 +3205,100 @@ const SmartGuidesOverlay: React.FC<{
         );
       })}
 
-      {/* Distance Gap Badges */}
+      {/* Live Distance Badges (Layer Gaps, Equal Spacing & Canvas Boundaries) */}
       {gaps.map((gap, idx) => {
+        const isCanvas = gap.kind === 'canvas';
+        const isEqual = gap.kind === 'equal';
+        const lineColor = isEqual ? '#A3E635' : isCanvas ? 'rgba(132, 204, 22, 0.78)' : '#84CC16';
+        const tickColor = isEqual ? '#A3E635' : '#84CC16';
+        const labelText = isEqual ? `= ${gap.distance}px` : `${gap.distance}px`;
+
+        const pillClass = isEqual
+          ? 'relative px-1.5 py-[1px] bg-[#A3E635] text-[#080B06] font-bold text-[9.5px] leading-tight font-mono tabular-nums rounded-sm shadow-[0_0_8px_rgba(163,230,53,0.45)] whitespace-nowrap'
+          : isCanvas
+            ? 'relative px-1.5 py-[1px] bg-[#090B09]/92 border border-[#84CC16]/65 text-[#D9F99D] font-semibold text-[9px] leading-tight font-mono tabular-nums rounded-sm shadow whitespace-nowrap'
+            : 'relative px-1.5 py-[1px] bg-[#84CC16] text-[#0A0D07] font-semibold text-[9px] leading-tight font-mono tabular-nums rounded-sm shadow whitespace-nowrap';
+
         if (gap.orientation === 'h') {
           const left = gap.from * zoom;
           const width = Math.max(1, (gap.to - gap.from) * zoom);
           const top = gap.cross * zoom;
+          const tight = width < (isEqual ? 48 : 38);
           return (
             <div
               key={`gap-h-${idx}`}
               className="absolute flex items-center justify-center"
               style={{ left, top: top - 10, width, height: 20 }}
             >
-              <div className="absolute inset-x-0 top-1/2 h-px bg-[#84CC16]" />
-              <div className="absolute left-0 top-1/2 -translate-y-1/2 w-px h-2.5 bg-[#84CC16]" />
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-px h-2.5 bg-[#84CC16]" />
-              <span className="relative px-1 py-0.2 bg-[#84CC16] text-[#0A0D07] font-semibold text-[9px] font-mono tabular-nums rounded-sm shadow">
-                {gap.distance}px
+              <div
+                className="absolute inset-x-0 top-1/2 -translate-y-1/2"
+                style={{
+                  height: isEqual ? '1.5px' : '1px',
+                  backgroundColor: isCanvas ? undefined : lineColor,
+                  borderTop: isCanvas ? `1px dashed ${lineColor}` : undefined,
+                }}
+              />
+              <div
+                className="absolute left-0 top-1/2 -translate-y-1/2 w-px h-2.5"
+                style={{ backgroundColor: tickColor }}
+              />
+              <div
+                className="absolute right-0 top-1/2 -translate-y-1/2 w-px h-2.5"
+                style={{ backgroundColor: tickColor }}
+              />
+              <span
+                className={pillClass}
+                style={tight ? { transform: 'translateY(-13px)' } : undefined}
+              >
+                {labelText}
               </span>
             </div>
           );
         }
+
         const top = gap.from * zoom;
         const height = Math.max(1, (gap.to - gap.from) * zoom);
         const left = gap.cross * zoom;
+        const tight = height < 24;
         return (
           <div
             key={`gap-v-${idx}`}
             className="absolute flex items-center justify-center"
-            style={{ top, left: left - 18, height, width: 36 }}
+            style={{ top, left: left - 24, height, width: 48 }}
           >
-            <div className="absolute inset-y-0 left-1/2 w-px bg-[#84CC16]" />
-            <div className="absolute top-0 left-1/2 -translate-x-1/2 h-px w-2.5 bg-[#84CC16]" />
-            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 h-px w-2.5 bg-[#84CC16]" />
-            <span className="relative px-1 py-0.2 bg-[#84CC16] text-[#0A0D07] font-semibold text-[9px] font-mono tabular-nums rounded-sm shadow">
-              {gap.distance}px
+            <div
+              className="absolute inset-y-0 left-1/2 -translate-x-1/2"
+              style={{
+                width: isEqual ? '1.5px' : '1px',
+                backgroundColor: isCanvas ? undefined : lineColor,
+                borderLeft: isCanvas ? `1px dashed ${lineColor}` : undefined,
+              }}
+            />
+            <div
+              className="absolute top-0 left-1/2 -translate-x-1/2 h-px w-2.5"
+              style={{ backgroundColor: tickColor }}
+            />
+            <div
+              className="absolute bottom-0 left-1/2 -translate-x-1/2 h-px w-2.5"
+              style={{ backgroundColor: tickColor }}
+            />
+            <span
+              className={pillClass}
+              style={tight ? { transform: 'translateX(26px)' } : undefined}
+            >
+              {labelText}
             </span>
           </div>
         );
       })}
 
-      {/* Live Drag Coordinates */}
+      {/* Live Drag Coordinates — tucked off the corner to avoid center-axis distance badges */}
       {dragReadout && (
         <div
           className="absolute px-1.5 py-0.5 rounded bg-[#090B09]/92 border border-[#84CC16]/60 text-[10px] font-mono tabular-nums text-[#F3F6F1] shadow-lg whitespace-nowrap"
           style={{
-            left: Math.max(4, (dragReadout.boxX + dragReadout.boxW / 2) * zoom - 44),
-            top: Math.max(4, dragReadout.boxY * zoom - 26),
+            left: Math.max(4, (dragReadout.boxX + dragReadout.boxW) * zoom + 8),
+            top: Math.max(4, (dragReadout.boxY + dragReadout.boxH) * zoom + 8),
           }}
         >
           X {dragReadout.x} · Y {dragReadout.y}
@@ -3852,6 +3900,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       boxX: number;
       boxY: number;
       boxW: number;
+      boxH: number;
     } | null>(null);
     const [isFileDraggingOver, setIsFileDraggingOver] = useState(false);
 
@@ -5309,27 +5358,70 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       altDragActiveRef.current ||
                       Boolean(e.evt && 'altKey' in e.evt && e.evt.altKey);
 
+                    // Compute combined bounding box for single or multi-selected / grouped drag
+                    const rawDx = origin ? rawX - origin.x : 0;
+                    const rawDy = origin ? rawY - origin.y : 0;
+                    let movingBox = { x: rawX, y: rawY, width: layer.width, height: layer.height };
+                    if (effectiveActiveIds.length > 1 && origin) {
+                      let minX = Infinity;
+                      let minY = Infinity;
+                      let maxX = -Infinity;
+                      let maxY = -Infinity;
+                      for (const sid of effectiveActiveIds) {
+                        const sOrigin = multiDragStartPosRef.current.get(sid);
+                        const sLayer = layers.find((l) => l.id === sid);
+                        if (!sOrigin || !sLayer) continue;
+                        const sx = sOrigin.x + rawDx;
+                        const sy = sOrigin.y + rawDy;
+                        minX = Math.min(minX, sx);
+                        minY = Math.min(minY, sy);
+                        maxX = Math.max(maxX, sx + sLayer.width);
+                        maxY = Math.max(maxY, sy + sLayer.height);
+                      }
+                      if (Number.isFinite(minX)) {
+                        movingBox = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+                      }
+                    }
+
+                    const others = layers.filter(
+                      (l) => !effectiveActiveIds.includes(l.id) && !isTextureLayer(l)
+                    );
+
                     let finalX = rawX;
                     let finalY = rawY;
+                    let finalBox = movingBox;
                     let nextGuides: SnapGuideLine[] = [];
                     let nextGaps: GapIndicator[] = [];
 
                     if (smartSnapEnabled && !bypassSnap) {
-                      const others = layers.filter(
-                        (l) => !effectiveActiveIds.includes(l.id) && !isTextureLayer(l)
-                      );
                       const snapped = computeSmartSnap(
-                        { x: rawX, y: rawY, width: layer.width, height: layer.height },
+                        movingBox,
                         others,
                         canvas.width,
                         canvas.height,
                         9 / zoom,
                         { snapToGrid, gridSize, showThirds }
                       );
-                      finalX = snapped.x;
-                      finalY = snapped.y;
+                      const snapDx = snapped.x - movingBox.x;
+                      const snapDy = snapped.y - movingBox.y;
+                      finalX = rawX + snapDx;
+                      finalY = rawY + snapDy;
+                      finalBox = {
+                        x: snapped.x,
+                        y: snapped.y,
+                        width: movingBox.width,
+                        height: movingBox.height,
+                      };
                       nextGuides = snapped.guides;
                       nextGaps = snapped.gaps;
+                    } else if (smartSnapEnabled) {
+                      // Even while holding Alt to bypass snap, keep live px distance badges visible
+                      nextGaps = computeLiveDistanceBadges(
+                        movingBox,
+                        others,
+                        canvas.width,
+                        canvas.height
+                      );
                     }
 
                     const nodeX =
@@ -5342,11 +5434,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     setSnapGuides(nextGuides);
                     setSnapGaps(nextGaps);
                     setDragReadout({
-                      x: Math.round(finalX),
-                      y: Math.round(finalY),
-                      boxX: finalX,
-                      boxY: finalY,
-                      boxW: layer.width,
+                      x: Math.round(finalBox.x),
+                      y: Math.round(finalBox.y),
+                      boxX: finalBox.x,
+                      boxY: finalBox.y,
+                      boxW: finalBox.width,
+                      boxH: finalBox.height,
                     });
 
                     const dx = origin ? finalX - origin.x : 0;

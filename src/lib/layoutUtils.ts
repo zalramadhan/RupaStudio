@@ -492,6 +492,10 @@ export interface GapIndicator {
   to: number;
   cross: number;
   distance: number;
+  /** Distinguish layer-to-layer gaps, canvas boundary margins, and equal-spacing highlights. */
+  kind: 'layer' | 'canvas' | 'equal';
+  /** Present when measuring to a canvas boundary. */
+  edge?: 'left' | 'right' | 'top' | 'bottom';
 }
 
 export interface SmartSnapOptions {
@@ -500,8 +504,164 @@ export interface SmartSnapOptions {
   showThirds?: boolean;
 }
 
+export interface RectBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes live distance indicators (in px) from a moving box to the nearest
+ * overlapping layer on each cardinal side, falling back to the canvas boundary
+ * when no layer lies between the box and that edge.
+ * Marks opposing gaps as `kind: 'equal'` when their distances match within 1px.
+ */
+export function computeLiveDistanceBadges(
+  box: RectBox,
+  others: CanvasLayer[],
+  canvasW: number,
+  canvasH: number
+): GapIndicator[] {
+  const bL = box.x;
+  const bR = box.x + box.width;
+  const bT = box.y;
+  const bB = box.y + box.height;
+  const bCX = bL + box.width / 2;
+  const bCY = bT + box.height / 2;
+
+  let nearestLeft: GapIndicator | null = null;
+  let nearestRight: GapIndicator | null = null;
+  let nearestTop: GapIndicator | null = null;
+  let nearestBottom: GapIndicator | null = null;
+
+  for (const o of others) {
+    if (!o.visible || isTextureLayer(o)) continue;
+    const oL = o.x;
+    const oR = o.x + o.width;
+    const oT = o.y;
+    const oB = o.y + o.height;
+
+    const vOverlap = bT < oB && bB > oT;
+    if (vOverlap) {
+      const crossY = (Math.max(bT, oT) + Math.min(bB, oB)) / 2;
+      if (oR <= bL) {
+        const d = Math.round(bL - oR);
+        if (d >= 2 && (!nearestLeft || d < nearestLeft.distance)) {
+          nearestLeft = { orientation: 'h', from: oR, to: bL, cross: crossY, distance: d, kind: 'layer' };
+        }
+      } else if (oL >= bR) {
+        const d = Math.round(oL - bR);
+        if (d >= 2 && (!nearestRight || d < nearestRight.distance)) {
+          nearestRight = { orientation: 'h', from: bR, to: oL, cross: crossY, distance: d, kind: 'layer' };
+        }
+      }
+    }
+
+    const hOverlap = bL < oR && bR > oL;
+    if (hOverlap) {
+      const crossX = (Math.max(bL, oL) + Math.min(bR, oR)) / 2;
+      if (oB <= bT) {
+        const d = Math.round(bT - oB);
+        if (d >= 2 && (!nearestTop || d < nearestTop.distance)) {
+          nearestTop = { orientation: 'v', from: oB, to: bT, cross: crossX, distance: d, kind: 'layer' };
+        }
+      } else if (oT >= bB) {
+        const d = Math.round(oT - bB);
+        if (d >= 2 && (!nearestBottom || d < nearestBottom.distance)) {
+          nearestBottom = { orientation: 'v', from: bB, to: oT, cross: crossX, distance: d, kind: 'layer' };
+        }
+      }
+    }
+  }
+
+  // Fallback to canvas boundaries when no overlapping layer sits on that side
+  const clampedCrossY = Math.max(12, Math.min(canvasH - 12, bCY));
+  const clampedCrossX = Math.max(12, Math.min(canvasW - 12, bCX));
+
+  if (!nearestLeft && bL >= 2 && bL < canvasW) {
+    nearestLeft = {
+      orientation: 'h',
+      from: 0,
+      to: bL,
+      cross: clampedCrossY,
+      distance: Math.round(bL),
+      kind: 'canvas',
+      edge: 'left',
+    };
+  }
+  if (!nearestRight && canvasW - bR >= 2 && bR > 0) {
+    nearestRight = {
+      orientation: 'h',
+      from: bR,
+      to: canvasW,
+      cross: clampedCrossY,
+      distance: Math.round(canvasW - bR),
+      kind: 'canvas',
+      edge: 'right',
+    };
+  }
+  if (!nearestTop && bT >= 2 && bT < canvasH) {
+    nearestTop = {
+      orientation: 'v',
+      from: 0,
+      to: bT,
+      cross: clampedCrossX,
+      distance: Math.round(bT),
+      kind: 'canvas',
+      edge: 'top',
+    };
+  }
+  if (!nearestBottom && canvasH - bB >= 2 && bB > 0) {
+    nearestBottom = {
+      orientation: 'v',
+      from: bB,
+      to: canvasH,
+      cross: clampedCrossX,
+      distance: Math.round(canvasH - bB),
+      kind: 'canvas',
+      edge: 'bottom',
+    };
+  }
+
+  const gaps: GapIndicator[] = [];
+
+  // Highlight matching opposing pairs (equal layer spacing or centered canvas margins)
+  if (
+    nearestLeft &&
+    nearestRight &&
+    nearestLeft.kind === nearestRight.kind &&
+    Math.abs(nearestLeft.distance - nearestRight.distance) <= 1
+  ) {
+    gaps.push(
+      { ...nearestLeft, kind: 'equal' },
+      { ...nearestRight, kind: 'equal' }
+    );
+  } else {
+    if (nearestLeft) gaps.push(nearestLeft);
+    if (nearestRight) gaps.push(nearestRight);
+  }
+
+  if (
+    nearestTop &&
+    nearestBottom &&
+    nearestTop.kind === nearestBottom.kind &&
+    Math.abs(nearestTop.distance - nearestBottom.distance) <= 1
+  ) {
+    gaps.push(
+      { ...nearestTop, kind: 'equal' },
+      { ...nearestBottom, kind: 'equal' }
+    );
+  } else {
+    if (nearestTop) gaps.push(nearestTop);
+    if (nearestBottom) gaps.push(nearestBottom);
+  }
+
+  return gaps;
+}
+
 export function computeSmartSnap(
-  movingBox: { x: number; y: number; width: number; height: number },
+  movingBox: RectBox,
   others: CanvasLayer[],
   canvasW: number,
   canvasH: number,
@@ -616,10 +776,54 @@ export function computeSmartSnap(
     }
   }
 
-  // Grid snapping fallback when no stronger edge/layer guide snapped
+  // Equal-spacing snap between nearest opposing overlapping neighbors (before grid fallback)
+  let eqLeft: number | null = null;
+  let eqRight: number | null = null;
+  let eqTop: number | null = null;
+  let eqBottom: number | null = null;
+
+  for (const o of others) {
+    if (!o.visible || isTextureLayer(o)) continue;
+    if (movingBox.y < o.y + o.height && movingBox.y + movingBox.height > o.y) {
+      if (o.x + o.width <= movingBox.x) {
+        if (eqLeft === null || o.x + o.width > eqLeft) eqLeft = o.x + o.width;
+      } else if (o.x >= movingBox.x + movingBox.width) {
+        if (eqRight === null || o.x < eqRight) eqRight = o.x;
+      }
+    }
+    if (movingBox.x < o.x + o.width && movingBox.x + movingBox.width > o.x) {
+      if (o.y + o.height <= movingBox.y) {
+        if (eqTop === null || o.y + o.height > eqTop) eqTop = o.y + o.height;
+      } else if (o.y >= movingBox.y + movingBox.height) {
+        if (eqBottom === null || o.y < eqBottom) eqBottom = o.y;
+      }
+    }
+  }
+
+  if (eqLeft !== null && eqRight !== null) {
+    const midX = (eqLeft + eqRight - movingBox.width) / 2;
+    const dMidX = Math.abs(movingBox.x - midX);
+    if (eqRight - eqLeft > movingBox.width + 4 && dMidX <= threshold && dMidX < bestDx) {
+      snappedX = Math.round(midX);
+      snapV = null;
+      bestDx = dMidX;
+    }
+  }
+
+  if (eqTop !== null && eqBottom !== null) {
+    const midY = (eqTop + eqBottom - movingBox.height) / 2;
+    const dMidY = Math.abs(movingBox.y - midY);
+    if (eqBottom - eqTop > movingBox.height + 4 && dMidY <= threshold && dMidY < bestDy) {
+      snappedY = Math.round(midY);
+      snapH = null;
+      bestDy = dMidY;
+    }
+  }
+
+  // Grid snapping fallback when no stronger edge/layer/equal guide snapped
   const gridStep = Math.max(8, options.gridSize || 40);
   if (options.snapToGrid) {
-    if (!snapV) {
+    if (!snapV && bestDx > threshold) {
       const gX = Math.round(snappedX / gridStep) * gridStep;
       if (Math.abs(gX - snappedX) <= Math.min(threshold * 1.4, gridStep / 2)) {
         snappedX = gX;
@@ -632,7 +836,7 @@ export function computeSmartSnap(
         };
       }
     }
-    if (!snapH) {
+    if (!snapH && bestDy > threshold) {
       const gY = Math.round(snappedY / gridStep) * gridStep;
       if (Math.abs(gY - snappedY) <= Math.min(threshold * 1.4, gridStep / 2)) {
         snappedY = gY;
@@ -651,110 +855,14 @@ export function computeSmartSnap(
   if (snapV) guides.push(snapV);
   if (snapH) guides.push(snapH);
 
-  // Detect nearest distance gaps to adjacent layers along overlapping axes
-  const gaps: GapIndicator[] = [];
-  const finalBox = {
+  const finalBox: RectBox = {
     x: snappedX,
     y: snappedY,
     width: movingBox.width,
     height: movingBox.height,
   };
 
-  let nearestLeft: { dist: number; gap: GapIndicator } | null = null;
-  let nearestRight: { dist: number; gap: GapIndicator } | null = null;
-  let nearestTop: { dist: number; gap: GapIndicator } | null = null;
-  let nearestBottom: { dist: number; gap: GapIndicator } | null = null;
-
-  for (const o of others) {
-    if (!o.visible) continue;
-    const vOverlap =
-      finalBox.y < o.y + o.height && finalBox.y + finalBox.height > o.y;
-    if (vOverlap) {
-      const crossY =
-        (Math.max(finalBox.y, o.y) + Math.min(finalBox.y + finalBox.height, o.y + o.height)) / 2;
-      if (o.x + o.width <= finalBox.x) {
-        const d = Math.round(finalBox.x - (o.x + o.width));
-        if (d > 2 && (!nearestLeft || d < nearestLeft.dist)) {
-          nearestLeft = {
-            dist: d,
-            gap: {
-              orientation: 'h',
-              from: o.x + o.width,
-              to: finalBox.x,
-              cross: crossY,
-              distance: d,
-            },
-          };
-        }
-      } else if (o.x >= finalBox.x + finalBox.width) {
-        const d = Math.round(o.x - (finalBox.x + finalBox.width));
-        if (d > 2 && (!nearestRight || d < nearestRight.dist)) {
-          nearestRight = {
-            dist: d,
-            gap: {
-              orientation: 'h',
-              from: finalBox.x + finalBox.width,
-              to: o.x,
-              cross: crossY,
-              distance: d,
-            },
-          };
-        }
-      }
-    }
-
-    const hOverlap =
-      finalBox.x < o.x + o.width && finalBox.x + finalBox.width > o.x;
-    if (hOverlap) {
-      const crossX =
-        (Math.max(finalBox.x, o.x) + Math.min(finalBox.x + finalBox.width, o.x + o.width)) / 2;
-      if (o.y + o.height <= finalBox.y) {
-        const d = Math.round(finalBox.y - (o.y + o.height));
-        if (d > 2 && (!nearestTop || d < nearestTop.dist)) {
-          nearestTop = {
-            dist: d,
-            gap: {
-              orientation: 'v',
-              from: o.y + o.height,
-              to: finalBox.y,
-              cross: crossX,
-              distance: d,
-            },
-          };
-        }
-      } else if (o.y >= finalBox.y + finalBox.height) {
-        const d = Math.round(o.y - (finalBox.y + finalBox.height));
-        if (d > 2 && (!nearestBottom || d < nearestBottom.dist)) {
-          nearestBottom = {
-            dist: d,
-            gap: {
-              orientation: 'v',
-              from: finalBox.y + finalBox.height,
-              to: o.y,
-              cross: crossX,
-              distance: d,
-            },
-          };
-        }
-      }
-    }
-  }
-
-  if (nearestLeft && nearestRight && Math.abs(nearestLeft.dist - nearestRight.dist) <= 12) {
-    gaps.push(nearestLeft.gap, nearestRight.gap);
-  } else if (nearestLeft && nearestLeft.dist <= 260 && snapV) {
-    gaps.push(nearestLeft.gap);
-  } else if (nearestRight && nearestRight.dist <= 260 && snapV) {
-    gaps.push(nearestRight.gap);
-  }
-
-  if (nearestTop && nearestBottom && Math.abs(nearestTop.dist - nearestBottom.dist) <= 12) {
-    gaps.push(nearestTop.gap, nearestBottom.gap);
-  } else if (nearestTop && nearestTop.dist <= 260 && snapH) {
-    gaps.push(nearestTop.gap);
-  } else if (nearestBottom && nearestBottom.dist <= 260 && snapH) {
-    gaps.push(nearestBottom.gap);
-  }
+  const gaps = computeLiveDistanceBadges(finalBox, others, canvasW, canvasH);
 
   return { x: snappedX, y: snappedY, guides, gaps };
 }

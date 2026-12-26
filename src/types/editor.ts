@@ -618,6 +618,17 @@ export interface TextTemplateLayerSpec {
   filterGallery?: FilterGalleryConfig;
 }
 
+export interface TemplateBackgroundImage {
+  src: string;
+  name?: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  /** Normalized vertical pan inside cover crop (-0.5 to 0.5). */
+  cropY?: number;
+  /** Optional CSS object-position for thumbnail previews (e.g. '50% 62%'). */
+  previewPosition?: string;
+}
+
 export interface TextTemplate {
   id: string;
   name: string;
@@ -627,6 +638,7 @@ export interface TextTemplate {
   previewAccent: string;
   suggestedCanvasBg?: string;
   suggestedGradient?: GradientFill;
+  backgroundImage?: TemplateBackgroundImage;
   fonts: string[];
   layers: TextTemplateLayerSpec[];
   isCustom?: boolean;

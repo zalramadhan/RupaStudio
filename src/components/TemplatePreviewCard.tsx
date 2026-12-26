@@ -5,6 +5,7 @@ import { loadGoogleFont } from '../lib/googleFonts';
 import { gradientToCss } from '../lib/gradientUtils';
 import { shadowColorWithOpacity } from '../lib/shadowUtils';
 import { isOpacityFadeActive, normalizeOpacityFade } from '../lib/photoGradients';
+import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 
 interface TemplatePreviewCardProps {
   template: TextTemplate;
@@ -123,6 +124,16 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                 ...bgStyle,
               }}
             >
+              {template.backgroundImage?.src && (
+                <img
+                  src={template.backgroundImage.src}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                  style={{
+                    objectPosition: template.backgroundImage.previewPosition || '50% 50%',
+                  }}
+                />
+              )}
               {template.layers.map((spec, idx) => {
                 const left = `${spec.nx * 100}%`;
                 const top = `${spec.ny * 100}%`;
@@ -277,6 +288,51 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                       />
                     </svg>
                   );
+                }
+
+                if (spec.type === 'icon' && spec.iconId) {
+                  const iconDef = VECTOR_ICON_MAP[spec.iconId];
+                  if (iconDef) {
+                    const iconFill = spec.fill || iconDef.defaultColor;
+                    return (
+                      <svg
+                        key={idx}
+                        viewBox="0 0 24 24"
+                        preserveAspectRatio="xMidYMid meet"
+                        className="absolute overflow-visible"
+                        style={{
+                          left,
+                          top,
+                          width,
+                          height,
+                          transform,
+                          opacity: spec.opacity ?? 1,
+                          ...maskStyle,
+                        }}
+                      >
+                        {iconDef.paths.map((p, pi) =>
+                          p.mode === 'stroke' ? (
+                            <path
+                              key={pi}
+                              d={p.d}
+                              fill="none"
+                              stroke={iconFill}
+                              strokeWidth={p.strokeOnlyWidth || 2}
+                              strokeLinecap={p.strokeLinecap || 'round'}
+                              strokeLinejoin={p.strokeLinejoin || 'round'}
+                            />
+                          ) : (
+                            <path
+                              key={pi}
+                              d={p.d}
+                              fill={iconFill}
+                              fillOpacity={p.fillOpacity ?? 1}
+                            />
+                          )
+                        )}
+                      </svg>
+                    );
+                  }
                 }
 
                 // Real scaled text layer
