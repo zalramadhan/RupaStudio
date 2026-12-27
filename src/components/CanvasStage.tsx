@@ -122,7 +122,7 @@ import {
   renderBlurStudioFromCanvas,
   syncBlurConfigFromStack,
 } from '../lib/blurEngine';
-import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
+import { resolveIconPathColor, VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
   buildScaledTextEffectsPatch,
   computeImageCropRect,
@@ -2012,21 +2012,30 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
     }
   } else if (layer.type === 'icon') {
     const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
-    const sx = w / 24;
-    const sy = h / 24;
+    const vbW = def?.viewBoxW ?? 24;
+    const vbH = def?.viewBoxH ?? 24;
+    const sx = w / vbW;
+    const sy = h / vbH;
     const avgScale = Math.max(0.01, (sx + sy) / 2);
+    const isMultiColor = Boolean(def?.colorSlots && def.colorSlots.length > 0);
     ctx.scale(sx, sy);
     if (def && typeof Path2D !== 'undefined') {
       def.paths.forEach((p) => {
         const path = new Path2D(p.d);
+        const slotColor =
+          isMultiColor && p.colorSlot
+            ? resolveIconPathColor(def, p, layer.iconColors, layer.fill)
+            : null;
         if (p.mode === 'stroke') {
-          ctx.strokeStyle = layer.fillGradient?.enabled
-            ? layer.fillGradient.from
-            : isNoFill
-              ? hasStroke
-                ? layer.stroke
-                : 'transparent'
-              : layer.fill;
+          ctx.strokeStyle = slotColor
+            ? slotColor
+            : layer.fillGradient?.enabled
+              ? layer.fillGradient.from
+              : isNoFill
+                ? hasStroke
+                  ? layer.stroke
+                  : 'transparent'
+                : layer.fill;
           ctx.lineWidth = p.strokeOnlyWidth ?? 2;
           ctx.lineCap = (p.strokeLinecap ?? 'round') as CanvasLineCap;
           ctx.lineJoin = (p.strokeLinejoin ?? 'round') as CanvasLineJoin;
@@ -2034,9 +2043,12 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
         } else {
           ctx.save();
           ctx.globalAlpha = p.fillOpacity ?? 1;
-          if (!isNoFill) {
+          if (slotColor) {
+            ctx.fillStyle = slotColor;
+            ctx.fill(path, p.fillRule ?? 'nonzero');
+          } else if (!isNoFill) {
             ctx.fillStyle = fillStyle;
-            ctx.fill(path);
+            ctx.fill(path, p.fillRule ?? 'nonzero');
           }
           if (hasStroke) {
             ctx.strokeStyle = layer.stroke;
@@ -2047,7 +2059,7 @@ function renderShapeGrainCanvas(layer: ShapeLayer): {
         }
       });
     } else if (!isNoFill) {
-      drawRoundedRect(24, 24, 4);
+      drawRoundedRect(vbW, vbH, 4);
       ctx.fillStyle = fillStyle;
       ctx.fill();
     }
@@ -2225,6 +2237,7 @@ const OpacityFadeMaskedGroup: React.FC<{
             layer.pathClosed,
             layer.pathSubPaths,
             layer.iconId,
+            layer.iconColors,
             layer.grainEffect,
             layer.frostedGlass,
             layer.type === 'rect' ? layer.resizeFrame : undefined,
@@ -2878,6 +2891,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
     const sx = layer.width / vbW;
     const sy = layer.height / vbH;
     const avgScale = Math.max(0.01, (sx + sy) / 2);
+    const isMultiColor = Boolean(def?.colorSlots && def.colorSlots.length > 0);
     const iconFillProps =
       hasGradient && layer.fillGradient
         ? getKonvaGradientProps(layer.fillGradient, vbW, vbH)
@@ -2898,18 +2912,24 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
       >
         <Group scaleX={sx} scaleY={sy}>
           {def ? (
-            def.paths.map((p, idx) =>
-              p.mode === 'stroke' ? (
+            def.paths.map((p, idx) => {
+              const slotColor =
+                isMultiColor && p.colorSlot
+                  ? resolveIconPathColor(def, p, layer.iconColors, layer.fill)
+                  : null;
+              return p.mode === 'stroke' ? (
                 <Path
                   key={idx}
                   data={p.d}
                   fill="transparent"
                   stroke={
-                    hasGradient && layer.fillGradient
-                      ? layer.fillGradient.from
-                      : isNoFill
-                        ? strokeColor
-                        : layer.fill
+                    slotColor
+                      ? slotColor
+                      : hasGradient && layer.fillGradient
+                        ? layer.fillGradient.from
+                        : isNoFill
+                          ? strokeColor
+                          : layer.fill
                   }
                   strokeWidth={p.strokeOnlyWidth ?? 2}
                   lineCap={p.strokeLinecap ?? 'round'}
@@ -2919,7 +2939,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                 <Path
                   key={idx}
                   data={p.d}
-                  {...iconFillProps}
+                  {...(slotColor ? { fill: slotColor } : iconFillProps)}
                   fillRule={p.fillRule ?? 'nonzero'}
                   opacity={p.fillOpacity ?? 1}
                   stroke={strokeColor}
@@ -2932,8 +2952,8 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                   lineJoin="round"
                   lineCap={strokeLineCap}
                 />
-              )
-            )
+              );
+            })
           ) : (
             <Rect width={vbW} height={vbH} cornerRadius={4} {...iconFillProps} />
           )}

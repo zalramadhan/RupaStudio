@@ -4,6 +4,8 @@ import { TICKET_PACK_ICONS } from './ticketPacks';
 import { WIREFRAME_PACK_ICONS } from './wireframePacks';
 import { SWISS_PACK_ICONS } from './swissPacks';
 import { RAMADHAN_PACK_ICONS } from './ramadhanPacks';
+import { FLOWER_PACK_ICONS } from './flowerPacks';
+import { BANNER_PACK_ICONS } from './bannerPacks';
 
 export type VectorIconCategory =
   | 'Emotion'
@@ -23,12 +25,22 @@ export type VectorIconCategory =
   | 'Tickets'
   | 'Wireframe'
   | 'Swiss'
-  | 'Ramadhan';
+  | 'Ramadhan'
+  | 'Flowers'
+  | 'Banners';
+
+export interface VectorColorSlot {
+  id: string;
+  label: string;
+  defaultColor: string;
+}
 
 export interface VectorIconPath {
   d: string;
   /** Optional override for secondary detail paths (e.g. cutout/accent stroke) */
   mode?: 'fill' | 'stroke' | 'fill-stroke';
+  /** Optional customizable color slot ID for multi-color elements */
+  colorSlot?: string;
   strokeOnlyWidth?: number;
   fillOpacity?: number;
   fillRule?: 'nonzero' | 'evenodd';
@@ -41,6 +53,8 @@ export interface VectorIconDef {
   label: string;
   category: VectorIconCategory;
   defaultColor: string;
+  /** Optional customizable color slots for multi-color elements (e.g. Flowers & Plants) */
+  colorSlots?: VectorColorSlot[];
   /** ViewBox width & height (defaults to 24 x 24) */
   viewBoxW?: number;
   viewBoxH?: number;
@@ -70,6 +84,8 @@ export const VECTOR_ICON_CATEGORIES: ('All' | VectorIconCategory)[] = [
   'Wireframe',
   'Swiss',
   'Ramadhan',
+  'Flowers',
+  'Banners',
 ];
 
 export const VECTOR_ICONS: VectorIconDef[] = [
@@ -395,11 +411,39 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   ...WIREFRAME_PACK_ICONS,
   ...SWISS_PACK_ICONS,
   ...RAMADHAN_PACK_ICONS,
+  ...FLOWER_PACK_ICONS,
+  ...BANNER_PACK_ICONS,
 ];
 
 export const VECTOR_ICON_MAP: Record<string, VectorIconDef> = Object.fromEntries(
   VECTOR_ICONS.map((icon) => [icon.id, icon]),
 );
+
+/** Returns a fresh map of default slot colors for multi-color icons, or undefined for single-color icons */
+export function getDefaultIconColors(def: VectorIconDef): Record<string, string> | undefined {
+  if (!def.colorSlots || def.colorSlots.length === 0) return undefined;
+  const map: Record<string, string> = {};
+  for (const slot of def.colorSlots) {
+    map[slot.id] = slot.defaultColor;
+  }
+  return map;
+}
+
+/** Resolves the effective fill/stroke color for a specific path inside a vector icon */
+export function resolveIconPathColor(
+  def: VectorIconDef,
+  path: VectorIconPath,
+  iconColors?: Record<string, string>,
+  fallbackColor?: string,
+): string {
+  if (path.colorSlot && def.colorSlots && def.colorSlots.length > 0) {
+    const custom = iconColors?.[path.colorSlot];
+    if (custom) return custom;
+    const slot = def.colorSlots.find((s) => s.id === path.colorSlot);
+    if (slot) return slot.defaultColor;
+  }
+  return fallbackColor ?? def.defaultColor;
+}
 
 export type VectorIconThemeId =
   | 'geometric-swiss'
@@ -407,7 +451,9 @@ export type VectorIconThemeId =
   | 'y2k-wireframe'
   | 'ornaments-tickets'
   | 'icons-stickers'
-  | 'ramadhan';
+  | 'ramadhan'
+  | 'flowers'
+  | 'banners-ribbons';
 
 export interface VectorIconThemeDef {
   id: VectorIconThemeId;
@@ -483,6 +529,30 @@ export const VECTOR_ICON_THEMES: VectorIconThemeDef[] = [
       'rm-hanging-fanous',
       'rm-grand-mosque',
       'rm-rub-el-hizb',
+    ],
+  },
+  {
+    id: 'flowers',
+    label: 'Flowers & Plants',
+    subtitle: 'Bloom · Stem · Bush · Botanical',
+    categories: ['Flowers'],
+    previewIds: [
+      'fl-tulip-trio',
+      'fl-bush-cloud',
+      'fl-flat-daisy',
+      'fl-bot-olive',
+    ],
+  },
+  {
+    id: 'banners-ribbons',
+    label: 'Banners & Ribbons',
+    subtitle: '3D Fold · Plaque · Seal · Tag',
+    categories: ['Banners'],
+    previewIds: [
+      'bn-3d-arch-twin',
+      'bn-geo-classic-wrap',
+      'bn-plq-bracket-oval',
+      'bn-seal-rosette-twin',
     ],
   },
 ];

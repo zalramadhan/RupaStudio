@@ -150,8 +150,10 @@ import {
   canRunPathfinder,
   type PathfinderOperation,
 } from '../lib/pathfinder';
+import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
+import { IconColorSlotsEditor } from './IconColorSlotsEditor';
 import { LayerStackPanel } from './LayerStackPanel';
 import {
   DEFAULT_GRADIENT_FILTER,
@@ -4798,6 +4800,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     const linkedMaskPhotos = allLayers.filter(
       (l): l is ImageLayer => l.type === 'image' && l.clipMaskId === layer.id
     );
+    const iconDef =
+      layer.type === 'icon' && layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
+    const isMultiColorIcon = Boolean(iconDef?.colorSlots && iconDef.colorSlots.length > 0);
 
     return (
       <div className="space-y-1.5">
@@ -5331,6 +5336,14 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </button>
           </div>
         )}
+        {isMultiColorIcon && iconDef && (
+          <IconColorSlotsEditor
+            def={iconDef}
+            iconColors={layer.iconColors}
+            onChangeLive={(iconColors) => onUpdateLayerLive(layer.id, { iconColors })}
+            onCommit={(iconColors) => onUpdateLayer(layer.id, { iconColors })}
+          />
+        )}
         <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -5356,6 +5369,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </select>
         </div>
 
+        {!isMultiColorIcon && (
         <InspectorAccordion
           title="Fill & Color"
           icon={<PaintBucket className="w-3.5 h-3.5" />}
@@ -5433,6 +5447,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </p>
           )}
         </InspectorAccordion>
+        )}
 
         {layer.type === 'line' ? (
           <InspectorAccordion

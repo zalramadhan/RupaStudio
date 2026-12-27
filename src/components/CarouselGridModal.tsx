@@ -9,7 +9,7 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import type { CanvasLayer, GradientFill, Slide } from '../types/editor';
-import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
+import { resolveIconPathColor, VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { buildCssTextEffectStyle } from '../lib/textEffects';
 import { radialShapeToSvgPathD, resolveRadialShapeConfig } from '../lib/radialShape';
 import { gradientToCss } from '../lib/gradientUtils';
@@ -226,25 +226,38 @@ const MiniLayerPreview: React.FC<{ layer: CanvasLayer; canvasW: number; canvasH:
   if (layer.type === 'icon') {
     const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
     if (!def) return null;
+    const vbW = def.viewBoxW ?? 24;
+    const vbH = def.viewBoxH ?? 24;
+    const isMultiColor = Boolean(def.colorSlots && def.colorSlots.length > 0);
     const color = layer.fillGradient?.enabled ? layer.fillGradient.from : layer.fill;
     return (
       <div style={baseStyle}>
-        <svg viewBox="0 0 24 24" preserveAspectRatio="none" className="w-full h-full">
-          {def.paths.map((p, idx) =>
-            p.mode === 'stroke' ? (
+        <svg viewBox={`0 0 ${vbW} ${vbH}`} preserveAspectRatio="none" className="w-full h-full">
+          {def.paths.map((p, idx) => {
+            const slotColor =
+              isMultiColor && p.colorSlot
+                ? resolveIconPathColor(def, p, layer.iconColors, color)
+                : color;
+            return p.mode === 'stroke' ? (
               <path
                 key={idx}
                 d={p.d}
                 fill="none"
-                stroke={color}
+                stroke={slotColor}
                 strokeWidth={p.strokeOnlyWidth ?? 2}
                 strokeLinecap={p.strokeLinecap ?? 'round'}
                 strokeLinejoin={p.strokeLinejoin ?? 'round'}
               />
             ) : (
-              <path key={idx} d={p.d} fill={color} fillOpacity={p.fillOpacity} />
-            )
-          )}
+              <path
+                key={idx}
+                d={p.d}
+                fill={slotColor}
+                fillRule={p.fillRule}
+                fillOpacity={p.fillOpacity}
+              />
+            );
+          })}
         </svg>
       </div>
     );

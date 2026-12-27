@@ -152,7 +152,7 @@ import {
   saveCustomTextEffectPresets,
 } from './lib/textEffects';
 import { getBlurStack } from './lib/blurEngine';
-import { VECTOR_ICON_MAP } from './lib/vectorIcons';
+import { getDefaultIconColors, VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
   clearDraft,
   deleteCustomTemplateLocal,
@@ -3169,6 +3169,7 @@ export default function App() {
         visible: true,
         locked: false,
         fill: def.defaultColor,
+        ...(def.colorSlots?.length ? { iconColors: getDefaultIconColors(def) } : {}),
         stroke: 'transparent',
         strokeWidth: 0,
         cornerRadius: 0,

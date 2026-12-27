@@ -551,6 +551,8 @@ export interface ResizeFrameConfig {
 export interface ShapeLayer extends BaseLayer {
   type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon' | 'path';
   iconId?: string;
+  /** Optional per-slot custom colors for multi-color vector icons (e.g. { petal, stem, center }) */
+  iconColors?: Record<string, string>;
   fill: string;
   fillGradient?: GradientFill;
   stroke: string;
@@ -605,6 +607,7 @@ export type BuiltinTemplateCategory = Exclude<TemplateCategory, 'Semua' | 'Templ
 export interface TextTemplateLayerSpec {
   type: 'text' | 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon';
   iconId?: string;
+  iconColors?: Record<string, string>;
   name: string;
   // Normalized coordinates (0..1 relative to canvas width/height)
   nx: number;

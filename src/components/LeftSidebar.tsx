@@ -52,6 +52,7 @@ import {
   VECTOR_ICONS,
   VECTOR_ICON_MAP,
   VECTOR_ICON_THEMES,
+  resolveIconPathColor,
   type VectorIconThemeId,
 } from '../lib/vectorIcons';
 import {
@@ -1776,7 +1777,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               key={idx}
                               d={p.d}
                               fill="none"
-                              stroke={icon.defaultColor}
+                              stroke={resolveIconPathColor(icon, p)}
                               strokeWidth={p.strokeOnlyWidth ?? 2}
                               strokeLinecap={p.strokeLinecap ?? 'round'}
                               strokeLinejoin={p.strokeLinejoin ?? 'round'}
@@ -1785,7 +1786,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                             <path
                               key={idx}
                               d={p.d}
-                              fill={icon.defaultColor}
+                              fill={resolveIconPathColor(icon, p)}
                               fillRule={p.fillRule}
                               fillOpacity={p.fillOpacity}
                             />
@@ -1845,25 +1846,25 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setSelectedIconTheme('resize-frames')}
-                                className="group col-span-2 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
+                                className="col-span-2 group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
                               >
-                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-3 gap-1.5 p-2">
-                                  {RESIZE_FRAME_PRESETS.slice(0, 6).map((preset) => (
+                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-4 gap-1.5 p-2">
+                                  {RESIZE_FRAME_PRESETS.slice(0, 4).map((preset) => (
                                     <div
                                       key={preset.id}
-                                      className="h-[38px] rounded overflow-hidden flex items-center justify-center border border-black/10 transition-transform duration-150 group-hover:scale-[1.03]"
+                                      className="h-9 rounded overflow-hidden flex items-center justify-center border border-black/10 transition-transform duration-150 group-hover:scale-[1.04]"
                                       style={{ backgroundColor: preset.previewSurface }}
                                     >
                                       {renderResizeFrameSvg(preset, true)}
                                     </div>
                                   ))}
                                 </div>
-                                <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-baseline justify-between gap-2 min-w-0">
                                   <div className="text-[11px] font-medium text-[#E3E9E0] group-hover:text-[#F3F6F1] truncate leading-tight">
                                     Resize Frames
                                   </div>
                                   <div className="text-[9.5px] text-[#7D8C7B] truncate leading-tight">
-                                    Hollow · Corner Nodes · Dashed · Pill · Highlight
+                                    Hollow · Nodes · Dashed · Pill
                                   </div>
                                 </div>
                               </button>

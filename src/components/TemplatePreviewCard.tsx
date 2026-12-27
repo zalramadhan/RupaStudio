@@ -5,7 +5,7 @@ import { loadGoogleFont } from '../lib/googleFonts';
 import { gradientToCss } from '../lib/gradientUtils';
 import { shadowColorWithOpacity } from '../lib/shadowUtils';
 import { isOpacityFadeActive, normalizeOpacityFade } from '../lib/photoGradients';
-import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
+import { resolveIconPathColor, VECTOR_ICON_MAP } from '../lib/vectorIcons';
 
 interface TemplatePreviewCardProps {
   template: TextTemplate;
@@ -294,10 +294,13 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                   const iconDef = VECTOR_ICON_MAP[spec.iconId];
                   if (iconDef) {
                     const iconFill = spec.fill || iconDef.defaultColor;
+                    const vbW = iconDef.viewBoxW ?? 24;
+                    const vbH = iconDef.viewBoxH ?? 24;
+                    const isMultiColor = Boolean(iconDef.colorSlots && iconDef.colorSlots.length > 0);
                     return (
                       <svg
                         key={idx}
-                        viewBox="0 0 24 24"
+                        viewBox={`0 0 ${vbW} ${vbH}`}
                         preserveAspectRatio="xMidYMid meet"
                         className="absolute overflow-visible"
                         style={{
@@ -310,13 +313,17 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                           ...maskStyle,
                         }}
                       >
-                        {iconDef.paths.map((p, pi) =>
-                          p.mode === 'stroke' ? (
+                        {iconDef.paths.map((p, pi) => {
+                          const slotColor =
+                            isMultiColor && p.colorSlot
+                              ? resolveIconPathColor(iconDef, p, spec.iconColors, iconFill)
+                              : iconFill;
+                          return p.mode === 'stroke' ? (
                             <path
                               key={pi}
                               d={p.d}
                               fill="none"
-                              stroke={iconFill}
+                              stroke={slotColor}
                               strokeWidth={p.strokeOnlyWidth || 2}
                               strokeLinecap={p.strokeLinecap || 'round'}
                               strokeLinejoin={p.strokeLinejoin || 'round'}
@@ -325,11 +332,12 @@ export const TemplatePreviewCard: React.FC<TemplatePreviewCardProps> = ({
                             <path
                               key={pi}
                               d={p.d}
-                              fill={iconFill}
+                              fill={slotColor}
+                              fillRule={p.fillRule}
                               fillOpacity={p.fillOpacity ?? 1}
                             />
-                          )
-                        )}
+                          );
+                        })}
                       </svg>
                     );
                   }

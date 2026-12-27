@@ -19,7 +19,7 @@ import { getGradientBoxGeometry, getNormalizedStops } from './gradientUtils';
 import { isOpacityFadeActive, normalizeOpacityFade } from './photoGradients';
 import { buildResizeFrameSvgMarkup, isResizeFrameActive } from './resizeFrame';
 import { buildSvgDropShadowFilterDef } from './shadowUtils';
-import { VECTOR_ICON_MAP } from './vectorIcons';
+import { resolveIconPathColor, VECTOR_ICON_MAP } from './vectorIcons';
 import type { PhotoOpacityFadeConfig } from '../types/editor';
 
 // ---------------------------------------------------------------------------
@@ -1003,20 +1003,25 @@ export function exportCanvasToSvg(
             : sh.fill && sh.fill !== 'transparent'
               ? escapeXml(sh.fill)
               : iconStrokeColor || 'none';
+        const isMultiColor = Boolean(def.colorSlots && def.colorSlots.length > 0);
         const pathsMarkup = def.paths
           .map((p) => {
+            const slotColor =
+              isMultiColor && p.colorSlot
+                ? escapeXml(resolveIconPathColor(def, p, sh.iconColors, sh.fill))
+                : null;
             if (p.mode === 'stroke') {
               const sw = p.strokeOnlyWidth ?? 2;
               const cap = p.strokeLinecap ?? 'round';
               const join = p.strokeLinejoin ?? 'round';
-              return `<path d="${p.d}" fill="none" stroke="${strokeOnlyColor}" stroke-width="${sw}" stroke-linecap="${cap}" stroke-linejoin="${join}" />`;
+              return `<path d="${p.d}" fill="none" stroke="${slotColor ?? strokeOnlyColor}" stroke-width="${sw}" stroke-linecap="${cap}" stroke-linejoin="${join}" />`;
             }
             const op = p.fillOpacity != null && p.fillOpacity < 1 ? ` fill-opacity="${p.fillOpacity}"` : '';
             const fr = p.fillRule === 'evenodd' ? ' fill-rule="evenodd"' : '';
             const st = iconStrokeColor
               ? ` stroke="${iconStrokeColor}" stroke-width="${(sh.strokeWidth / avgScale).toFixed(2)}" stroke-linejoin="round"`
               : '';
-            return `<path d="${p.d}" fill="${fillAttr}"${fr}${op}${st} />`;
+            return `<path d="${p.d}" fill="${slotColor ?? fillAttr}"${fr}${op}${st} />`;
           })
           .join('');
         body.push(
