@@ -154,6 +154,8 @@ import { VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import { GoogleFontPicker } from './GoogleFontPicker';
 import { GrainEffectControls } from './GrainEffectControls';
 import { IconColorSlotsEditor } from './IconColorSlotsEditor';
+import { PatternStyleEditor } from './PatternStyleEditor';
+import { buildPatternSvgDataUrl } from '../lib/patterns';
 import { LayerStackPanel } from './LayerStackPanel';
 import {
   DEFAULT_GRADIENT_FILTER,
@@ -3967,6 +3969,40 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
     return (
       <div className="space-y-1.5">
+        {layer.patternConfig && (
+          <PatternStyleEditor
+            layer={layer}
+            canvasWidth={canvas.width}
+            canvasHeight={canvas.height}
+            allLayers={allLayers}
+            onChangeLive={(patch) => onUpdateLayerLive(layer.id, patch)}
+            onCommit={(patch) => onUpdateLayer(layer.id, patch)}
+            onSetAsBackground={
+              onSetImageAsBackground ? () => onSetImageAsBackground(layer.id) : undefined
+            }
+            onFillCanvas={() => {
+              const w = Math.max(64, Math.round(canvas.width));
+              const h = Math.max(64, Math.round(canvas.height));
+              onUpdateLayer(layer.id, {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                rotation: 0,
+                naturalWidth: w,
+                naturalHeight: h,
+                src: buildPatternSvgDataUrl(layer.patternConfig!, w, h),
+                cropScale: 1,
+                cropX: 0,
+                cropY: 0,
+              });
+            }}
+            onCreateClippingMask={onCreateClippingMask}
+            onReleaseClippingMask={onReleaseClippingMask}
+            onFitToMask={onFitPhotoToMask}
+            onSelectLayer={onSelectLayer}
+          />
+        )}
         <div className="rounded-lg bg-[#090B09] border border-[#242C24] px-2.5 py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span

@@ -154,6 +154,12 @@ import {
 import { getBlurStack } from './lib/blurEngine';
 import { getDefaultIconColors, VECTOR_ICON_MAP } from './lib/vectorIcons';
 import {
+  PATTERN_MOTIF_MAP,
+  buildPatternSvgDataUrl,
+  getDefaultPatternConfig,
+} from './lib/patterns';
+import type { PatternMotifId } from './types/editor';
+import {
   clearDraft,
   deleteCustomTemplateLocal,
   deleteElementItem,
@@ -3181,6 +3187,51 @@ export default function App() {
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
+  // Add seamless procedural Pattern layer automatically sized to the full canvas
+  const handleAddPattern = useCallback(
+    (motifId: PatternMotifId) => {
+      const def = PATTERN_MOTIF_MAP[motifId];
+      if (!def) return;
+      pushUndo();
+      const w = Math.max(64, Math.round(canvas.width));
+      const h = Math.max(64, Math.round(canvas.height));
+      const config = getDefaultPatternConfig(motifId);
+      const src = buildPatternSvgDataUrl(config, w, h);
+      const layer: ImageLayer = {
+        id: makeLayerId('pat'),
+        type: 'image',
+        name: `Pattern · ${def.label}`,
+        src,
+        naturalWidth: w,
+        naturalHeight: h,
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        cornerRadius: 0,
+        frameShape: 'none',
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        blur: 0,
+        grayscale: false,
+        cropScale: 1,
+        cropX: 0,
+        cropY: 0,
+        patternConfig: config,
+      };
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+      showToast(`Added ${def.label} pattern across canvas`);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers, showToast]
+  );
+
   // Add dynamic Resize Frame graphic element
   const handleAddResizeFrame = useCallback(
     (presetId: ResizeFramePresetId) => {
@@ -3659,16 +3710,28 @@ export default function App() {
       );
       if (!target) return;
       pushUndo();
-      const natW = Math.max(1, target.naturalWidth || target.width);
-      const natH = Math.max(1, target.naturalHeight || target.height);
+      const isPattern = Boolean(target.patternConfig);
+      const natW = isPattern
+        ? Math.max(64, Math.round(canvas.width))
+        : Math.max(1, target.naturalWidth || target.width);
+      const natH = isPattern
+        ? Math.max(64, Math.round(canvas.height))
+        : Math.max(1, target.naturalHeight || target.height);
       const coverScale = Math.max(canvas.width / natW, canvas.height / natH);
-      const coverW = Math.round(natW * coverScale);
-      const coverH = Math.round(natH * coverScale);
-      const coverX = Math.round((canvas.width - coverW) / 2);
-      const coverY = Math.round((canvas.height - coverH) / 2);
+      const coverW = isPattern ? natW : Math.round(natW * coverScale);
+      const coverH = isPattern ? natH : Math.round(natH * coverScale);
+      const coverX = isPattern ? 0 : Math.round((canvas.width - coverW) / 2);
+      const coverY = isPattern ? 0 : Math.round((canvas.height - coverH) / 2);
       const updatedBg: ImageLayer = {
         ...target,
-        name: 'Background',
+        name: isPattern ? target.name : 'Background',
+        ...(isPattern && target.patternConfig
+          ? {
+              src: buildPatternSvgDataUrl(target.patternConfig, natW, natH),
+              naturalWidth: natW,
+              naturalHeight: natH,
+            }
+          : {}),
         x: coverX,
         y: coverY,
         width: coverW,
@@ -3676,6 +3739,7 @@ export default function App() {
         rotation: 0,
         cornerRadius: 0,
         frameShape: 'none',
+        clipMaskId: undefined,
         cropScale: 1,
         cropX: 0,
         cropY: 0,
@@ -4921,6 +4985,7 @@ export default function App() {
             onAddShape={handleAddShape}
             onAddResizeFrame={handleAddResizeFrame}
             onAddVectorIcon={handleAddVectorIcon}
+            onAddPattern={handleAddPattern}
             onApplyPresetSize={handleApplyPresetSize}
             graphicPresets={graphicPresets}
             onApplyGraphicPreset={(preset) => void handleApplyGraphicPreset(preset)}
@@ -5307,6 +5372,7 @@ export default function App() {
                   onAddShape={handleAddShape}
                   onAddResizeFrame={handleAddResizeFrame}
                   onAddVectorIcon={handleAddVectorIcon}
+                  onAddPattern={handleAddPattern}
                   onApplyPresetSize={handleApplyPresetSize}
                   graphicPresets={graphicPresets}
                   onApplyGraphicPreset={(preset) => void handleApplyGraphicPreset(preset)}

@@ -60,6 +60,11 @@ import {
   type ResizeFramePreset,
 } from '../lib/resizeFrame';
 import {
+  PATTERN_MOTIFS,
+  buildPatternPreviewDataUrl,
+} from '../lib/patterns';
+import type { PatternMotifId } from '../types/editor';
+import {
   TEXT_EFFECT_PRESETS,
   buildCssTextEffectStyle,
 } from '../lib/textEffects';
@@ -134,6 +139,7 @@ interface LeftSidebarProps {
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
   onAddResizeFrame?: (presetId: ResizeFramePresetId) => void;
   onAddVectorIcon?: (iconId: string) => void;
+  onAddPattern?: (motifId: PatternMotifId) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
   graphicPresets?: GraphicPreset[];
   onApplyGraphicPreset?: (preset: GraphicPreset) => void;
@@ -228,6 +234,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onAddShape,
   onAddResizeFrame,
   onAddVectorIcon,
+  onAddPattern,
   onApplyPresetSize,
   graphicPresets = [],
   onApplyGraphicPreset,
@@ -241,7 +248,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [pairingSearch, setPairingSearch] = useState('');
   const [effectFilter, setEffectFilter] = useState<'all' | 'saved' | 'builtin'>('all');
   const [effectSearch, setEffectSearch] = useState('');
-  const [selectedIconTheme, setSelectedIconTheme] = useState<VectorIconThemeId | 'resize-frames' | null>(null);
+  const [selectedIconTheme, setSelectedIconTheme] = useState<
+    VectorIconThemeId | 'resize-frames' | 'patterns' | null
+  >(null);
   const [elementsSubTab, setElementsSubTab] = useState<'assets' | 'graphics' | 'textures'>('assets');
   const [graphicCat, setGraphicCat] = useState<'All' | GraphicPresetCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
@@ -1846,20 +1855,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setSelectedIconTheme('resize-frames')}
-                                className="col-span-2 group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
+                                className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
                               >
-                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-4 gap-1.5 p-2">
+                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-2 gap-1.5 p-2 aspect-[4/3]">
                                   {RESIZE_FRAME_PRESETS.slice(0, 4).map((preset) => (
                                     <div
                                       key={preset.id}
-                                      className="h-9 rounded overflow-hidden flex items-center justify-center border border-black/10 transition-transform duration-150 group-hover:scale-[1.04]"
+                                      className="rounded overflow-hidden flex items-center justify-center border border-black/10 transition-transform duration-150 group-hover:scale-[1.04]"
                                       style={{ backgroundColor: preset.previewSurface }}
                                     >
                                       {renderResizeFrameSvg(preset, true)}
                                     </div>
                                   ))}
                                 </div>
-                                <div className="flex items-baseline justify-between gap-2 min-w-0">
+                                <div className="min-w-0 space-y-0.5">
                                   <div className="text-[11px] font-medium text-[#E3E9E0] group-hover:text-[#F3F6F1] truncate leading-tight">
                                     Resize Frames
                                   </div>
@@ -1869,6 +1878,90 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                 </div>
                               </button>
                             )}
+
+                            {onAddPattern && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedIconTheme('patterns')}
+                                className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-2 gap-1 p-1.5 aspect-[4/3]">
+                                  {(['grid', 'waves', 'dots', 'terrazzo'] as PatternMotifId[]).map((mid) => (
+                                    <div
+                                      key={mid}
+                                      className="rounded overflow-hidden border border-[#242C24] transition-transform duration-150 group-hover:scale-[1.04]"
+                                    >
+                                      <img
+                                        src={buildPatternPreviewDataUrl(mid, '#E8EDE6', '#151915')}
+                                        alt={mid}
+                                        className="w-full h-full object-cover"
+                                        draggable={false}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="text-[11px] font-medium text-[#E3E9E0] group-hover:text-[#F3F6F1] truncate leading-tight">
+                                    Patterns
+                                  </div>
+                                  <div className="text-[9.5px] text-[#7D8C7B] truncate leading-tight">
+                                    Grid · Lines · Dots · Deco
+                                  </div>
+                                </div>
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      );
+                    }
+
+                    // Drill-in: Seamless Patterns view
+                    if (selectedIconTheme === 'patterns' && onAddPattern) {
+                      return (
+                        <>
+                          <div className="flex items-center justify-between gap-2 pb-1">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedIconTheme(null)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-1.5 rounded-md text-xs font-medium text-[#A3E635] hover:bg-[#84CC16]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer min-h-[36px]"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              Categories
+                            </button>
+                            <span className="text-[11px] font-medium text-[#CBD5C8] truncate">
+                              Patterns · {PATTERN_MOTIFS.length}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] text-[#7D8C7B] leading-snug">
+                            Auto-fills full canvas. Customize color, scale, rotation, set as background, or mask inside any shape or text.
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {PATTERN_MOTIFS.map((motif) => (
+                              <button
+                                key={motif.id}
+                                type="button"
+                                onClick={() => onAddPattern(motif.id)}
+                                title={`Add ${motif.label} pattern (full canvas)`}
+                                className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-1.5 flex flex-col gap-1.5 text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <div className="w-full h-14 rounded overflow-hidden border border-[#242C24] bg-[#101310]">
+                                  <img
+                                    src={buildPatternPreviewDataUrl(motif.id, '#E8EDE6', '#101310')}
+                                    alt={motif.label}
+                                    className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-105"
+                                    draggable={false}
+                                  />
+                                </div>
+                                <div className="flex items-baseline justify-between gap-1 px-0.5 min-w-0">
+                                  <span className="text-[10.5px] font-medium text-[#E3E9E0] truncate">
+                                    {motif.label}
+                                  </span>
+                                  <span className="text-[9px] text-[#7D8C7B] shrink-0">
+                                    {motif.group}
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
                           </div>
                         </>
                       );

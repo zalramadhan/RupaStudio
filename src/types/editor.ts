@@ -61,6 +61,33 @@ export type ImageFrameShape =
   | 'diamond'
   | 'hexagon';
 
+export type PatternMotifId =
+  | 'grid'
+  | 'checker'
+  | 'diamond'
+  | 'hex'
+  | 'stripes'
+  | 'chevron'
+  | 'crosshatch'
+  | 'basketweave'
+  | 'dots'
+  | 'stagger-dots'
+  | 'plus'
+  | 'confetti'
+  | 'waves'
+  | 'terrazzo'
+  | 'stars'
+  | 'arch';
+
+export interface PatternConfig {
+  motifId: PatternMotifId;
+  fgColor: string;
+  bgColor: string; // hex or 'transparent'
+  scale: number; // 0.25 to 3
+  rotation: number; // 0 to 360 degrees
+  thickness: number; // 0.5 to 10
+}
+
 export type FontCategory =
   | 'Sans Serif'
   | 'Serif'
@@ -495,6 +522,8 @@ export interface ImageLayer extends BaseLayer {
   /** Optional ID of a shape or text layer used as a non-destructive clipping mask. */
   clipMaskId?: string;
   isTexture?: boolean;
+  /** Optional seamless procedural pattern configuration driving `src`. */
+  patternConfig?: PatternConfig;
 }
 
 export interface FrostedGlassConfig {
