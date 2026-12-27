@@ -520,6 +520,34 @@ export interface VectorPathNode {
   smooth?: boolean;
 }
 
+export type ResizeFramePresetId =
+  | 'hollow-square'
+  | 'hollow-wide'
+  | 'corner-nodes'
+  | 'dashed-box'
+  | 'pill-circle'
+  | 'text-highlight';
+
+export type ResizeFrameHandleShape = 'square' | 'circle' | 'pill-circle' | 'selection-bar';
+export type ResizeFrameHandleFill = 'solid' | 'hollow';
+
+export interface ResizeFrameConfig {
+  enabled: boolean;
+  presetId?: ResizeFramePresetId;
+  handleShape: ResizeFrameHandleShape;
+  handleFill: ResizeFrameHandleFill;
+  /** Number of box handles: 4 (corners only) or 8 (corners + edge midpoints). */
+  handleCount: 4 | 8;
+  /** Handle diameter / side size in px (6 to 28). */
+  handleSize: number;
+  /** Fill color of solid/hollow handles. */
+  handleColor: string;
+  /** Optional inner highlight fill color (used by Text Highlight or tinted frames). */
+  fillColor?: string;
+  /** Inner highlight fill opacity (0 to 1). */
+  fillOpacity?: number;
+}
+
 export interface ShapeLayer extends BaseLayer {
   type: 'rect' | 'circle' | 'line' | 'arrow' | 'star' | 'badge' | 'icon' | 'path';
   iconId?: string;
@@ -539,6 +567,7 @@ export interface ShapeLayer extends BaseLayer {
   starInnerRatio?: number; // 0 to 0.95 (default 0.44 for star, 0.82 for badge)
   grainEffect?: GrainEffect;
   frostedGlass?: FrostedGlassConfig;
+  resizeFrame?: ResizeFrameConfig;
 }
 
 export type CanvasLayer = TextLayer | ImageLayer | ShapeLayer;

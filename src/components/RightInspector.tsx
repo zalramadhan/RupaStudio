@@ -80,6 +80,8 @@ import type {
   ImageFrameShape,
   ImageLayer,
   LineEndpointCap,
+  ResizeFrameHandleFill,
+  ResizeFrameHandleShape,
   SavedTextStyle,
   ShapeLayer,
   StrokeStyle,
@@ -89,6 +91,7 @@ import type {
 } from '../types/editor';
 import { GRADIENT_PRESETS, QUICK_SWATCHES, SOLID_BACKGROUNDS } from '../lib/presets';
 import { GradientEditor } from './GradientEditor';
+import { PathfinderControls } from './PathfinderControls';
 import { cloneGradientFill, gradientToCss } from '../lib/gradientUtils';
 import { isCutoutMaskActive } from '../lib/cutoutMask';
 import { PHOTO_FILTER_PRESETS, type AlignAction } from '../lib/layoutUtils';
@@ -134,6 +137,11 @@ import {
   getRadialShapeSpecs,
   resolveRadialShapeConfig,
 } from '../lib/radialShape';
+import {
+  isResizeFrameActive,
+  normalizeResizeFrame,
+  RESIZE_FRAME_PRESETS,
+} from '../lib/resizeFrame';
 import {
   findClipMaskTarget,
   isValidClipMaskTarget,
@@ -2445,62 +2453,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
 
         {canRunPathfinder(selectedLayers) && onPathfinderOp && (
-          <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2.5 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-[#F3F6F1]">Pathfinder</span>
-              <span className="text-[10px] font-mono tabular-nums text-[#637061]">
-                {selectedLayers.length} shapes
-              </span>
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {(
-                [
-                  { id: 'unite', label: 'Unite', title: 'Merge selected shapes into one path' },
-                  { id: 'subtract', label: 'Minus', title: 'Subtract upper shapes from bottom shape' },
-                  { id: 'intersect', label: 'Inter.', title: 'Keep only overlapping area' },
-                  { id: 'exclude', label: 'Excl.', title: 'Exclude overlapping area (XOR)' },
-                ] as const
-              ).map((op) => (
-                <button
-                  key={op.id}
-                  type="button"
-                  onClick={() => onPathfinderOp(op.id)}
-                  title={op.title}
-                  className="h-12 rounded-md bg-[#131713] border border-[#242C24] hover:border-[#84CC16]/70 hover:text-[#A3E635] text-[#CBD5C8] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
-                >
-                  <svg viewBox="0 0 24 24" className="w-4 h-4">
-                    {op.id === 'unite' && (
-                      <>
-                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.9" />
-                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.9" />
-                      </>
-                    )}
-                    {op.id === 'subtract' && (
-                      <>
-                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" />
-                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="#090B09" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 1.5" />
-                      </>
-                    )}
-                    {op.id === 'intersect' && (
-                      <>
-                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
-                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.6" />
-                        <rect x="10" y="10" width="4" height="4" fill="currentColor" />
-                      </>
-                    )}
-                    {op.id === 'exclude' && (
-                      <>
-                        <rect x="3" y="3" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.85" />
-                        <rect x="10" y="10" width="11" height="11" rx="1.5" fill="currentColor" opacity="0.85" />
-                        <rect x="10" y="10" width="4" height="4" fill="#090B09" />
-                      </>
-                    )}
-                  </svg>
-                  <span className="text-[9.5px] font-medium leading-none">{op.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <PathfinderControls
+            selectedCount={selectedLayers.length}
+            variant="grid"
+            onOp={onPathfinderOp}
+          />
         )}
 
         {onSaveFontPairing &&
@@ -4951,6 +4908,308 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
           </div>
         )}
+        {layer.type === 'rect' && isResizeFrameActive(layer) && (() => {
+          const cfg = normalizeResizeFrame(layer.resizeFrame, layer.stroke);
+          const updateFrame = (
+            patch: Partial<typeof cfg>,
+            live = false,
+            layerPatch: Partial<ShapeLayer> = {}
+          ) => {
+            const next = { ...cfg, ...patch, enabled: true };
+            if (live) {
+              onUpdateLayerLive(layer.id, { ...layerPatch, resizeFrame: next });
+            } else {
+              onUpdateLayer(layer.id, { ...layerPatch, resizeFrame: next });
+            }
+          };
+          const strokeCol = layer.stroke && layer.stroke !== 'transparent' ? layer.stroke : '#27272A';
+          const handleCol = cfg.handleColor && cfg.handleColor !== 'transparent' ? cfg.handleColor : strokeCol;
+          const fillCol = cfg.fillColor && cfg.fillColor !== 'transparent' ? cfg.fillColor : '#7CC4F2';
+          const showNodeCount = cfg.handleShape !== 'pill-circle' && cfg.handleShape !== 'selection-bar';
+          return (
+            <div className="rounded-lg bg-[#090B09] border border-[#242C24] p-2.5 space-y-3">
+              <div className="flex items-center justify-between text-[11px] font-medium text-[#F3F6F1]">
+                <span>Resize Frame</span>
+                <span className="font-mono tabular-nums text-[10px] text-[#A3E635]">
+                  {cfg.handleShape === 'selection-bar'
+                    ? 'Highlight'
+                    : cfg.handleShape === 'pill-circle'
+                      ? 'Pill+Circle'
+                      : `${cfg.handleCount} nodes`}
+                </span>
+              </div>
+
+              {/* Quick Preset Switcher */}
+              <div className="space-y-1">
+                <span className="text-[10px] text-[#98A695]">Style Preset</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {RESIZE_FRAME_PRESETS.map((preset) => {
+                    const active = cfg.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateLayer(layer.id, {
+                            stroke: preset.stroke,
+                            strokeWidth: preset.strokeWidth,
+                            strokeStyle: preset.strokeStyle,
+                            cornerRadius: preset.cornerRadius,
+                            resizeFrame: { ...preset.config },
+                          })
+                        }
+                        className={`h-7 px-1.5 rounded text-[10px] truncate cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                            : 'bg-[#131713] border border-[#242C24] text-[#CBD5C8] hover:border-[#84CC16]/50'
+                        }`}
+                      >
+                        {preset.label.split(' ')[0]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Stroke Color, Width & Style */}
+              <div className="space-y-2 pt-2 border-t border-[#1D231D]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[#98A695]">Frame Stroke</span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="relative h-6 w-8 rounded border border-[#2E382E] overflow-hidden cursor-pointer shrink-0">
+                      <input
+                        type="color"
+                        value={strokeCol.startsWith('#') ? strokeCol : '#27272A'}
+                        onChange={(e) => onUpdateLayerLive(layer.id, { stroke: e.target.value })}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      <span
+                        className="block w-full h-full"
+                        style={{ backgroundColor: strokeCol }}
+                      />
+                    </label>
+                    <span className="text-[10px] font-mono tabular-nums text-[#CBD5C8] uppercase">
+                      {strokeCol}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                    <span>Thickness</span>
+                    <span className="font-mono tabular-nums text-[#CBD5C8]">
+                      {Number(layer.strokeWidth || 2).toFixed(1)}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.5}
+                    max={12}
+                    step={0.5}
+                    value={Math.max(0.5, Math.min(12, layer.strokeWidth || 2))}
+                    onChange={(e) =>
+                      onUpdateLayerLive(layer.id, { strokeWidth: Number(e.target.value) })
+                    }
+                    className="studio-range"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['solid', 'dashed', 'dotted'] as StrokeStyle[]).map((st) => {
+                    const active = (layer.strokeStyle || 'solid') === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onUpdateLayer(layer.id, { strokeStyle: st })}
+                        className={`h-6 rounded text-[10px] capitalize cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                            : 'bg-[#131713] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Handle Controls */}
+              <div className="space-y-2 pt-2 border-t border-[#1D231D]">
+                <div className="space-y-1">
+                  <span className="text-[10px] text-[#98A695]">Handle Shape</span>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        ['square', 'Square'],
+                        ['circle', 'Circle'],
+                        ['pill-circle', 'Pill'],
+                        ['selection-bar', 'Bar'],
+                      ] as Array<[ResizeFrameHandleShape, string]>
+                    ).map(([shape, label]) => {
+                      const active = cfg.handleShape === shape;
+                      return (
+                        <button
+                          key={shape}
+                          type="button"
+                          onClick={() =>
+                            updateFrame({
+                              handleShape: shape,
+                              presetId: undefined,
+                              ...(shape === 'selection-bar' && (cfg.fillOpacity ?? 0) === 0
+                                ? { fillColor: '#7CC4F2', fillOpacity: 0.68 }
+                                : {}),
+                            })
+                          }
+                          className={`h-6 rounded text-[10px] cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                              : 'bg-[#131713] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="grid grid-cols-2 gap-1 flex-1">
+                    {(['hollow', 'solid'] as ResizeFrameHandleFill[]).map((mode) => {
+                      const active = cfg.handleFill === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() =>
+                            updateFrame({
+                              handleFill: mode,
+                              presetId: undefined,
+                              handleColor: mode === 'hollow' ? '#FFFFFF' : strokeCol,
+                            })
+                          }
+                          className={`h-6 rounded text-[10px] capitalize cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                              : 'bg-[#131713] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <label className="relative h-6 w-8 rounded border border-[#2E382E] overflow-hidden cursor-pointer shrink-0" title="Handle Fill Color">
+                    <input
+                      type="color"
+                      value={handleCol.startsWith('#') ? handleCol : '#FFFFFF'}
+                      onChange={(e) => updateFrame({ handleColor: e.target.value }, true)}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <span
+                      className="block w-full h-full"
+                      style={{ backgroundColor: handleCol }}
+                    />
+                  </label>
+                </div>
+
+                {showNodeCount && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-[#98A695]">Node Count</span>
+                    <div className="grid grid-cols-2 gap-1 w-28">
+                      {([4, 8] as const).map((cnt) => {
+                        const active = cfg.handleCount === cnt;
+                        return (
+                          <button
+                            key={cnt}
+                            type="button"
+                            onClick={() => updateFrame({ handleCount: cnt, presetId: undefined })}
+                            className={`h-6 rounded text-[10px] font-mono tabular-nums cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#84CC16] text-[#0A0D07] font-semibold'
+                                : 'bg-[#131713] border border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+                            }`}
+                          >
+                            {cnt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+                    <span>Handle Size</span>
+                    <span className="font-mono tabular-nums text-[#CBD5C8]">{cfg.handleSize}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6}
+                    max={32}
+                    step={1}
+                    value={cfg.handleSize}
+                    onChange={(e) => updateFrame({ handleSize: Number(e.target.value) }, true)}
+                    className="studio-range"
+                  />
+                </div>
+              </div>
+
+              {/* Inner Highlight Tint Fill */}
+              <div className="space-y-1.5 pt-2 border-t border-[#1D231D]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[#98A695]">Inner Highlight</span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="relative h-6 w-8 rounded border border-[#2E382E] overflow-hidden cursor-pointer shrink-0">
+                      <input
+                        type="color"
+                        value={fillCol.startsWith('#') ? fillCol : '#7CC4F2'}
+                        onChange={(e) =>
+                          updateFrame(
+                            {
+                              fillColor: e.target.value,
+                              fillOpacity: (cfg.fillOpacity ?? 0) > 0.01 ? cfg.fillOpacity : 0.45,
+                            },
+                            true
+                          )
+                        }
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      <span
+                        className="block w-full h-full"
+                        style={{ backgroundColor: fillCol }}
+                      />
+                    </label>
+                    <span className="text-[10px] font-mono tabular-nums text-[#CBD5C8] w-8 text-right">
+                      {Math.round((cfg.fillOpacity ?? 0) * 100)}%
+                    </span>
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={Math.round((cfg.fillOpacity ?? 0) * 100)}
+                  onChange={(e) =>
+                    updateFrame(
+                      {
+                        fillColor:
+                          Number(e.target.value) > 0 &&
+                          (!cfg.fillColor || cfg.fillColor === 'transparent')
+                            ? '#7CC4F2'
+                            : cfg.fillColor,
+                        fillOpacity: Number(e.target.value) / 100,
+                      },
+                      true
+                    )
+                  }
+                  className="studio-range"
+                />
+              </div>
+            </div>
+          );
+        })()}
         {(layer.type === 'star' || layer.type === 'badge') && (() => {
           const shapeType = layer.type === 'badge' ? 'badge' : 'star';
           const specs = getRadialShapeSpecs(shapeType);

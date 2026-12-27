@@ -172,6 +172,11 @@ import {
   normalizeOpacityFade,
 } from '../lib/photoGradients';
 import {
+  drawResizeFrameOnCtx,
+  getResizeFramePad,
+  isResizeFrameActive,
+} from '../lib/resizeFrame';
+import {
   buildSpreadShadowCanvas,
   clampShadowSpread,
   shadowColorWithOpacity,
@@ -2159,7 +2164,9 @@ const OpacityFadeMaskedGroup: React.FC<{
       layer.type === 'text' && Math.abs(layer.curveAngle || 0) > 0
         ? Math.max(layer.width, layer.height) * 0.4
         : 0;
-    return Math.ceil(Math.max(48, strokePad + shadowPad + fxPad + blurPad + curvePad));
+    const framePad =
+      layer.type === 'rect' ? getResizeFramePad(layer.strokeWidth, layer.resizeFrame) : 0;
+    return Math.ceil(Math.max(48, strokePad + shadowPad + fxPad + blurPad + curvePad + framePad));
   }, [layer]);
 
   const w = Math.max(1, layer.width);
@@ -2220,6 +2227,7 @@ const OpacityFadeMaskedGroup: React.FC<{
             layer.iconId,
             layer.grainEffect,
             layer.frostedGlass,
+            layer.type === 'rect' ? layer.resizeFrame : undefined,
           ],
   }), [layer, w, h, pad, fadeCfg]);
 
@@ -2325,7 +2333,9 @@ const SpreadShadowGroup: React.FC<{
       layer.type === 'text' && Math.abs(layer.curveAngle || 0) > 0
         ? Math.max(w, h) * 0.4
         : 0;
-    return Math.ceil(Math.max(24, strokePad + fxPad + blurPad + curvePad));
+    const framePad =
+      layer.type === 'rect' ? getResizeFramePad(layer.strokeWidth, layer.resizeFrame) : 0;
+    return Math.ceil(Math.max(24, strokePad + fxPad + blurPad + curvePad + framePad));
   }, [layer, w, h]);
 
   const outPad = useMemo(() => {
@@ -2411,6 +2421,7 @@ const SpreadShadowGroup: React.FC<{
                   layer.pathClosed,
                   layer.pathSubPaths,
                   layer.iconId,
+                  layer.type === 'rect' ? layer.resizeFrame : undefined,
                 ],
       }),
     [layer, w, h, srcPad, outPad, shadowScale, rotDeg, spread, blur, ox, oy, color, opacity]
@@ -2551,11 +2562,13 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
         (layer.lineEndCap && layer.lineEndCap !== 'none')
     );
 
+  const hasResizeFrame = isResizeFrameActive(layer);
+
   // Re-register live Konva node whenever layer type or renderer branch swaps DOM/Konva primitives
   useEffect(() => {
     onRegisterNode(layer.id, ref.current);
     return () => onRegisterNode(layer.id, null);
-  }, [layer.id, layer.type, hasFrosted, hasGrain, hasCustomLineBranch, onRegisterNode]);
+  }, [layer.id, layer.type, hasFrosted, hasGrain, hasCustomLineBranch, hasResizeFrame, onRegisterNode]);
 
   if (frostedResult) {
     return (
@@ -2860,16 +2873,14 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
 
   if (layer.type === 'icon') {
     const def = layer.iconId ? VECTOR_ICON_MAP[layer.iconId] : undefined;
-    const sx = layer.width / 24;
-    const sy = layer.height / 24;
+    const vbW = def?.viewBoxW ?? 24;
+    const vbH = def?.viewBoxH ?? 24;
+    const sx = layer.width / vbW;
+    const sy = layer.height / vbH;
     const avgScale = Math.max(0.01, (sx + sy) / 2);
-    const iconGradPts =
-      hasGradient && layer.fillGradient
-        ? getBoxGradientPoints(24, 24, layer.fillGradient.angle ?? 135)
-        : null;
     const iconFillProps =
       hasGradient && layer.fillGradient
-        ? getKonvaGradientProps(layer.fillGradient, 24, 24)
+        ? getKonvaGradientProps(layer.fillGradient, vbW, vbH)
         : { fill: isNoFill ? undefined : layer.fill };
 
     const strokeColor = layer.strokeWidth > 0 ? layer.stroke : undefined;
@@ -2909,6 +2920,7 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
                   key={idx}
                   data={p.d}
                   {...iconFillProps}
+                  fillRule={p.fillRule ?? 'nonzero'}
                   opacity={p.fillOpacity ?? 1}
                   stroke={strokeColor}
                   strokeWidth={compensatedStroke}
@@ -2923,11 +2935,45 @@ const ShapeNode: React.FC<ShapeNodeProps> = ({
               )
             )
           ) : (
-            <Rect width={24} height={24} cornerRadius={4} {...iconFillProps} />
+            <Rect width={vbW} height={vbH} cornerRadius={4} {...iconFillProps} />
           )}
         </Group>
         {/* Transparent hit-area so empty interior of stroke icons remains easily draggable */}
         <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0)" />
+      </Group>
+    );
+  }
+
+  if (isResizeFrameActive(layer) && layer.resizeFrame) {
+    return (
+      <Group
+        ref={(n) => {
+          ref.current = n;
+        }}
+        {...commonProps}
+        {...fxProps}
+        width={layer.width}
+        height={layer.height}
+      >
+        <Rect width={layer.width} height={layer.height} fill="rgba(0,0,0,0.001)" />
+        <Shape
+          width={layer.width}
+          height={layer.height}
+          listening={false}
+          perfectDrawEnabled={false}
+          sceneFunc={(ctx) => {
+            drawResizeFrameOnCtx(
+              ctx._context as CanvasRenderingContext2D,
+              layer.width,
+              layer.height,
+              layer.stroke,
+              layer.strokeWidth,
+              layer.strokeStyle,
+              layer.resizeFrame!,
+              layer.cornerRadius
+            );
+          }}
+        />
       </Group>
     );
   }

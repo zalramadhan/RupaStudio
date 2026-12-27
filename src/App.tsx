@@ -47,6 +47,7 @@ import type {
   GraphicPresetCategory,
   ImageBlurConfig,
   ImageLayer,
+  ResizeFramePresetId,
   SavedElement,
   SavedProject,
   SavedProjectMeta,
@@ -133,10 +134,12 @@ import {
   canRunPathfinder,
   type PathfinderOperation,
 } from './lib/pathfinder';
+import { PathfinderControls } from './components/PathfinderControls';
 import {
   exportCanvasToSvg,
   parseSvgToLayers,
 } from './lib/svgIO';
+import { RESIZE_FRAME_PRESET_MAP } from './lib/resizeFrame';
 import type { FilterGalleryConfig } from './types/editor';
 import {
   computeAnchoredX,
@@ -2915,20 +2918,20 @@ export default function App() {
     [canvas.height, canvas.width, handleSelectLayers, pushUndo, setActiveLayers, showToast]
   );
 
-  // Execute Vector Pathfinder boolean operation (Unite / Subtract / Intersect / Exclude)
+  // Execute Vector Pathfinder boolean operation (Unite / Subtract / Intersect / Exclude / Minus Back / Divide)
   const handlePathfinderOp = useCallback(
     (op: PathfinderOperation) => {
       const ordered = layersRef.current.filter((l) => selectedLayerIds.includes(l.id));
       if (!canRunPathfinder(ordered)) {
-        showToast('Select 2 or more unlocked shapes to combine.');
+        showToast('Select 2 or more unlocked shapes or vector icons to combine.');
         return;
       }
-      const result = applyPathfinderOperation(
+      const results = applyPathfinderOperation(
         ordered as ShapeLayer[],
         op,
-        makeLayerId('pth')
+        () => makeLayerId('pth')
       );
-      if (!result) {
+      if (results.length === 0) {
         showToast('Shapes do not overlap or produced an empty path.');
         return;
       }
@@ -2938,16 +2941,18 @@ export default function App() {
       setActiveLayers((prev) => {
         const filtered = prev.filter((l) => !removeSet.has(l.id));
         const insertAt = Math.max(0, Math.min(filtered.length, firstIdx));
-        filtered.splice(insertAt, 0, result);
+        filtered.splice(insertAt, 0, ...results);
         return filtered;
       });
-      handleSelectLayers([result.id]);
+      handleSelectLayers(results.map((r) => r.id));
       setEditingPathLayerId(null);
       const labelMap: Record<PathfinderOperation, string> = {
         unite: 'Shapes united',
         subtract: 'Front subtracted',
         intersect: 'Intersection created',
         exclude: 'Overlap excluded',
+        'minus-back': 'Back subtracted',
+        divide: `Divided into ${results.length} ${results.length === 1 ? 'piece' : 'pieces'}`,
       };
       showToast(labelMap[op]);
     },
@@ -3127,16 +3132,38 @@ export default function App() {
       const def = VECTOR_ICON_MAP[iconId];
       if (!def) return;
       pushUndo();
-      const size = Math.round(Math.min(canvas.width, canvas.height) * 0.22);
+      const base = Math.min(canvas.width, canvas.height);
+      const vbW = def.viewBoxW ?? 24;
+      const vbH = def.viewBoxH ?? 24;
+      const width = Math.max(
+        24,
+        Math.round(
+          def.defaultWidthRatio != null
+            ? base * def.defaultWidthRatio
+            : vbW >= vbH
+              ? base * 0.22
+              : base * 0.22 * (vbW / vbH)
+        )
+      );
+      const height = Math.max(
+        18,
+        Math.round(
+          def.defaultHeightRatio != null
+            ? base * def.defaultHeightRatio
+            : vbH >= vbW
+              ? base * 0.22
+              : base * 0.22 * (vbH / vbW)
+        )
+      );
       const layer: ShapeLayer = {
         id: makeLayerId('ico'),
         type: 'icon',
         iconId: def.id,
         name: def.label,
-        x: Math.round((canvas.width - size) / 2),
-        y: Math.round((canvas.height - size) / 2),
-        width: size,
-        height: size,
+        x: Math.round((canvas.width - width) / 2),
+        y: Math.round((canvas.height - height) / 2),
+        width,
+        height,
         rotation: 0,
         opacity: 1,
         visible: true,
@@ -3145,6 +3172,41 @@ export default function App() {
         stroke: 'transparent',
         strokeWidth: 0,
         cornerRadius: 0,
+      };
+      setActiveLayers((prev) => [...prev, layer]);
+      handleSelectLayers([layer.id]);
+      if (window.innerWidth < 1024) setMobileSheet(null);
+    },
+    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
+  );
+
+  // Add dynamic Resize Frame graphic element
+  const handleAddResizeFrame = useCallback(
+    (presetId: ResizeFramePresetId) => {
+      const preset = RESIZE_FRAME_PRESET_MAP[presetId];
+      if (!preset) return;
+      pushUndo();
+      const base = Math.min(canvas.width, canvas.height);
+      const width = Math.max(48, Math.round(base * preset.widthRatio));
+      const height = Math.max(24, Math.round(base * preset.heightRatio));
+      const layer: ShapeLayer = {
+        id: makeLayerId('frm'),
+        type: 'rect',
+        name: preset.label,
+        x: Math.round((canvas.width - width) / 2),
+        y: Math.round((canvas.height - height) / 2),
+        width,
+        height,
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        fill: 'transparent',
+        stroke: preset.stroke,
+        strokeWidth: preset.strokeWidth,
+        strokeStyle: preset.strokeStyle,
+        cornerRadius: preset.cornerRadius,
+        resizeFrame: { ...preset.config },
       };
       setActiveLayers((prev) => [...prev, layer]);
       handleSelectLayers([layer.id]);
@@ -4856,6 +4918,7 @@ export default function App() {
             onDeleteSavedElement={handleDeleteSavedElement}
             onAddSamplePhoto={handleAddSamplePhoto}
             onAddShape={handleAddShape}
+            onAddResizeFrame={handleAddResizeFrame}
             onAddVectorIcon={handleAddVectorIcon}
             onApplyPresetSize={handleApplyPresetSize}
             graphicPresets={graphicPresets}
@@ -4880,8 +4943,17 @@ export default function App() {
           </button>
         )}
 
-        {/* Center Column: Stage + Multi-Slide Deck Bar */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+        {/* Center Column: Stage + Floating Pathfinder Toolbar + Multi-Slide Deck Bar */}
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          {canRunPathfinder(selectedLayers) && !editingPathLayerId && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-24px)] pointer-events-auto">
+              <PathfinderControls
+                selectedCount={selectedLayers.length}
+                variant="toolbar"
+                onOp={handlePathfinderOp}
+              />
+            </div>
+          )}
           <CanvasStage
             ref={stageHandleRef}
             canvas={canvas}
@@ -5232,6 +5304,7 @@ export default function App() {
                   onDeleteSavedElement={handleDeleteSavedElement}
                   onAddSamplePhoto={handleAddSamplePhoto}
                   onAddShape={handleAddShape}
+                  onAddResizeFrame={handleAddResizeFrame}
                   onAddVectorIcon={handleAddVectorIcon}
                   onApplyPresetSize={handleApplyPresetSize}
                   graphicPresets={graphicPresets}
@@ -5666,6 +5739,8 @@ export default function App() {
             { id: 'pf-subtract', label: 'Pathfinder: Subtract Front', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('subtract') },
             { id: 'pf-intersect', label: 'Pathfinder: Intersect Shapes', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('intersect') },
             { id: 'pf-exclude', label: 'Pathfinder: Exclude Overlap (XOR)', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('exclude') },
+            { id: 'pf-minus-back', label: 'Pathfinder: Minus Back', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('minus-back') },
+            { id: 'pf-divide', label: 'Pathfinder: Divide Shapes', group: 'Vector', disabled: !canRunPathfinder(selectedLayers), onRun: () => handlePathfinderOp('divide') },
             { id: 'import-svg', label: 'Import SVG as Editable Paths', group: 'File', onRun: () => svgInputRef.current?.click() },
             { id: 'export-svg', label: 'Export Active Slide as SVG', group: 'File', onRun: () => void handleExport({ format: 'svg', quality: 1, scale: 1, transparentBg: false, scope: 'active' }) },
             { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },

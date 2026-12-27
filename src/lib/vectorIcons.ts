@@ -1,4 +1,29 @@
-export type VectorIconCategory = 'Emotion' | 'Action' | 'Social' | 'Decor';
+import { GRAPHIC_PACK_ICONS } from './graphicPacks';
+import { EXPRESSIVE_PACK_ICONS } from './expressivePacks';
+import { TICKET_PACK_ICONS } from './ticketPacks';
+import { WIREFRAME_PACK_ICONS } from './wireframePacks';
+import { SWISS_PACK_ICONS } from './swissPacks';
+import { RAMADHAN_PACK_ICONS } from './ramadhanPacks';
+
+export type VectorIconCategory =
+  | 'Emotion'
+  | 'Action'
+  | 'Social'
+  | 'Decor'
+  | 'Bauhaus'
+  | 'Blobs'
+  | 'Celestial'
+  | 'Ornaments'
+  | 'Y2K'
+  | 'Cyber'
+  | 'Quirky'
+  | 'Expressive'
+  | 'Organic'
+  | 'Doodles'
+  | 'Tickets'
+  | 'Wireframe'
+  | 'Swiss'
+  | 'Ramadhan';
 
 export interface VectorIconPath {
   d: string;
@@ -6,6 +31,7 @@ export interface VectorIconPath {
   mode?: 'fill' | 'stroke' | 'fill-stroke';
   strokeOnlyWidth?: number;
   fillOpacity?: number;
+  fillRule?: 'nonzero' | 'evenodd';
   strokeLinecap?: 'round' | 'butt' | 'square';
   strokeLinejoin?: 'round' | 'bevel' | 'miter';
 }
@@ -15,7 +41,12 @@ export interface VectorIconDef {
   label: string;
   category: VectorIconCategory;
   defaultColor: string;
-  /** ViewBox is always 0 0 24 24 */
+  /** ViewBox width & height (defaults to 24 x 24) */
+  viewBoxW?: number;
+  viewBoxH?: number;
+  /** Optional spawn sizing relative to canvas min dimension (preserves tall/wide aspect ratios) */
+  defaultWidthRatio?: number;
+  defaultHeightRatio?: number;
   paths: VectorIconPath[];
 }
 
@@ -25,6 +56,20 @@ export const VECTOR_ICON_CATEGORIES: ('All' | VectorIconCategory)[] = [
   'Action',
   'Social',
   'Decor',
+  'Bauhaus',
+  'Blobs',
+  'Celestial',
+  'Ornaments',
+  'Y2K',
+  'Cyber',
+  'Quirky',
+  'Expressive',
+  'Organic',
+  'Doodles',
+  'Tickets',
+  'Wireframe',
+  'Swiss',
+  'Ramadhan',
 ];
 
 export const VECTOR_ICONS: VectorIconDef[] = [
@@ -344,8 +389,101 @@ export const VECTOR_ICONS: VectorIconDef[] = [
       },
     ],
   },
+  ...GRAPHIC_PACK_ICONS,
+  ...EXPRESSIVE_PACK_ICONS,
+  ...TICKET_PACK_ICONS,
+  ...WIREFRAME_PACK_ICONS,
+  ...SWISS_PACK_ICONS,
+  ...RAMADHAN_PACK_ICONS,
 ];
 
 export const VECTOR_ICON_MAP: Record<string, VectorIconDef> = Object.fromEntries(
   VECTOR_ICONS.map((icon) => [icon.id, icon]),
 );
+
+export type VectorIconThemeId =
+  | 'geometric-swiss'
+  | 'organic-abstract'
+  | 'y2k-wireframe'
+  | 'ornaments-tickets'
+  | 'icons-stickers'
+  | 'ramadhan';
+
+export interface VectorIconThemeDef {
+  id: VectorIconThemeId;
+  label: string;
+  subtitle: string;
+  categories: VectorIconCategory[];
+  previewIds: [string, string, string, string];
+}
+
+export const VECTOR_ICON_THEMES: VectorIconThemeDef[] = [
+  {
+    id: 'geometric-swiss',
+    label: 'Geometric & Swiss',
+    subtitle: 'Swiss · Bauhaus',
+    categories: ['Swiss', 'Bauhaus'],
+    previewIds: [
+      'sw-01-split-bloom',
+      'sw-07-expand-x',
+      'bh-concentric-arcs',
+      'sw-42-dot-frame',
+    ],
+  },
+  {
+    id: 'organic-abstract',
+    label: 'Organic & Abstract',
+    subtitle: 'Expressive · Organic · Blobs · Quirky',
+    categories: ['Expressive', 'Organic', 'Blobs', 'Quirky'],
+    previewIds: [
+      'mx-cookie-9',
+      'mx-very-sunny',
+      'bl-daisy-eight',
+      'og-coral-leaf',
+    ],
+  },
+  {
+    id: 'y2k-wireframe',
+    label: 'Y2K & Wireframe',
+    subtitle: 'Wireframe · Y2K · Cyber',
+    categories: ['Wireframe', 'Y2K', 'Cyber'],
+    previewIds: [
+      'wf-star-globe-round',
+      'y2-atomic-orbit',
+      'wf-shuriken-cross',
+      'cy-orbital-eye',
+    ],
+  },
+  {
+    id: 'ornaments-tickets',
+    label: 'Ornaments & Tickets',
+    subtitle: 'Ornaments · Celestial · Doodles · Tickets',
+    categories: ['Ornaments', 'Celestial', 'Doodles', 'Tickets'],
+    previewIds: [
+      'or-mandala-octa',
+      'tk-stub-dashed',
+      'cl-burst-twelve',
+      'dd-bouncy-wave',
+    ],
+  },
+  {
+    id: 'icons-stickers',
+    label: 'Icons & Stickers',
+    subtitle: 'Emotion · Action · Social · Decor',
+    categories: ['Emotion', 'Action', 'Social', 'Decor'],
+    previewIds: ['heart', 'bolt', 'sparkle', 'crown'],
+  },
+  {
+    id: 'ramadhan',
+    label: 'Ramadhan',
+    subtitle: 'Lantern · Mosque · Arch · Quran',
+    categories: ['Ramadhan'],
+    previewIds: [
+      'rm-crescent-star',
+      'rm-hanging-fanous',
+      'rm-grand-mosque',
+      'rm-rub-el-hizb',
+    ],
+  },
+];
+

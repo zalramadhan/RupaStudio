@@ -17,7 +17,9 @@ import {
 } from './vectorPath';
 import { getGradientBoxGeometry, getNormalizedStops } from './gradientUtils';
 import { isOpacityFadeActive, normalizeOpacityFade } from './photoGradients';
+import { buildResizeFrameSvgMarkup, isResizeFrameActive } from './resizeFrame';
 import { buildSvgDropShadowFilterDef } from './shadowUtils';
+import { VECTOR_ICON_MAP } from './vectorIcons';
 import type { PhotoOpacityFadeConfig } from '../types/editor';
 
 // ---------------------------------------------------------------------------
@@ -968,6 +970,61 @@ export function exportCanvasToSvg(
       sh.strokeWidth > 0 && sh.stroke !== 'transparent'
         ? ` stroke="${escapeXml(sh.stroke)}" stroke-width="${sh.strokeWidth}" stroke-linejoin="round"${strokeDashAttr(sh)}`
         : '';
+
+    if (isResizeFrameActive(sh) && sh.resizeFrame) {
+      body.push(
+        buildResizeFrameSvgMarkup(
+          sh.width,
+          sh.height,
+          sh.stroke,
+          sh.strokeWidth,
+          sh.strokeStyle,
+          sh.resizeFrame,
+          sh.cornerRadius || 0,
+          `${transform}${opAttr}${maskAttr}${filterAttr}`
+        )
+      );
+      continue;
+    }
+
+    if (sh.type === 'icon' && sh.iconId) {
+      const def = VECTOR_ICON_MAP[sh.iconId];
+      if (def) {
+        const vbW = def.viewBoxW ?? 24;
+        const vbH = def.viewBoxH ?? 24;
+        const sx = sh.width / vbW;
+        const sy = sh.height / vbH;
+        const avgScale = Math.max(0.01, (sx + sy) / 2);
+        const iconStrokeColor =
+          sh.strokeWidth > 0 && sh.stroke !== 'transparent' ? escapeXml(sh.stroke) : null;
+        const strokeOnlyColor =
+          sh.fillGradient && sh.fillGradient.enabled
+            ? escapeXml(sh.fillGradient.from)
+            : sh.fill && sh.fill !== 'transparent'
+              ? escapeXml(sh.fill)
+              : iconStrokeColor || 'none';
+        const pathsMarkup = def.paths
+          .map((p) => {
+            if (p.mode === 'stroke') {
+              const sw = p.strokeOnlyWidth ?? 2;
+              const cap = p.strokeLinecap ?? 'round';
+              const join = p.strokeLinejoin ?? 'round';
+              return `<path d="${p.d}" fill="none" stroke="${strokeOnlyColor}" stroke-width="${sw}" stroke-linecap="${cap}" stroke-linejoin="${join}" />`;
+            }
+            const op = p.fillOpacity != null && p.fillOpacity < 1 ? ` fill-opacity="${p.fillOpacity}"` : '';
+            const fr = p.fillRule === 'evenodd' ? ' fill-rule="evenodd"' : '';
+            const st = iconStrokeColor
+              ? ` stroke="${iconStrokeColor}" stroke-width="${(sh.strokeWidth / avgScale).toFixed(2)}" stroke-linejoin="round"`
+              : '';
+            return `<path d="${p.d}" fill="${fillAttr}"${fr}${op}${st} />`;
+          })
+          .join('');
+        body.push(
+          `<g ${transform}${opAttr}${maskAttr}${filterAttr}><g transform="scale(${sx.toFixed(4)} ${sy.toFixed(4)})">${pathsMarkup}</g></g>`
+        );
+        continue;
+      }
+    }
 
     if (sh.type === 'path') {
       const subPaths =

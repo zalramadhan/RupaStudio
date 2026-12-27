@@ -14,6 +14,7 @@ import {
   RectangleHorizontal,
   X,
   Grid3X3,
+  ArrowLeft,
   ArrowRight,
   Star,
   BadgeCheck,
@@ -37,6 +38,7 @@ import type {
   GoogleFontMeta,
   GraphicPreset,
   GraphicPresetCategory,
+  ResizeFramePresetId,
   SavedElement,
   TemplateCategory,
   TextTemplate,
@@ -48,9 +50,14 @@ import { gradientToCss } from '../lib/gradientUtils';
 import { TEXT_TEMPLATES } from '../lib/templates';
 import {
   VECTOR_ICONS,
-  VECTOR_ICON_CATEGORIES,
-  type VectorIconCategory,
+  VECTOR_ICON_MAP,
+  VECTOR_ICON_THEMES,
+  type VectorIconThemeId,
 } from '../lib/vectorIcons';
+import {
+  RESIZE_FRAME_PRESETS,
+  type ResizeFramePreset,
+} from '../lib/resizeFrame';
 import {
   TEXT_EFFECT_PRESETS,
   buildCssTextEffectStyle,
@@ -124,6 +131,7 @@ interface LeftSidebarProps {
   onDeleteSavedElement: (id: string) => void;
   onAddSamplePhoto: (photo: SamplePhoto) => void;
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
+  onAddResizeFrame?: (presetId: ResizeFramePresetId) => void;
   onAddVectorIcon?: (iconId: string) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
   graphicPresets?: GraphicPreset[];
@@ -217,6 +225,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onDeleteSavedElement,
   onAddSamplePhoto,
   onAddShape,
+  onAddResizeFrame,
   onAddVectorIcon,
   onApplyPresetSize,
   graphicPresets = [],
@@ -231,7 +240,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [pairingSearch, setPairingSearch] = useState('');
   const [effectFilter, setEffectFilter] = useState<'all' | 'saved' | 'builtin'>('all');
   const [effectSearch, setEffectSearch] = useState('');
-  const [iconCat, setIconCat] = useState<'All' | VectorIconCategory>('All');
+  const [selectedIconTheme, setSelectedIconTheme] = useState<VectorIconThemeId | 'resize-frames' | null>(null);
   const [elementsSubTab, setElementsSubTab] = useState<'assets' | 'graphics' | 'textures'>('assets');
   const [graphicCat, setGraphicCat] = useState<'All' | GraphicPresetCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
@@ -1581,85 +1590,386 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </p>
               </div>
 
-              {/* Built-in Vector Icons & Stickers */}
-              {onAddVectorIcon && (
+              {/* Built-in Vector Icons, Stickers & Resize Frames (7 Grouped Theme Cards) */}
+              {(onAddVectorIcon || onAddResizeFrame) && (
                 <div className="pt-3 border-t border-[#242C24] space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
-                      Vector Icons & Stickers
-                    </h3>
-                    <span className="text-[10px] font-mono text-[#637061]">
-                      {iconCat === 'All'
-                        ? VECTOR_ICONS.length
-                        : VECTOR_ICONS.filter((i) => i.category === iconCat).length}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar-x pb-0.5">
-                    {VECTOR_ICON_CATEGORIES.map((cat) => {
-                      const active = iconCat === cat;
+                  {(() => {
+                    const renderResizeFrameSvg = (
+                      preset: ResizeFramePreset,
+                      isMini = false
+                    ) => {
+                      const cfg = preset.config;
+                      const maxW = isMini ? 74 : 68;
+                      const maxH = isMini ? 42 : 44;
+                      const ratio = preset.widthRatio / Math.max(0.05, preset.heightRatio);
+                      let fw = maxW;
+                      let fh = fw / ratio;
+                      if (fh > maxH) {
+                        fh = maxH;
+                        fw = fh * ratio;
+                      }
+                      if (cfg.handleShape === 'selection-bar') {
+                        fw = isMini ? 80 : 74;
+                        fh = isMini ? 18 : 20;
+                      }
+                      const fx = (112 - fw) / 2;
+                      const fy = (64 - fh) / 2;
+                      const hs = isMini ? 7.5 : 6.5;
+                      const dash =
+                        preset.strokeStyle === 'dashed'
+                          ? '4.5 3.5'
+                          : preset.strokeStyle === 'dotted'
+                            ? '0.1 4'
+                            : undefined;
+                      const hFill = cfg.handleFill === 'hollow' ? '#FFFFFF' : cfg.handleColor;
+                      const hStroke = cfg.handleFill === 'hollow' ? preset.stroke : undefined;
+                      const hStrokeW = cfg.handleFill === 'hollow' ? 1.5 : undefined;
+                      const corners: Array<[number, number]> = [
+                        [fx, fy],
+                        [fx + fw, fy],
+                        [fx + fw, fy + fh],
+                        [fx, fy + fh],
+                      ];
+                      const mids: Array<[number, number]> = [
+                        [fx + fw / 2, fy],
+                        [fx + fw / 2, fy + fh],
+                        [fx, fy + fh / 2],
+                        [fx + fw, fy + fh / 2],
+                      ];
                       return (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setIconCat(cat)}
-                          className={`px-2 py-1 rounded-md text-[10px] font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#84CC16]/15 border-[#84CC16] text-[#A3E635]'
-                              : 'bg-[#101310] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
-                          }`}
-                        >
-                          {cat}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {VECTOR_ICONS.filter(
-                      (icon) => iconCat === 'All' || icon.category === iconCat
-                    ).map((icon) => (
-                      <button
-                        key={icon.id}
-                        type="button"
-                        onClick={() => onAddVectorIcon(icon.id)}
-                        title={`Add ${icon.label}`}
-                        aria-label={`Add icon ${icon.label}`}
-                        className="group aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 flex flex-col items-center justify-center gap-1 p-1 transition-colors cursor-pointer"
-                      >
                         <svg
-                          viewBox="0 0 24 24"
-                          className="w-6 h-6 transition-transform group-hover:scale-110"
+                          viewBox="0 0 112 64"
+                          className={`w-full h-full transition-transform duration-150 ${
+                            isMini ? '' : 'group-hover:scale-[1.04]'
+                          }`}
                           aria-hidden="true"
                         >
-                          {icon.paths.map((p, idx) =>
-                            p.mode === 'stroke' ? (
-                              <path
-                                key={idx}
-                                d={p.d}
+                          {cfg.fillColor && cfg.fillColor !== 'transparent' && (cfg.fillOpacity ?? 0) > 0 && (
+                            <rect
+                              x={fx}
+                              y={fy}
+                              width={fw}
+                              height={fh}
+                              rx={preset.cornerRadius}
+                              fill={cfg.fillColor}
+                              fillOpacity={cfg.fillOpacity}
+                            />
+                          )}
+                          {cfg.handleShape === 'selection-bar' ? (
+                            <>
+                              <line
+                                x1={fx}
+                                y1={fy - 4}
+                                x2={fx}
+                                y2={fy + fh + 7}
+                                stroke={preset.stroke}
+                                strokeWidth={2.4}
+                                strokeLinecap="round"
+                              />
+                              <line
+                                x1={fx + fw}
+                                y1={fy - 7}
+                                x2={fx + fw}
+                                y2={fy + fh + 4}
+                                stroke={preset.stroke}
+                                strokeWidth={2.4}
+                                strokeLinecap="round"
+                              />
+                              <circle cx={fx} cy={fy + fh + 7} r={3.6} fill={cfg.handleColor} />
+                              <circle cx={fx + fw} cy={fy - 7} r={3.6} fill={cfg.handleColor} />
+                            </>
+                          ) : (
+                            <>
+                              <rect
+                                x={fx}
+                                y={fy}
+                                width={fw}
+                                height={fh}
+                                rx={preset.cornerRadius}
                                 fill="none"
-                                stroke={icon.defaultColor}
-                                strokeWidth={p.strokeOnlyWidth ?? 2}
-                                strokeLinecap={p.strokeLinecap ?? 'round'}
-                                strokeLinejoin={p.strokeLinejoin ?? 'round'}
+                                stroke={preset.stroke}
+                                strokeWidth={isMini ? 2.2 : 1.8}
+                                strokeDasharray={dash}
                               />
-                            ) : (
-                              <path
-                                key={idx}
-                                d={p.d}
-                                fill={icon.defaultColor}
-                                fillOpacity={p.fillOpacity}
-                              />
-                            )
+                              {cfg.handleShape === 'pill-circle' ? (
+                                <>
+                                  {corners.map(([cx, cy], idx) => (
+                                    <circle
+                                      key={`c-${idx}`}
+                                      cx={cx}
+                                      cy={cy}
+                                      r={3.8}
+                                      fill={hFill}
+                                      stroke={hStroke}
+                                      strokeWidth={hStrokeW}
+                                    />
+                                  ))}
+                                  <rect
+                                    x={fx - 2.3}
+                                    y={fy + fh / 2 - 9}
+                                    width={4.6}
+                                    height={18}
+                                    rx={2.3}
+                                    fill={hFill}
+                                    stroke={hStroke}
+                                    strokeWidth={hStrokeW}
+                                  />
+                                  <rect
+                                    x={fx + fw - 2.3}
+                                    y={fy + fh / 2 - 9}
+                                    width={4.6}
+                                    height={18}
+                                    rx={2.3}
+                                    fill={hFill}
+                                    stroke={hStroke}
+                                    strokeWidth={hStrokeW}
+                                  />
+                                </>
+                              ) : (
+                                <>
+                                  {(cfg.handleCount === 8 ? [...corners, ...mids] : corners).map(
+                                    ([hx, hy], idx) =>
+                                      cfg.handleShape === 'circle' ? (
+                                        <circle
+                                          key={`h-${idx}`}
+                                          cx={hx}
+                                          cy={hy}
+                                          r={hs / 2}
+                                          fill={hFill}
+                                          stroke={hStroke}
+                                          strokeWidth={hStrokeW}
+                                        />
+                                      ) : (
+                                        <rect
+                                          key={`h-${idx}`}
+                                          x={hx - hs / 2}
+                                          y={hy - hs / 2}
+                                          width={hs}
+                                          height={hs}
+                                          fill={hFill}
+                                          stroke={hStroke}
+                                          strokeWidth={hStrokeW}
+                                        />
+                                      )
+                                  )}
+                                </>
+                              )}
+                            </>
                           )}
                         </svg>
-                        <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
-                          {icon.label}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                      );
+                    };
+
+                    const renderMiniSvg = (
+                      icon: (typeof VECTOR_ICONS)[number],
+                      className: string
+                    ) => (
+                      <svg
+                        viewBox={`0 0 ${icon.viewBoxW ?? 24} ${icon.viewBoxH ?? 24}`}
+                        preserveAspectRatio="xMidYMid meet"
+                        className={className}
+                        aria-hidden="true"
+                      >
+                        {icon.paths.map((p, idx) =>
+                          p.mode === 'stroke' ? (
+                            <path
+                              key={idx}
+                              d={p.d}
+                              fill="none"
+                              stroke={icon.defaultColor}
+                              strokeWidth={p.strokeOnlyWidth ?? 2}
+                              strokeLinecap={p.strokeLinecap ?? 'round'}
+                              strokeLinejoin={p.strokeLinejoin ?? 'round'}
+                            />
+                          ) : (
+                            <path
+                              key={idx}
+                              d={p.d}
+                              fill={icon.defaultColor}
+                              fillRule={p.fillRule}
+                              fillOpacity={p.fillOpacity}
+                            />
+                          )
+                        )}
+                      </svg>
+                    );
+
+                    // Top-level: 6 icon theme cards + Resize Frames card
+                    if (!selectedIconTheme) {
+                      return (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
+                              Vector Icons & Stickers
+                            </h3>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            {onAddVectorIcon &&
+                              VECTOR_ICON_THEMES.map((theme) => {
+                                const previewIcons = theme.previewIds
+                                  .map((id) => VECTOR_ICON_MAP[id])
+                                  .filter((item): item is (typeof VECTOR_ICONS)[number] => Boolean(item));
+
+                                return (
+                                  <button
+                                    key={theme.id}
+                                    type="button"
+                                    onClick={() => setSelectedIconTheme(theme.id)}
+                                    className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
+                                  >
+                                    <div className="w-full rounded-md bg-[#101310] grid grid-cols-2 gap-1.5 place-items-center p-2 aspect-[4/3]">
+                                      {previewIcons.map((icon) => (
+                                        <div
+                                          key={icon.id}
+                                          className="flex items-center justify-center transition-transform duration-150 group-hover:scale-110"
+                                        >
+                                          {renderMiniSvg(icon, 'w-6 h-6')}
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <div className="min-w-0 space-y-0.5">
+                                      <div className="text-[11px] font-medium text-[#E3E9E0] group-hover:text-[#F3F6F1] truncate leading-tight">
+                                        {theme.label}
+                                      </div>
+                                      <div className="text-[9.5px] text-[#7D8C7B] truncate leading-tight">
+                                        {theme.subtitle}
+                                      </div>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+
+                            {onAddResizeFrame && (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedIconTheme('resize-frames')}
+                                className="group col-span-2 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <div className="w-full rounded-md bg-[#101310] grid grid-cols-3 gap-1.5 p-2">
+                                  {RESIZE_FRAME_PRESETS.slice(0, 6).map((preset) => (
+                                    <div
+                                      key={preset.id}
+                                      className="h-[38px] rounded overflow-hidden flex items-center justify-center border border-black/10 transition-transform duration-150 group-hover:scale-[1.03]"
+                                      style={{ backgroundColor: preset.previewSurface }}
+                                    >
+                                      {renderResizeFrameSvg(preset, true)}
+                                    </div>
+                                  ))}
+                                </div>
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="text-[11px] font-medium text-[#E3E9E0] group-hover:text-[#F3F6F1] truncate leading-tight">
+                                    Resize Frames
+                                  </div>
+                                  <div className="text-[9.5px] text-[#7D8C7B] truncate leading-tight">
+                                    Hollow · Corner Nodes · Dashed · Pill · Highlight
+                                  </div>
+                                </div>
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      );
+                    }
+
+                    // Drill-in: Resize Frames view
+                    if (selectedIconTheme === 'resize-frames' && onAddResizeFrame) {
+                      return (
+                        <>
+                          <div className="flex items-center justify-between gap-2 pb-1">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedIconTheme(null)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-1.5 rounded-md text-xs font-medium text-[#A3E635] hover:bg-[#84CC16]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer min-h-[36px]"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              <span>Categories</span>
+                            </button>
+                            <h3 className="text-xs font-medium text-[#F3F6F1] truncate text-right">
+                              Resize Frames
+                            </h3>
+                          </div>
+
+                          <p className="text-[10px] text-[#7D8C7B] leading-tight -mt-1.5">
+                            Hollow · Corner Nodes · Dashed · Pill · Highlight
+                          </p>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            {RESIZE_FRAME_PRESETS.map((preset: ResizeFramePreset) => (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => onAddResizeFrame(preset.id)}
+                                className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-1.5 flex flex-col gap-1.5 text-left transition-colors duration-150 cursor-pointer"
+                              >
+                                <div
+                                  className="w-full h-[64px] rounded-md overflow-hidden flex items-center justify-center border border-black/10"
+                                  style={{ backgroundColor: preset.previewSurface }}
+                                >
+                                  {renderResizeFrameSvg(preset, false)}
+                                </div>
+                                <span className="text-[11px] text-[#CBD5C8] group-hover:text-[#F3F6F1] truncate px-0.5">
+                                  {preset.label}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      );
+                    }
+
+                    // Drill-in: Vector Icon theme view
+                    const activeTheme = VECTOR_ICON_THEMES.find((t) => t.id === selectedIconTheme);
+                    if (!activeTheme || !onAddVectorIcon) return null;
+
+                    const themeIcons = VECTOR_ICONS.filter((icon) =>
+                      activeTheme.categories.includes(icon.category)
+                    );
+
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-2 pb-1">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedIconTheme(null)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-1.5 rounded-md text-xs font-medium text-[#A3E635] hover:bg-[#84CC16]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer min-h-[36px]"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                            <span>Categories</span>
+                          </button>
+                          <h3 className="text-xs font-medium text-[#F3F6F1] truncate text-right">
+                            {activeTheme.label}
+                          </h3>
+                        </div>
+
+                        <p className="text-[10px] text-[#7D8C7B] leading-tight -mt-1.5">
+                          {activeTheme.subtitle}
+                        </p>
+
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {themeIcons.map((icon) => (
+                            <button
+                              key={icon.id}
+                              type="button"
+                              onClick={() => onAddVectorIcon(icon.id)}
+                              title={`Add ${icon.label}`}
+                              aria-label={`Add icon ${icon.label}`}
+                              className="group aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] flex flex-col items-center justify-center gap-1 p-1 transition-colors duration-150 cursor-pointer"
+                            >
+                              {renderMiniSvg(
+                                icon,
+                                'w-7 h-7 transition-transform duration-150 group-hover:scale-110'
+                              )}
+                              <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
+                                {icon.label}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
                 </>
