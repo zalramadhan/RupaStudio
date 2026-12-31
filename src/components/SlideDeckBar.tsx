@@ -127,11 +127,11 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                       if (idx > 0) onReorderSlides(idx, idx - 1);
                     }}
                     disabled={idx === 0}
-                    className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer"
+                    className="min-w-[30px] min-h-[30px] lg:min-w-0 lg:min-h-0 p-1.5 lg:p-0.5 inline-flex items-center justify-center rounded text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer touch-manipulation"
                     title="Move left"
                     aria-label="Move slide left"
                   >
-                    <ChevronLeft className="w-3 h-3" />
+                    <ChevronLeft className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                   </button>
                   <button
                     type="button"
@@ -140,11 +140,11 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                       if (idx < slides.length - 1) onReorderSlides(idx, idx + 1);
                     }}
                     disabled={idx === slides.length - 1}
-                    className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer"
+                    className="min-w-[30px] min-h-[30px] lg:min-w-0 lg:min-h-0 p-1.5 lg:p-0.5 inline-flex items-center justify-center rounded text-[#98A695] hover:text-[#F3F6F1] disabled:opacity-25 cursor-pointer touch-manipulation"
                     title="Move right"
                     aria-label="Move slide right"
                   >
-                    <ChevronRight className="w-3 h-3" />
+                    <ChevronRight className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                   </button>
                   <button
                     type="button"
@@ -152,11 +152,11 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                       e.stopPropagation();
                       onDuplicateSlide(slide.id);
                     }}
-                    className="p-0.5 text-[#98A695] hover:text-[#F3F6F1] cursor-pointer"
+                    className="min-w-[30px] min-h-[30px] lg:min-w-0 lg:min-h-0 p-1.5 lg:p-0.5 inline-flex items-center justify-center rounded text-[#98A695] hover:text-[#F3F6F1] cursor-pointer touch-manipulation"
                     title="Duplicate slide"
                     aria-label="Duplicate slide"
                   >
-                    <Copy className="w-3 h-3" />
+                    <Copy className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                   </button>
                   {slides.length > 1 && (
                     <button
@@ -165,11 +165,11 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
                         e.stopPropagation();
                         onDeleteSlide(slide.id);
                       }}
-                      className="p-0.5 text-[#98A695] hover:text-[#EF4444] cursor-pointer"
+                      className="min-w-[30px] min-h-[30px] lg:min-w-0 lg:min-h-0 p-1.5 lg:p-0.5 inline-flex items-center justify-center rounded text-[#98A695] hover:text-[#EF4444] cursor-pointer touch-manipulation"
                       title="Delete slide"
                       aria-label="Delete slide"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                     </button>
                   )}
                 </div>
@@ -181,10 +181,10 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
         <button
           type="button"
           onClick={onAddSlide}
-          className="h-[40px] lg:h-[46px] px-2.5 lg:px-3 rounded-lg border border-dashed border-[#313B31] hover:border-[#84CC16] bg-[#131713]/70 hover:bg-[#84CC16]/10 text-[#98A695] hover:text-[#A3E635] flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          className="h-[42px] min-w-[42px] lg:h-[46px] lg:min-w-0 px-2.5 lg:px-3 rounded-lg border border-dashed border-[#313B31] hover:border-[#84CC16] bg-[#131713]/70 hover:bg-[#84CC16]/10 text-[#98A695] hover:text-[#A3E635] flex items-center justify-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer touch-manipulation"
           title="Add new slide"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           <span className="hidden sm:inline">New Slide</span>
         </button>
 
@@ -192,11 +192,11 @@ export const SlideDeckBar: React.FC<SlideDeckBarProps> = ({
           <button
             type="button"
             onClick={onOpenGrid}
-            className="h-[40px] lg:h-[46px] px-2.5 lg:px-3 rounded-lg border border-[#242C24] hover:border-[#84CC16]/70 bg-[#131713] hover:bg-[#1A1F1A] text-[#CBD5C8] hover:text-[#A3E635] flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="h-[42px] min-w-[42px] lg:h-[46px] lg:min-w-0 px-2.5 lg:px-3 rounded-lg border border-[#242C24] hover:border-[#84CC16]/70 bg-[#131713] hover:bg-[#1A1F1A] text-[#CBD5C8] hover:text-[#A3E635] flex items-center justify-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer touch-manipulation"
             title="View all slides in a grid"
             aria-label="Preview all slides grid"
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
+            <LayoutGrid className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
             <span className="hidden sm:inline">Grid</span>
           </button>
         )}

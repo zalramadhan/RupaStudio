@@ -6,6 +6,8 @@ import { SWISS_PACK_ICONS } from './swissPacks';
 import { RAMADHAN_PACK_ICONS } from './ramadhanPacks';
 import { FLOWER_PACK_ICONS } from './flowerPacks';
 import { BANNER_PACK_ICONS } from './bannerPacks';
+import { BOTANICAL_SILHOUETTE_ICONS } from './botanicalSilhouettePacks';
+import { MICROGRAPHICS_PACK_ICONS } from './micrographicsPacks';
 
 export type VectorIconCategory =
   | 'Emotion'
@@ -27,7 +29,15 @@ export type VectorIconCategory =
   | 'Swiss'
   | 'Ramadhan'
   | 'Flowers'
-  | 'Banners';
+  | 'Banners'
+  | 'Matisse'
+  | 'Tropical'
+  | 'Cutouts'
+  | 'Mini'
+  | 'Decals'
+  | 'Stripes'
+  | 'Metaball'
+  | 'Shipping';
 
 export interface VectorColorSlot {
   id: string;
@@ -86,6 +96,14 @@ export const VECTOR_ICON_CATEGORIES: ('All' | VectorIconCategory)[] = [
   'Ramadhan',
   'Flowers',
   'Banners',
+  'Matisse',
+  'Tropical',
+  'Cutouts',
+  'Mini',
+  'Decals',
+  'Stripes',
+  'Metaball',
+  'Shipping',
 ];
 
 export const VECTOR_ICONS: VectorIconDef[] = [
@@ -413,6 +431,8 @@ export const VECTOR_ICONS: VectorIconDef[] = [
   ...RAMADHAN_PACK_ICONS,
   ...FLOWER_PACK_ICONS,
   ...BANNER_PACK_ICONS,
+  ...BOTANICAL_SILHOUETTE_ICONS,
+  ...MICROGRAPHICS_PACK_ICONS,
 ];
 
 export const VECTOR_ICON_MAP: Record<string, VectorIconDef> = Object.fromEntries(
@@ -453,7 +473,9 @@ export type VectorIconThemeId =
   | 'icons-stickers'
   | 'ramadhan'
   | 'flowers'
-  | 'banners-ribbons';
+  | 'banners-ribbons'
+  | 'botanical-silhouettes'
+  | 'micrographics';
 
 export interface VectorIconThemeDef {
   id: VectorIconThemeId;
@@ -553,6 +575,30 @@ export const VECTOR_ICON_THEMES: VectorIconThemeDef[] = [
       'bn-geo-classic-wrap',
       'bn-plq-bracket-oval',
       'bn-seal-rosette-twin',
+    ],
+  },
+  {
+    id: 'botanical-silhouettes',
+    label: 'Botanical Silhouettes',
+    subtitle: 'Matisse · Tropical · Cutouts · Mini',
+    categories: ['Matisse', 'Tropical', 'Cutouts', 'Mini'],
+    previewIds: [
+      'bt-mt-leafy-branch',
+      'bt-tr-monstera-leaf',
+      'bt-ct-ginkgo-leaf',
+      'bt-mn-crescent-moon',
+    ],
+  },
+  {
+    id: 'micrographics',
+    label: 'Micrographics',
+    subtitle: 'Decals · Stripes · Metaball · Shipping',
+    categories: ['Decals', 'Stripes', 'Metaball', 'Shipping'],
+    previewIds: [
+      'mc-sw-globe-wire',
+      'mc-st-chevron-left',
+      'mc-mb-cross',
+      'mc-sh-01',
     ],
   },
 ];

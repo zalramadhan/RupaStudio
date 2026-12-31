@@ -7,6 +7,7 @@ import {
   Frame,
   FilePlus2,
   Grid3X3,
+  Magnet,
   LayoutTemplate,
   Type,
   ALargeSmall,
@@ -31,6 +32,11 @@ import {
   Check,
   LayoutGrid,
   Command,
+  Lock,
+  Unlock,
+  AlignCenterHorizontal,
+  Pencil,
+  X,
 } from 'lucide-react';
 import JSZip from 'jszip';
 import { jsPDF } from 'jspdf';
@@ -65,6 +71,7 @@ import { LeftSidebar, type SidebarTab } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
 import { SlideDeckBar } from './components/SlideDeckBar';
 import { BrandMark } from './components/BrandMark';
+import { GlobalShadowAnglePicker } from './components/GlobalShadowAnglePicker';
 import { ExportModal, SaveTemplateModal, type ExportOptions } from './components/Modals';
 import { ProjectsModal } from './components/ProjectsModal';
 import { BrandKitModal } from './components/BrandKitModal';
@@ -112,6 +119,7 @@ import {
   computeAlignmentPatches,
   scaleLayersForResize,
   type AlignAction,
+  type DragDistanceTelemetry,
 } from './lib/layoutUtils';
 import {
   canConvertShapeToPath,
@@ -158,6 +166,7 @@ import {
   buildPatternSvgDataUrl,
   getDefaultPatternConfig,
 } from './lib/patterns';
+import { replaceColorInSlide } from './lib/documentColors';
 import type { PatternMotifId } from './types/editor';
 import {
   clearDraft,
@@ -398,9 +407,59 @@ export default function App() {
   const [filterGalleryLayerId, setFilterGalleryLayerId] = useState<string | null>(null);
   const [removeBgLayerId, setRemoveBgLayerId] = useState<string | null>(null);
   const [smartSnapEnabled, setSmartSnapEnabled] = useState(true);
+  const [dragDistance, setDragDistance] = useState<DragDistanceTelemetry | null>(null);
+  const [globalShadowOpen, setGlobalShadowOpen] = useState(false);
+  const [globalShadowAngle, setGlobalShadowAngle] = useState(90);
+  const globalLightUndoSnapshotRef = useRef<CanvasLayer[] | null>(null);
+  const [favoriteIconIds, setFavoriteIconIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('rupa_favorite_icons_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [recentIconIds, setRecentIconIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('rupa_recent_icons_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 10) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [swapIconMode, setSwapIconMode] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('rupa_favorite_icons_v1', JSON.stringify(favoriteIconIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [favoriteIconIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('rupa_recent_icons_v1', JSON.stringify(recentIconIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recentIconIds]);
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [spacePanning, setSpacePanning] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<SidebarTab | 'inspector' | null>(null);
+  const [mobileSheetDetent, setMobileSheetDetent] = useState<'mini' | 'half' | 'full'>('half');
+  const [mobileSheetDragPct, setMobileSheetDragPct] = useState<number | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const mobileSheetDragRef = useRef<{
+    active: boolean;
+    startY: number;
+    startPct: number;
+    lastY: number;
+    lastTime: number;
+    moved: boolean;
+  }>({ active: false, startY: 0, startPct: 50, lastY: 0, lastTime: 0, moved: false });
   const [showSafeZones, setShowSafeZones] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [showThirds, setShowThirds] = useState(false);
@@ -1179,9 +1238,33 @@ export default function App() {
         prevSlides.map((s) => {
           if (s.id !== targetId) return s;
           const nextCanvas = { ...s.canvas, ...patch };
-          if (s.canvas.width !== nextCanvas.width || s.canvas.height !== nextCanvas.height) {
+          const resized =
+            s.canvas.width !== nextCanvas.width || s.canvas.height !== nextCanvas.height;
+          if (resized) {
             userZoomedRef.current = false;
             setZoom(computeFitZoom(nextCanvas.width, nextCanvas.height, desktopDrawerOpen));
+            const nextLayers = s.layers.map((l) => {
+              if (l.type !== 'image' || !l.patternConfig) return l;
+              const wasFullCanvas =
+                Math.abs(l.x) <= 4 &&
+                Math.abs(l.y) <= 4 &&
+                Math.abs(l.width - s.canvas.width) <= 8 &&
+                Math.abs(l.height - s.canvas.height) <= 8;
+              if (!wasFullCanvas) return l;
+              const w = Math.max(64, Math.round(nextCanvas.width));
+              const h = Math.max(64, Math.round(nextCanvas.height));
+              return {
+                ...l,
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                naturalWidth: w,
+                naturalHeight: h,
+                src: buildPatternSvgDataUrl(l.patternConfig, w, h),
+              };
+            });
+            return { ...s, canvas: nextCanvas, layers: nextLayers };
           }
           return { ...s, canvas: nextCanvas };
         })
@@ -1196,10 +1279,46 @@ export default function App() {
       const oldH = canvas.height;
       const changed = oldW !== width || oldH !== height;
 
-      if (changed && autoScaleOnResize && layersRef.current.length > 0) {
-        pushUndo();
-        const scaled = scaleLayersForResize(layersRef.current, oldW, oldH, width, height);
-        setActiveLayers(scaled);
+      if (changed && layersRef.current.length > 0) {
+        const w = Math.max(64, Math.round(width));
+        const h = Math.max(64, Math.round(height));
+        const hasFullPattern = layersRef.current.some(
+          (l) =>
+            l.type === 'image' &&
+            Boolean(l.patternConfig) &&
+            Math.abs(l.x) <= 4 &&
+            Math.abs(l.y) <= 4 &&
+            Math.abs(l.width - oldW) <= 8 &&
+            Math.abs(l.height - oldH) <= 8
+        );
+        if (autoScaleOnResize || hasFullPattern) {
+          pushUndo();
+          const base = autoScaleOnResize
+            ? scaleLayersForResize(layersRef.current, oldW, oldH, width, height)
+            : layersRef.current;
+          const nextLayers = base.map((l, idx) => {
+            const orig = layersRef.current[idx];
+            if (l.type !== 'image' || !l.patternConfig) return l;
+            const origFull =
+              orig &&
+              orig.type === 'image' &&
+              Math.abs(orig.x) <= 4 &&
+              Math.abs(orig.y) <= 4 &&
+              Math.abs(orig.width - oldW) <= 8 &&
+              Math.abs(orig.height - oldH) <= 8;
+            if (!origFull && !autoScaleOnResize) return l;
+            const targetW = origFull ? w : Math.max(64, Math.round(l.width));
+            const targetH = origFull ? h : Math.max(64, Math.round(l.height));
+            return {
+              ...l,
+              ...(origFull ? { x: 0, y: 0, width: w, height: h } : {}),
+              naturalWidth: targetW,
+              naturalHeight: targetH,
+              src: buildPatternSvgDataUrl(l.patternConfig, targetW, targetH),
+            };
+          });
+          setActiveLayers(nextLayers);
+        }
       }
 
       handleUpdateCanvas({ presetId, width, height });
@@ -1314,17 +1433,52 @@ export default function App() {
     [pushUndo, setActiveLayers]
   );
 
+  const handlePreviewGlobalShadowAngle = useCallback(
+    (angleDeg: number) => {
+      const norm = Math.round(((angleDeg % 360) + 360) % 360);
+      setGlobalShadowAngle(norm);
+      if (!globalLightUndoSnapshotRef.current) {
+        globalLightUndoSnapshotRef.current = layersRef.current;
+      }
+      const baseSnapshot = globalLightUndoSnapshotRef.current;
+      const updates = buildGlobalLightUpdates(baseSnapshot, norm);
+      if (updates.length === 0) return;
+      const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+      setActiveLayers(
+        baseSnapshot.map((l) => {
+          const p = patchMap.get(l.id);
+          return p ? ({ ...l, ...p } as CanvasLayer) : l;
+        })
+      );
+    },
+    [setActiveLayers]
+  );
+
   const handleApplyGlobalShadowAngle = useCallback(
     (angleDeg: number) => {
-      const updates = buildGlobalLightUpdates(layersRef.current, angleDeg);
+      const norm = Math.round(((angleDeg % 360) + 360) % 360);
+      setGlobalShadowAngle(norm);
+      const dragSnapshot = globalLightUndoSnapshotRef.current;
+      globalLightUndoSnapshotRef.current = null;
+      const baseLayers = dragSnapshot ?? layersRef.current;
+      const updates = buildGlobalLightUpdates(baseLayers, norm);
       if (updates.length === 0) {
-        showToast('All shadowed layers already match this angle.');
+        if (!dragSnapshot) {
+          showToast('All shadowed layers already match this angle.');
+        }
         return;
       }
-      handleCommitBatchUpdates(updates);
-      showToast(`Shadow angle synced to ${Math.round(angleDeg)}° (${updates.length} updated).`);
+      pushUndo(baseLayers);
+      const patchMap = new Map(updates.map((u) => [u.id, u.patch]));
+      setActiveLayers(
+        baseLayers.map((l) => {
+          const p = patchMap.get(l.id);
+          return p ? ({ ...l, ...p } as CanvasLayer) : l;
+        })
+      );
+      showToast(`Shadow angle synced to ${norm}° (${updates.length} updated).`);
     },
-    [handleCommitBatchUpdates, showToast]
+    [pushUndo, setActiveLayers, showToast]
   );
 
   const handleAlignSelection = useCallback(
@@ -1544,6 +1698,74 @@ export default function App() {
     );
     showToast(`Background applied to all ${slidesRef.current.length} slides.`);
   }, [canvas.backgroundColor, canvas.backgroundGradient, showToast]);
+
+  const handleApplyLayerToAllSlides = useCallback(
+    (layerId: string) => {
+      const source = layersRef.current.find((l) => l.id === layerId);
+      if (!source) return;
+      const totalSlides = slidesRef.current.length;
+      if (totalSlides < 2) {
+        showToast('Add another slide first to sync layers across your carousel.');
+        return;
+      }
+      const activeId = activeSlideIdRef.current;
+      const isFullPattern =
+        source.type === 'image' &&
+        Boolean(source.patternConfig) &&
+        Math.abs(source.x) <= 4 &&
+        Math.abs(source.y) <= 4 &&
+        Math.abs(source.width - canvas.width) <= 8 &&
+        Math.abs(source.height - canvas.height) <= 8;
+
+      setSlides((prev) =>
+        prev.map((s) => {
+          if (s.id === activeId) return s;
+          const cloned = structuredClone(source) as CanvasLayer;
+          cloned.id = makeLayerId(
+            source.type === 'image' && source.patternConfig ? 'pat' : source.type.slice(0, 3)
+          );
+          delete cloned.groupId;
+          if (cloned.type === 'image') {
+            delete cloned.clipMaskId;
+          }
+          if (isFullPattern && cloned.type === 'image' && cloned.patternConfig) {
+            const w = Math.max(64, Math.round(s.canvas.width));
+            const h = Math.max(64, Math.round(s.canvas.height));
+            const bgPattern: ImageLayer = {
+              ...cloned,
+              x: 0,
+              y: 0,
+              width: w,
+              height: h,
+              rotation: 0,
+              naturalWidth: w,
+              naturalHeight: h,
+              src: buildPatternSvgDataUrl(cloned.patternConfig, w, h),
+            };
+            const withoutOldFullPattern = s.layers.filter(
+              (l) =>
+                !(
+                  l.type === 'image' &&
+                  Boolean(l.patternConfig) &&
+                  Math.abs(l.x) <= 4 &&
+                  Math.abs(l.y) <= 4 &&
+                  Math.abs(l.width - s.canvas.width) <= 8 &&
+                  Math.abs(l.height - s.canvas.height) <= 8
+                )
+            );
+            return { ...s, layers: [bgPattern, ...withoutOldFullPattern] };
+          }
+          return { ...s, layers: [...s.layers, cloned] };
+        })
+      );
+      showToast(
+        isFullPattern
+          ? `Pattern synced to all ${totalSlides} slides.`
+          : `"${source.name}" copied to all ${totalSlides - 1} other slide${totalSlides - 1 > 1 ? 's' : ''}.`
+      );
+    },
+    [canvas.height, canvas.width, showToast]
+  );
 
   const handleRenameLayer = useCallback(
     (id: string, name: string) => {
@@ -3132,11 +3354,100 @@ export default function App() {
     [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
   );
 
-  // Add built-in vector icon / sticker
+  const handleToggleFavoriteIcon = useCallback((iconId: string) => {
+    setFavoriteIconIds((prev) =>
+      prev.includes(iconId) ? prev.filter((id) => id !== iconId) : [iconId, ...prev]
+    );
+  }, []);
+
+  const handleReplaceDocumentColor = useCallback(
+    (fromHex: string, toHex: string, applyAllSlides: boolean) => {
+      pushUndo();
+      if (applyAllSlides) {
+        let totalReplaced = 0;
+        setSlides((prev) =>
+          prev.map((slide) => {
+            const res = replaceColorInSlide(slide.canvas, slide.layers, fromHex, toHex);
+            if (!res.changed) return slide;
+            totalReplaced += res.replacedCount;
+            return { ...slide, canvas: res.canvas, layers: res.layers };
+          })
+        );
+        if (totalReplaced > 0) {
+          showToast(`Replaced ${fromHex} → ${toHex} (${totalReplaced}× across all slides)`);
+        } else {
+          showToast(`No matching ${fromHex} colors found`);
+        }
+        return;
+      }
+
+      const res = replaceColorInSlide(canvas, layers, fromHex, toHex);
+      if (!res.changed) {
+        showToast(`No matching ${fromHex} colors found on this slide`);
+        return;
+      }
+      setSlides((prev) =>
+        prev.map((slide) =>
+          slide.id === activeSlideId
+            ? { ...slide, canvas: res.canvas, layers: res.layers }
+            : slide
+        )
+      );
+      showToast(`Replaced ${fromHex} → ${toHex} (${res.replacedCount}×)`);
+    },
+    [activeSlideId, canvas, layers, pushUndo, showToast]
+  );
+
+  // Add built-in vector icon / sticker (or swap selected icon in-place when swapIconMode is active)
   const handleAddVectorIcon = useCallback(
     (iconId: string) => {
       const def = VECTOR_ICON_MAP[iconId];
       if (!def) return;
+
+      // Always track in recent elements (deduped, max 10)
+      setRecentIconIds((prev) => [def.id, ...prev.filter((id) => id !== def.id)].slice(0, 10));
+
+      // Swap selected vector icon in-place preserving center, rotation, opacity, flip, shadow, blend & color
+      const selectedTarget =
+        swapIconMode && selectedLayerIds.length === 1
+          ? layers.find((l) => l.id === selectedLayerIds[0] && l.type === 'icon')
+          : undefined;
+
+      if (selectedTarget && selectedTarget.type === 'icon') {
+        pushUndo();
+        const cx = selectedTarget.x + selectedTarget.width / 2;
+        const cy = selectedTarget.y + selectedTarget.height / 2;
+        const vbW = def.viewBoxW ?? 24;
+        const vbH = def.viewBoxH ?? 24;
+        const maxDim = Math.max(selectedTarget.width, selectedTarget.height, 24);
+        const nextW = Math.max(
+          20,
+          Math.round(vbW >= vbH ? maxDim : maxDim * (vbW / vbH))
+        );
+        const nextH = Math.max(
+          16,
+          Math.round(vbH >= vbW ? maxDim : maxDim * (vbH / vbW))
+        );
+        setActiveLayers((prev) =>
+          prev.map((l) => {
+            if (l.id !== selectedTarget.id || l.type !== 'icon') return l;
+            return {
+              ...l,
+              iconId: def.id,
+              name: def.label,
+              x: Math.round(cx - nextW / 2),
+              y: Math.round(cy - nextH / 2),
+              width: nextW,
+              height: nextH,
+              iconColors: def.colorSlots?.length ? getDefaultIconColors(def) : undefined,
+            };
+          })
+        );
+        showToast(`Swapped to ${def.label}`);
+        if (window.innerWidth < 1024) setMobileSheet(null);
+        return;
+      }
+
       pushUndo();
       const base = Math.min(canvas.width, canvas.height);
       const vbW = def.viewBoxW ?? 24;
@@ -3184,7 +3495,7 @@ export default function App() {
       handleSelectLayers([layer.id]);
       if (window.innerWidth < 1024) setMobileSheet(null);
     },
-    [canvas.width, canvas.height, handleSelectLayers, pushUndo, setActiveLayers]
+    [canvas.width, canvas.height, handleSelectLayers, layers, pushUndo, selectedLayerIds, setActiveLayers, showToast, swapIconMode]
   );
 
   // Add seamless procedural Pattern layer automatically sized to the full canvas
@@ -4315,6 +4626,15 @@ export default function App() {
         else setLeftPanelVisible((prev) => !prev);
         return;
       }
+      if (mod && !e.altKey && !e.shiftKey && (e.key === ';' || e.code === 'Semicolon')) {
+        e.preventDefault();
+        setSmartSnapEnabled((prev) => {
+          const next = !prev;
+          showToast(next ? 'Smart snap guides ON' : 'Smart snap guides OFF');
+          return next;
+        });
+        return;
+      }
       if (mod && e.altKey && e.key.toLowerCase() === 'g') {
         e.preventDefault();
         const current = layersRef.current;
@@ -4522,12 +4842,84 @@ export default function App() {
     [selectedLayers]
   );
 
+  const SHEET_DETENT_PCT: Record<'mini' | 'half' | 'full', number> = {
+    mini: 28,
+    half: 50,
+    full: 84,
+  };
+
+  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const startPct = mobileSheetDragPct ?? SHEET_DETENT_PCT[mobileSheetDetent];
+    mobileSheetDragRef.current = {
+      active: true,
+      startY: e.clientY,
+      startPct,
+      lastY: e.clientY,
+      lastTime: performance.now(),
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = mobileSheetDragRef.current;
+    if (!drag.active) return;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dy) > 4) drag.moved = true;
+    const containerH =
+      workspaceRef.current?.getBoundingClientRect().height || Math.max(360, window.innerHeight - 120);
+    const nextPct = Math.max(14, Math.min(88, drag.startPct - (dy / containerH) * 100));
+    drag.lastY = e.clientY;
+    drag.lastTime = performance.now();
+    setMobileSheetDragPct(nextPct);
+  };
+
+  const handleSheetPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = mobileSheetDragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
+
+    if (!drag.moved) {
+      setMobileSheetDragPct(null);
+      setMobileSheetDetent((prev) =>
+        prev === 'half' ? 'full' : prev === 'full' ? 'mini' : 'half'
+      );
+      return;
+    }
+
+    const containerH =
+      workspaceRef.current?.getBoundingClientRect().height || Math.max(360, window.innerHeight - 120);
+    const finalDy = e.clientY - drag.startY;
+    const finalPct = Math.max(14, Math.min(88, drag.startPct - (finalDy / containerH) * 100));
+    const dt = Math.max(1, performance.now() - drag.lastTime);
+    const velocity = (e.clientY - drag.lastY) / dt; // positive = flick down
+
+    setMobileSheetDragPct(null);
+    if (finalPct < 20 || (velocity > 0.45 && finalPct < 42)) {
+      setMobileSheet(null);
+      return;
+    }
+    if (velocity < -0.45) {
+      setMobileSheetDetent((prev) => (prev === 'mini' ? 'half' : 'full'));
+      return;
+    }
+    if (finalPct < 39) setMobileSheetDetent('mini');
+    else if (finalPct < 67) setMobileSheetDetent('half');
+    else setMobileSheetDetent('full');
+  };
+
   const handleMobileNavTap = (tab: SidebarTab | 'layers' | 'inspector') => {
     if (tab === 'layers') {
       if (mobileSheet === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0) {
         setMobileSheet(null);
         return;
       }
+      if (!mobileSheet) setMobileSheetDetent('half');
       setSelectedLayerIds([]);
       setInspectorTab('layers');
       setMobileSheet('inspector');
@@ -4541,6 +4933,7 @@ export default function App() {
         }
         return null;
       }
+      if (!prev) setMobileSheetDetent('half');
       if (tab === 'inspector') {
         setInspectorTab('canvas');
       } else {
@@ -4597,14 +4990,15 @@ export default function App() {
         }}
       />
 
-      {/* TOP STUDIO BAR (Super Clean) */}
-      <header className="h-[52px] lg:h-14 shrink-0 px-3 lg:px-4 border-b border-[#242C24] bg-[#101310] flex items-center justify-between gap-2 lg:gap-4 z-30">
+      {/* TOP STUDIO BAR (Super Clean, Safe-Area Ready) */}
+      <header className="pt-safe px-safe shrink-0 border-b border-[#242C24] bg-[#101310] z-30">
+        <div className="h-[52px] lg:h-14 px-2.5 lg:px-4 flex items-center justify-between gap-1.5 lg:gap-4">
         {/* Left: Logo + Design Title */}
         <div className="flex items-center gap-2 lg:gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-2 shrink-0">
             <BrandMark size={26} />
             <span
-              className="text-sm font-bold tracking-tight text-[#F3F6F1] whitespace-nowrap shrink-0"
+              className="hidden sm:inline text-sm font-bold tracking-tight text-[#F3F6F1] whitespace-nowrap shrink-0"
               style={{ fontFamily: '"Plus Jakarta Sans", sans-serif' }}
             >
               Rupa Studio
@@ -4627,7 +5021,7 @@ export default function App() {
             type="button"
             onClick={handleUndo}
             disabled={undoStack.length === 0}
-            className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
+            className="min-w-[40px] min-h-[40px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 inline-flex items-center justify-center rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] active:scale-[0.96] disabled:opacity-35 transition-colors cursor-pointer touch-manipulation"
             title="Undo (Ctrl+Z)"
             aria-label="Undo"
           >
@@ -4637,7 +5031,7 @@ export default function App() {
             type="button"
             onClick={handleRedo}
             disabled={redoStack.length === 0}
-            className="p-1.5 rounded-md text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] disabled:opacity-35 transition-colors cursor-pointer"
+            className="min-w-[40px] min-h-[40px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 inline-flex items-center justify-center rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1A1F1A] active:scale-[0.96] disabled:opacity-35 transition-colors cursor-pointer touch-manipulation"
             title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
           >
@@ -4645,8 +5039,49 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right: Command Search + Grouped Menu Dropdown + Primary Export */}
+        {/* Right: Smart Snap Quick Switch + Command Search + Grouped Menu Dropdown + Primary Export */}
         <div className="flex items-center justify-end gap-1.5 lg:gap-2 shrink-0 flex-1">
+          <button
+            type="button"
+            onClick={() =>
+              setSmartSnapEnabled((prev) => {
+                const next = !prev;
+                showToast(next ? 'Smart snap guides ON' : 'Smart snap guides OFF');
+                return next;
+              })
+            }
+            aria-pressed={smartSnapEnabled}
+            aria-label={
+              smartSnapEnabled
+                ? 'Hide smart snap alignment guides'
+                : 'Show smart snap alignment guides'
+            }
+            title={
+              smartSnapEnabled
+                ? 'Smart snap guides ON (Ctrl+; · hold Alt to bypass)'
+                : 'Smart snap guides OFF (Ctrl+;)'
+            }
+            className={`hidden sm:inline-flex h-8 px-2.5 rounded-lg border text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              smartSnapEnabled
+                ? 'bg-[#84CC16]/16 border-[#A3E635]/55 text-[#A3E635] hover:bg-[#84CC16]/24'
+                : 'bg-[#1A1F1A] hover:bg-[#222922] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1]'
+            }`}
+          >
+            <Magnet className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">Snap</span>
+            <span
+              className={`w-6 h-3.5 rounded-full p-0.5 flex items-center transition-colors ${
+                smartSnapEnabled ? 'bg-[#A3E635] justify-end' : 'bg-[#2C352C] justify-start'
+              }`}
+              aria-hidden="true"
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full shadow-sm ${
+                  smartSnapEnabled ? 'bg-[#080B06]' : 'bg-[#839180]'
+                }`}
+              />
+            </span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -4667,7 +5102,7 @@ export default function App() {
               aria-expanded={topMenuOpen}
               aria-haspopup="menu"
               aria-label="More options"
-              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-w-[40px] min-h-[40px] lg:min-w-0 lg:min-h-0 h-9 lg:h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer active:scale-[0.96] touch-manipulation ${
                 topMenuOpen
                   ? 'bg-[#1E251E] border-[#84CC16]/60 text-[#A3E635]'
                   : 'bg-[#1A1F1A] hover:bg-[#222922] border-[#242C24] text-[#E3E9E0]'
@@ -4804,6 +5239,27 @@ export default function App() {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() =>
+                    setSmartSnapEnabled((prev) => {
+                      const next = !prev;
+                      showToast(next ? 'Smart snap guides ON' : 'Smart snap guides OFF');
+                      return next;
+                    })
+                  }
+                  className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <Magnet className="w-3.5 h-3.5 text-[#98A695]" />
+                    Smart Snap Guides
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="text-[10px] font-mono text-[#637061]">Ctrl+;</span>
+                    {smartSnapEnabled && <Check className="w-3.5 h-3.5 text-[#A3E635]" />}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => setShowGrid((prev) => !prev)}
                   className="w-full px-3 py-2 text-xs text-[#E3E9E0] hover:bg-[#1A1F1A] flex items-center justify-between transition-colors cursor-pointer"
                 >
@@ -4912,16 +5368,20 @@ export default function App() {
               setExportInitialTransparent(false);
               setExportOpen(true);
             }}
-            className="h-8 px-3 lg:px-3.5 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] text-xs font-semibold text-[#0A0D07] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            className="h-9 lg:h-8 px-3 lg:px-3.5 rounded-lg bg-[#84CC16] hover:bg-[#A3E635] active:scale-[0.97] text-xs font-semibold text-[#0A0D07] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer touch-manipulation"
           >
             <Download className="w-3.5 h-3.5" />
             Export
           </button>
         </div>
+        </div>
       </header>
 
       {/* MAIN WORKSPACE (Desktop: row | Mobile: split column when panel is open) */}
-      <div className="relative flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+      <div
+        ref={workspaceRef}
+        className="relative flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden"
+      >
         {/* Desktop Left Sidebar */}
         {leftPanelVisible && (
           <LeftSidebar
@@ -4985,6 +5445,12 @@ export default function App() {
             onAddShape={handleAddShape}
             onAddResizeFrame={handleAddResizeFrame}
             onAddVectorIcon={handleAddVectorIcon}
+            favoriteIconIds={favoriteIconIds}
+            recentIconIds={recentIconIds}
+            onToggleFavoriteIcon={handleToggleFavoriteIcon}
+            hasSelectedIcon={selectedLayers.length === 1 && selectedLayers[0].type === 'icon'}
+            swapIconMode={swapIconMode}
+            onSwapIconModeChange={setSwapIconMode}
             onAddPattern={handleAddPattern}
             onApplyPresetSize={handleApplyPresetSize}
             graphicPresets={graphicPresets}
@@ -5009,8 +5475,110 @@ export default function App() {
           </button>
         )}
 
-        {/* Center Column: Stage + Floating Pathfinder Toolbar + Multi-Slide Deck Bar */}
+        {/* Center Column: Quick-Access Stage Toolbar + Stage + Multi-Slide Deck Bar */}
         <div className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <div className="relative shrink-0 h-10 lg:h-9 px-2.5 lg:px-3 bg-[#0D100D] border-b border-[#1E251E] flex items-center justify-between gap-2 z-20">
+            <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSmartSnapEnabled((prev) => !prev)}
+                aria-pressed={smartSnapEnabled}
+                aria-label={
+                  smartSnapEnabled
+                    ? 'Disable smart snap guides and alignment feedback'
+                    : 'Enable smart snap guides and alignment feedback'
+                }
+                title={
+                  smartSnapEnabled
+                    ? 'Smart snap guides ON — click to disable (Ctrl+;, or hold Alt while dragging to bypass)'
+                    : 'Smart snap guides OFF — click to enable (Ctrl+;)'
+                }
+                className={`h-7 lg:h-6 px-2.5 rounded-md border inline-flex items-center gap-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap touch-manipulation active:scale-[0.97] ${
+                  smartSnapEnabled
+                    ? 'bg-[#84CC16]/18 border-[#A3E635]/55 text-[#A3E635] hover:bg-[#84CC16]/26'
+                    : 'bg-[#141914] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1] hover:border-[#354035]'
+                }`}
+              >
+                <Magnet className="w-3.5 h-3.5 shrink-0" />
+                <span>Smart Snap</span>
+                <span
+                  className={`text-[9.5px] font-mono uppercase tracking-wider px-1 py-px rounded-[3px] leading-none ${
+                    smartSnapEnabled
+                      ? 'bg-[#A3E635] text-[#080B06] font-bold'
+                      : 'bg-[#242C24] text-[#839180]'
+                  }`}
+                >
+                  {smartSnapEnabled ? 'On' : 'Off'}
+                </span>
+              </button>
+              {smartSnapEnabled && (
+                <span className="hidden lg:inline text-[10.5px] text-[#7B8878] truncate">
+                  Hold <kbd className="px-1 py-0.5 rounded bg-[#171C17] border border-[#263026] text-[9.5px] font-mono text-[#B7C3B4]">Alt</kbd> to bypass
+                </span>
+              )}
+              <span className="w-px h-4 bg-[#1F261F] shrink-0 mx-0.5" aria-hidden="true" />
+              <GlobalShadowAnglePicker
+                layers={layers}
+                open={globalShadowOpen}
+                onOpenChange={setGlobalShadowOpen}
+                fallbackAngle={globalShadowAngle}
+                onPreviewAngle={handlePreviewGlobalShadowAngle}
+                onCommitAngle={handleApplyGlobalShadowAngle}
+              />
+            </div>
+
+            {dragDistance && (
+              <div
+                aria-live="polite"
+                aria-label="Live drag distance measurements"
+                className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar-x font-mono text-[10px] tabular-nums pl-1"
+              >
+                {([
+                  { key: 'L', data: dragDistance.left, title: 'Left distance' },
+                  { key: 'R', data: dragDistance.right, title: 'Right distance' },
+                  { key: 'T', data: dragDistance.top, title: 'Top distance' },
+                  { key: 'B', data: dragDistance.bottom, title: 'Bottom distance' },
+                ] as const).map(({ key, data, title }) => {
+                  if (!data) return null;
+                  const isEqual = data.kind === 'equal';
+                  const isLayer = data.kind === 'layer';
+                  return (
+                    <span
+                      key={key}
+                      title={`${title} (${isEqual ? 'equal spacing' : isLayer ? 'to layer' : 'to canvas edge'})`}
+                      className={`inline-flex items-center gap-1 px-1.5 h-5 rounded border whitespace-nowrap ${
+                        isEqual
+                          ? 'bg-[#A3E635]/18 border-[#A3E635]/60 text-[#A3E635] font-semibold'
+                          : isLayer
+                            ? 'bg-[#84CC16]/12 border-[#84CC16]/40 text-[#D9F99D]'
+                            : 'bg-[#141914] border-[#242C24] text-[#98A695]'
+                      }`}
+                    >
+                      <span className="opacity-65">{key}</span>
+                      <span>{isEqual ? `=${data.distance}px` : `${data.distance}px`}</span>
+                    </span>
+                  );
+                })}
+                {dragDistance.snapLabel && (
+                  <span
+                    className={`hidden md:inline-flex items-center gap-1 px-1.5 h-5 rounded border whitespace-nowrap font-semibold ${
+                      dragDistance.bypassed
+                        ? 'bg-amber-400/12 border-amber-400/45 text-amber-300'
+                        : 'bg-[#84CC16]/18 border-[#A3E635]/55 text-[#A3E635]'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        dragDistance.bypassed ? 'bg-amber-300' : 'bg-[#A3E635]'
+                      }`}
+                    />
+                    {dragDistance.snapLabel}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="relative flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           {canRunPathfinder(selectedLayers) && !editingPathLayerId && (
             <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-24px)] pointer-events-auto">
               <PathfinderControls
@@ -5084,6 +5652,7 @@ export default function App() {
             onConvertShapeToPath={handleConvertShapeToPath}
             smartSnapEnabled={smartSnapEnabled}
             onToggleSmartSnap={() => setSmartSnapEnabled((prev) => !prev)}
+            onDragDistanceChange={setDragDistance}
             editingWarpLayerId={editingWarpLayerId}
             onEditWarpChange={setEditingWarpLayerId}
             editingFadeLayerId={editingFadeLayerId}
@@ -5139,6 +5708,7 @@ export default function App() {
             onSaveGraphicPreset={() => setSaveGraphicModalOpen(true)}
             onGroupSelected={handleGroupSelected}
           />
+          </div>
 
           <div className={mobileSheet ? 'hidden lg:block' : 'block'}>
             <SlideDeckBar
@@ -5180,6 +5750,7 @@ export default function App() {
             brandKit={brandKit}
             onUpdateCanvas={handleUpdateCanvas}
             onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
+            onApplyLayerToAllSlides={handleApplyLayerToAllSlides}
             onUpdateLayer={handleCommitLayerUpdate}
             onUpdateLayerLive={handleUpdateLayerLive}
             onAlignSelection={handleAlignSelection}
@@ -5219,6 +5790,8 @@ export default function App() {
             onOpenFilterGallery={setFilterGalleryLayerId}
             onOpenRemoveBg={setRemoveBgLayerId}
             onApplyGlobalShadowAngle={handleApplyGlobalShadowAngle}
+            onPreviewGlobalShadowAngle={handlePreviewGlobalShadowAngle}
+            onReplaceDocumentColor={handleReplaceDocumentColor}
             onBatchOpacity={handleBatchOpacity}
             onSaveCustomSwatch={handleSaveCustomSwatch}
             onGroupSelected={handleGroupSelected}
@@ -5297,18 +5870,74 @@ export default function App() {
             onHidePanel={() => setRightPanelVisible(false)}
           />
         )}
-        {/* MOBILE DOCKED SPLIT-PANEL (50% height, no backdrop so canvas stays visible above) */}
+        {/* MOBILE DRAGGABLE 3-DETENT BOTTOM SHEET (Mini 28% / Sedang 50% / Penuh 84%) */}
         {mobileSheet && (
-          <div className="lg:hidden h-[50%] min-h-[210px] shrink-0 border-t border-[#313B31] bg-[#131713] shadow-[0_-12px_32px_rgba(0,0,0,0.45)] flex flex-col overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setMobileSheet(null)}
-              className="w-full h-5 shrink-0 flex items-center justify-center bg-[#131713] hover:bg-[#1A1F1A] cursor-pointer"
-              aria-label="Close bottom panel"
-              title="Close panel"
-            >
-              <span className="w-9 h-1 rounded-full bg-[#3A463A]" />
-            </button>
+          <div
+            style={{
+              height: `${mobileSheetDragPct ?? SHEET_DETENT_PCT[mobileSheetDetent]}%`,
+            }}
+            className={`lg:hidden min-h-[168px] max-h-[88%] shrink-0 rounded-t-2xl border-t border-[#313B31] bg-[#131713] shadow-[0_-14px_36px_rgba(0,0,0,0.52)] flex flex-col overflow-hidden ${
+              mobileSheetDragPct === null
+                ? 'transition-[height] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
+                : ''
+            }`}
+          >
+            <div className="shrink-0 h-10 px-2.5 flex items-center justify-between gap-2 bg-[#131713] border-b border-[#1E251E]">
+              {/* Detent Quick Buttons */}
+              <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Tinggi panel">
+                {(
+                  [
+                    { id: 'mini', label: 'Mini', title: 'Ringkas (28%)' },
+                    { id: 'half', label: '½', title: 'Sedang (50%)' },
+                    { id: 'full', label: 'Full', title: 'Penuh (84%)' },
+                  ] as const
+                ).map((d) => {
+                  const active = mobileSheetDetent === d.id && mobileSheetDragPct === null;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => {
+                        setMobileSheetDragPct(null);
+                        setMobileSheetDetent(d.id);
+                      }}
+                      title={d.title}
+                      className={`h-6 px-2 rounded text-[10px] font-medium transition-colors cursor-pointer touch-manipulation ${
+                        active
+                          ? 'bg-[#84CC16]/20 text-[#A3E635]'
+                          : 'text-[#7D8C7B] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Draggable Grab Handle */}
+              <div
+                onPointerDown={handleSheetPointerDown}
+                onPointerMove={handleSheetPointerMove}
+                onPointerUp={handleSheetPointerUp}
+                onPointerCancel={handleSheetPointerUp}
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Geser untuk mengatur tinggi panel bawah"
+                className="flex-1 h-full flex items-center justify-center cursor-ns-resize touch-none select-none"
+              >
+                <span className="w-10 h-1.5 rounded-full bg-[#435143]" />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMobileSheet(null)}
+                className="min-w-[36px] min-h-[36px] rounded-lg flex items-center justify-center text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer touch-manipulation"
+                aria-label="Tutup panel bawah"
+                title="Tutup panel"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
             <div className="flex-1 min-h-0 overflow-hidden">
               {mobileSheet !== 'inspector' && (
@@ -5372,6 +6001,12 @@ export default function App() {
                   onAddShape={handleAddShape}
                   onAddResizeFrame={handleAddResizeFrame}
                   onAddVectorIcon={handleAddVectorIcon}
+                  favoriteIconIds={favoriteIconIds}
+                  recentIconIds={recentIconIds}
+                  onToggleFavoriteIcon={handleToggleFavoriteIcon}
+                  hasSelectedIcon={selectedLayers.length === 1 && selectedLayers[0].type === 'icon'}
+                  swapIconMode={swapIconMode}
+                  onSwapIconModeChange={setSwapIconMode}
                   onAddPattern={handleAddPattern}
                   onApplyPresetSize={handleApplyPresetSize}
                   graphicPresets={graphicPresets}
@@ -5396,6 +6031,7 @@ export default function App() {
                   brandKit={brandKit}
                   onUpdateCanvas={handleUpdateCanvas}
                   onApplyBackgroundToAllSlides={handleApplyBackgroundToAllSlides}
+                  onApplyLayerToAllSlides={handleApplyLayerToAllSlides}
                   onUpdateLayer={handleCommitLayerUpdate}
                   onUpdateLayerLive={handleUpdateLayerLive}
                   onAlignSelection={handleAlignSelection}
@@ -5435,6 +6071,8 @@ export default function App() {
                   onOpenFilterGallery={setFilterGalleryLayerId}
                   onOpenRemoveBg={setRemoveBgLayerId}
                   onApplyGlobalShadowAngle={handleApplyGlobalShadowAngle}
+                  onPreviewGlobalShadowAngle={handlePreviewGlobalShadowAngle}
+                  onReplaceDocumentColor={handleReplaceDocumentColor}
                   onBatchOpacity={handleBatchOpacity}
                   onSaveCustomSwatch={handleSaveCustomSwatch}
                   onGroupSelected={handleGroupSelected}
@@ -5519,74 +6157,153 @@ export default function App() {
         )}
       </div>
 
-      {/* MOBILE CONTEXTUAL QUICK BAR (only when panel closed) */}
-      {selectedLayerIds.length > 0 && !mobileSheet && (
-        <div className="lg:hidden fixed left-1/2 -translate-x-1/2 bottom-[176px] z-30 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#131713]/95 border border-[#313B31] shadow-2xl backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setMobileSheet('inspector')}
-            className="h-8 px-2.5 rounded-lg bg-[#84CC16]/20 text-[#A3E635] text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5" />
-            Properties
-          </button>
-          <button
-            type="button"
-            onClick={handleDuplicateSelected}
-            className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            title="Duplicate"
-          >
-            <Copy className="w-3.5 h-3.5" />
-          </button>
-          {selectedLayerIds.length === 1 && (
-            <button
-              type="button"
-              onClick={() => handleBringToFront(selectedLayerIds[0])}
-              className="h-8 px-2 rounded-lg text-[#CBD5C8] hover:bg-[#1A1F1A] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-              title="Bring to front"
-            >
-              <ArrowUpToLine className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleDeleteSelected}
-            className="h-8 px-2 rounded-lg text-[#FCA5A5] hover:bg-[#2A1619] text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-            title="Delete"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
+      {/* MOBILE CONTEXTUAL QUICK BAR (docked cleanly above bottom nav, never overlaps slides/zoom) */}
+      {selectedLayerIds.length > 0 && !mobileSheet && (() => {
+        const singleSel = selectedLayers.length === 1 ? selectedLayers[0] : null;
+        const canEditText = Boolean(singleSel && singleSel.type === 'text' && !singleSel.locked);
+        const allLocked = selectedLayers.length > 0 && selectedLayers.every((l) => l.locked);
+        return (
+          <div className="lg:hidden shrink-0 px-safe border-t border-[#242C24] bg-[#111511]/96 backdrop-blur-md z-40">
+            <div className="flex items-center gap-1 px-2 py-1.5 overflow-x-auto no-scrollbar-x">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetDetent('half');
+                  setInspectorTab('canvas');
+                  setMobileSheet('inspector');
+                }}
+                className="min-h-[42px] px-3 rounded-xl bg-[#84CC16]/20 border border-[#A3E635]/40 text-[#A3E635] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                Properties
+              </button>
+              {canEditText && singleSel && (
+                <button
+                  type="button"
+                  onClick={() => setEditTextRequestId(singleSel.id)}
+                  className="min-h-[42px] px-2.5 rounded-xl bg-[#1A1F1A] border border-[#242C24] text-[#E3E9E0] text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                  title="Edit teks"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#A3E635]" />
+                  Edit
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleDuplicateSelected}
+                className="min-w-[42px] min-h-[42px] px-2.5 rounded-xl bg-[#171C17] border border-[#242C24] text-[#CBD5C8] inline-flex items-center justify-center gap-1 text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                title="Duplikat layer"
+                aria-label="Duplikat layer"
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (singleSel) {
+                    handleToggleLock(singleSel.id);
+                  } else {
+                    const nextLocked = !allLocked;
+                    handleCommitBatchUpdates(
+                      selectedLayerIds.map((id) => ({ id, patch: { locked: nextLocked } }))
+                    );
+                  }
+                }}
+                className={`min-w-[42px] min-h-[42px] px-2.5 rounded-xl border inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation ${
+                  allLocked
+                    ? 'bg-amber-400/15 border-amber-400/45 text-amber-300'
+                    : 'bg-[#171C17] border-[#242C24] text-[#CBD5C8]'
+                }`}
+                title={allLocked ? 'Buka kunci layer' : 'Kunci layer'}
+                aria-label={allLocked ? 'Buka kunci layer' : 'Kunci layer'}
+              >
+                {allLocked ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+              </button>
+              {singleSel && (
+                <button
+                  type="button"
+                  onClick={() => handleBringToFront(singleSel.id)}
+                  className="min-w-[42px] min-h-[42px] px-2.5 rounded-xl bg-[#171C17] border border-[#242C24] text-[#CBD5C8] inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                  title="Bawa ke depan"
+                  aria-label="Bawa ke depan"
+                >
+                  <ArrowUpToLine className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const hMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-h');
+                  const vMap = computeAlignmentPatches(layersRef.current, selectedLayerIds, canvas, 'center-v');
+                  const merged = new Map<string, Partial<CanvasLayer>>();
+                  hMap.forEach((p, id) => merged.set(id, { ...p }));
+                  vMap.forEach((p, id) => merged.set(id, { ...(merged.get(id) ?? {}), ...p }));
+                  if (merged.size > 0) {
+                    const updates: Array<{ id: string; patch: Partial<CanvasLayer> }> = [];
+                    merged.forEach((patch, id) => updates.push({ id, patch }));
+                    handleCommitBatchUpdates(updates);
+                    showToast('Layer dipusatkan ke tengah kanvas');
+                  }
+                }}
+                className="min-w-[42px] min-h-[42px] px-2.5 rounded-xl bg-[#171C17] border border-[#242C24] text-[#CBD5C8] inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                title="Posisikan tengah kanvas"
+                aria-label="Posisikan tengah kanvas"
+              >
+                <AlignCenterHorizontal className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                className="min-w-[42px] min-h-[42px] px-2.5 rounded-xl bg-[#241417] border border-[#442228] text-[#FCA5A5] inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                title="Hapus layer"
+                aria-label="Hapus layer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLayerIds([])}
+                className="ml-auto min-w-[42px] min-h-[42px] px-2.5 rounded-xl bg-[#171C17] border border-[#242C24] text-[#98A695] inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.97] touch-manipulation"
+                title="Selesai / lepas pilihan"
+                aria-label="Lepas pilihan layer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
-      {/* MOBILE BOTTOM NAVIGATION RAIL */}
-      <nav className="lg:hidden h-[60px] shrink-0 border-t border-[#242C24] bg-[#101310] flex items-center overflow-x-auto no-scrollbar-x px-1.5 gap-1 z-50">
-        {MOBILE_NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active =
-            item.id === 'layers'
-              ? mobileSheet === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0
-              : item.id === 'inspector'
-                ? mobileSheet === 'inspector' && !(inspectorTab === 'layers' && selectedLayerIds.length === 0)
-                : mobileSheet === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleMobileNavTap(item.id)}
-              className={`flex-1 shrink-0 min-w-[54px] h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer touch-manipulation ${
-                active
-                  ? 'bg-[#84CC16]/15 text-[#A3E635]'
-                  : 'text-[#98A695] hover:text-[#F3F6F1]'
-              }`}
-            >
-              <Icon className="w-[18px] h-[18px] shrink-0" />
-              <span className="text-[10px] font-medium whitespace-nowrap truncate max-w-full px-0.5">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
+      {/* MOBILE BOTTOM NAVIGATION RAIL (Icon + concise label, generous 48px targets, safe area bottom) */}
+      <nav className="lg:hidden shrink-0 border-t border-[#242C24] bg-[#101310] pb-safe px-safe z-50">
+        <div className="min-h-[64px] flex items-center overflow-x-auto no-scrollbar-x px-2 py-1.5 gap-1.5">
+          {MOBILE_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active =
+              item.id === 'layers'
+                ? mobileSheet === 'inspector' && inspectorTab === 'layers' && selectedLayerIds.length === 0
+                : item.id === 'inspector'
+                  ? mobileSheet === 'inspector' && !(inspectorTab === 'layers' && selectedLayerIds.length === 0)
+                  : mobileSheet === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleMobileNavTap(item.id)}
+                className={`flex-1 shrink-0 min-w-[62px] min-h-[48px] px-1.5 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer touch-manipulation active:scale-[0.96] ${
+                  active
+                    ? 'bg-[#84CC16]/16 text-[#A3E635]'
+                    : 'text-[#98A695] hover:text-[#F3F6F1]'
+                }`}
+              >
+                <Icon className="w-[19px] h-[19px] shrink-0" />
+                <span className="text-[10px] font-medium leading-none whitespace-nowrap truncate max-w-full">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* EXPORT MODAL */}
@@ -5790,7 +6507,8 @@ export default function App() {
             { id: 'undo', label: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', disabled: undoStack.length === 0, onRun: handleUndo },
             { id: 'redo', label: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', disabled: redoStack.length === 0, onRun: handleRedo },
             { id: 'toggle-grid', label: 'Toggle Grid Overlay', group: 'View', onRun: () => setShowGrid((prev) => !prev) },
-            { id: 'toggle-smart-snap', label: 'Toggle Smart Alignment Guides', group: 'View', onRun: () => setSmartSnapEnabled((prev) => !prev) },
+            { id: 'toggle-smart-snap', label: 'Toggle Smart Alignment Guides', group: 'View', shortcut: 'Ctrl+;', onRun: () => setSmartSnapEnabled((prev) => { const next = !prev; showToast(next ? 'Smart snap guides ON' : 'Smart snap guides OFF'); return next; }) },
+            { id: 'open-global-light', label: 'Global Shadow Angle Picker', group: 'Layout', onRun: () => setGlobalShadowOpen(true) },
             { id: 'toggle-safe', label: 'Toggle Safe Zones', group: 'View', onRun: () => setShowSafeZones((prev) => !prev) },
             { id: 'invert-selection', label: 'Invert Selection', group: 'Select', shortcut: 'Ctrl+Shift+I', onRun: () => { const next = getInvertSelectionIds(layersRef.current, selectedLayerIds); handleSelectLayers(next); showToast(`Inverted selection (${next.length} layers)`); } },
             { id: 'select-same-type', label: 'Select Same Layer Type', group: 'Select', disabled: selectedLayers.length === 0, onRun: () => { const ref = selectedLayers[0]; if (!ref) return; const next = getSameTypeIds(layersRef.current, ref); handleSelectLayers(next); showToast(`Selected ${next.length} ${ref.type} layers`); } },
@@ -5813,6 +6531,7 @@ export default function App() {
             { id: 'fit-zoom', label: 'Fit Canvas to Screen', group: 'View', onRun: handleFitZoom },
             { id: 'slide-grid', label: 'Open Slide Grid Preview', group: 'Slides', onRun: () => setCarouselGridOpen(true) },
             { id: 'add-slide', label: 'Add New Slide', group: 'Slides', onRun: handleAddSlide },
+            { id: 'sync-layer-slides', label: 'Copy Selected Layer to All Slides', group: 'Slides', disabled: slides.length < 2 || selectedLayers.length !== 1, onRun: () => { if (selectedLayers[0]) handleApplyLayerToAllSlides(selectedLayers[0].id); } },
             { id: 'open-fonts', label: 'Open Font Pairings', group: 'View', onRun: () => { setActiveTab('fonts'); setLeftPanelVisible(true); setDesktopDrawerOpen(true); if (window.innerWidth < 1024) setMobileSheet('fonts'); } },
             { id: 'create-pairing', label: 'Create Font Pairing', group: 'Create', onRun: handleOpenCreateBlankFontPairing },
             { id: 'save-pairing-selection', label: 'Save Selection as Font Pairing', group: 'Create', disabled: selectedLayers.length !== 2 || selectedTextCount !== 2, onRun: handleOpenSaveFontPairingFromSelection },

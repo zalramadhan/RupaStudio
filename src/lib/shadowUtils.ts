@@ -161,6 +161,56 @@ export function buildGlobalLightUpdates(
   return updates;
 }
 
+export interface GlobalShadowSummary {
+  angle: number;
+  count: number;
+  synced: boolean;
+}
+
+/** Smallest angular difference in degrees [0..180] accounting for 360° wrap-around. */
+export function circularAngleDiff(a: number, b: number): number {
+  const diff = Math.abs(normalizeShadowAngle(a) - normalizeShadowAngle(b)) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+/**
+ * Inspects unlocked layers with directional drop shadows (distance > 0) and reports
+ * their count, representative angle (circular mean when mixed), and whether all match within 2°.
+ */
+export function getGlobalShadowSummary(
+  layers: CanvasLayer[],
+  fallbackAngle = 90
+): GlobalShadowSummary {
+  const angles: number[] = [];
+  for (const layer of layers) {
+    if (!layer.shadowEnabled || layer.locked) continue;
+    const { angle, distance } = offsetToPolar(layer.shadowOffsetX ?? 0, layer.shadowOffsetY ?? 8);
+    if (distance === 0) continue;
+    angles.push(angle);
+  }
+  if (angles.length === 0) {
+    return { angle: normalizeShadowAngle(fallbackAngle), count: 0, synced: true };
+  }
+  if (angles.length === 1) {
+    return { angle: angles[0], count: 1, synced: true };
+  }
+  let sumSin = 0;
+  let sumCos = 0;
+  for (const a of angles) {
+    const rad = (a * Math.PI) / 180;
+    sumSin += Math.sin(rad);
+    sumCos += Math.cos(rad);
+  }
+  const ref = angles[0];
+  const synced = angles.every((a) => circularAngleDiff(a, ref) <= 2);
+  const meanAngle = synced
+    ? ref
+    : Math.hypot(sumCos, sumSin) < 1e-4
+      ? ref
+      : normalizeShadowAngle((Math.atan2(sumSin, sumCos) * 180) / Math.PI);
+  return { angle: meanAngle, count: angles.length, synced };
+}
+
 /**
  * Build an SVG <filter> element matching Canvas2D/Konva shadow rendering.
  * Uses <feDropShadow> when spread is 0, and <feMorphology operator="dilate|erode"> when spread != 0.

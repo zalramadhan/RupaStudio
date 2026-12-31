@@ -30,6 +30,8 @@ import {
   Globe,
   Wand2,
   Layers,
+  Repeat2,
+  Clock,
 } from 'lucide-react';
 import type {
   CanvasConfig,
@@ -53,6 +55,7 @@ import {
   VECTOR_ICON_MAP,
   VECTOR_ICON_THEMES,
   resolveIconPathColor,
+  type VectorIconCategory,
   type VectorIconThemeId,
 } from '../lib/vectorIcons';
 import {
@@ -139,6 +142,12 @@ interface LeftSidebarProps {
   onAddShape: (type: 'rect' | 'circle' | 'line' | 'scrim' | 'arrow' | 'star' | 'badge') => void;
   onAddResizeFrame?: (presetId: ResizeFramePresetId) => void;
   onAddVectorIcon?: (iconId: string) => void;
+  favoriteIconIds?: string[];
+  recentIconIds?: string[];
+  onToggleFavoriteIcon?: (iconId: string) => void;
+  hasSelectedIcon?: boolean;
+  swapIconMode?: boolean;
+  onSwapIconModeChange?: (val: boolean) => void;
   onAddPattern?: (motifId: PatternMotifId) => void;
   onApplyPresetSize: (presetId: string, width: number, height: number) => void;
   graphicPresets?: GraphicPreset[];
@@ -234,6 +243,12 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onAddShape,
   onAddResizeFrame,
   onAddVectorIcon,
+  favoriteIconIds = [],
+  recentIconIds = [],
+  onToggleFavoriteIcon,
+  hasSelectedIcon = false,
+  swapIconMode = false,
+  onSwapIconModeChange,
   onAddPattern,
   onApplyPresetSize,
   graphicPresets = [],
@@ -251,6 +266,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [selectedIconTheme, setSelectedIconTheme] = useState<
     VectorIconThemeId | 'resize-frames' | 'patterns' | null
   >(null);
+  const [selectedIconSubCategory, setSelectedIconSubCategory] = useState<
+    'All' | VectorIconCategory
+  >('All');
+  const [elementSearch, setElementSearch] = useState('');
   const [elementsSubTab, setElementsSubTab] = useState<'assets' | 'graphics' | 'textures'>('assets');
   const [graphicCat, setGraphicCat] = useState<'All' | GraphicPresetCategory>('All');
   const [replaceMode, setReplaceMode] = useState(false);
@@ -1804,16 +1823,316 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       </svg>
                     );
 
-                    // Top-level: 6 icon theme cards + Resize Frames card
-                    if (!selectedIconTheme) {
+                    // Unified search across all 414+ icons, 16 patterns, and 6 resize frames
+                    const qEl = elementSearch.trim().toLowerCase();
+                    const searchBar = (
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#637061] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={elementSearch}
+                          onChange={(e) => setElementSearch(e.target.value)}
+                          placeholder="Search icons, flowers, banners, patterns..."
+                          aria-label="Search elements, icons, flowers, banners, and patterns"
+                          className="w-full h-8 pl-8 pr-7 rounded-lg bg-[#090B09] border border-[#242C24] focus:border-[#84CC16] focus:outline-none text-xs text-[#F3F6F1] placeholder:text-[#637061]"
+                        />
+                        {elementSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setElementSearch('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#637061] hover:text-[#F3F6F1] cursor-pointer"
+                            aria-label="Clear elements search"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+
+                    if (qEl) {
+                      const matchedPatterns = onAddPattern
+                        ? PATTERN_MOTIFS.filter(
+                            (m) =>
+                              m.label.toLowerCase().includes(qEl) ||
+                              m.group.toLowerCase().includes(qEl) ||
+                              'pattern'.includes(qEl) ||
+                              m.id.toLowerCase().includes(qEl)
+                          )
+                        : [];
+                      const matchedFrames = onAddResizeFrame
+                        ? RESIZE_FRAME_PRESETS.filter(
+                            (f) =>
+                              f.label.toLowerCase().includes(qEl) ||
+                              f.id.toLowerCase().includes(qEl) ||
+                              'frame'.includes(qEl) ||
+                              'resize'.includes(qEl)
+                          )
+                        : [];
+                      const matchedIcons = onAddVectorIcon
+                        ? VECTOR_ICONS.filter(
+                            (ic) =>
+                              ic.label.toLowerCase().includes(qEl) ||
+                              ic.category.toLowerCase().includes(qEl) ||
+                              ic.id.toLowerCase().includes(qEl)
+                          )
+                        : [];
+                      const totalHits =
+                        matchedPatterns.length + matchedFrames.length + matchedIcons.length;
+                      const visibleIcons = matchedIcons.slice(0, 60);
+
                       return (
                         <>
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5">
                               <Sparkles className="w-3.5 h-3.5 text-[#A3E635]" />
                               Vector Icons & Stickers
                             </h3>
+                            <span className="text-[10px] font-mono tabular-nums text-[#7D8C7B]">
+                              {totalHits} found
+                            </span>
                           </div>
+                          {searchBar}
+                          {totalHits === 0 ? (
+                            <div className="rounded-lg bg-[#101310] border border-[#242C24] p-4 text-center space-y-1.5">
+                              <p className="text-[11px] text-[#98A695]">
+                                No matches for &ldquo;{elementSearch}&rdquo;
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setElementSearch('')}
+                                className="text-[11px] font-medium text-[#A3E635] hover:underline cursor-pointer"
+                              >
+                                Clear search
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {matchedPatterns.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[10px] text-[#7D8C7B]">
+                                    Patterns · {matchedPatterns.length}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {matchedPatterns.map((motif) => (
+                                      <button
+                                        key={motif.id}
+                                        type="button"
+                                        onClick={() => onAddPattern?.(motif.id)}
+                                        className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 p-1.5 flex items-center gap-2 text-left transition-colors cursor-pointer"
+                                      >
+                                        <div className="w-10 h-8 rounded overflow-hidden border border-[#242C24] shrink-0">
+                                          <img
+                                            src={buildPatternPreviewDataUrl(motif.id, '#E8EDE6', '#101310')}
+                                            alt={motif.label}
+                                            className="w-full h-full object-cover"
+                                            draggable={false}
+                                          />
+                                        </div>
+                                        <span className="text-[10.5px] font-medium text-[#E3E9E0] truncate">
+                                          {motif.label}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {matchedFrames.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="text-[10px] text-[#7D8C7B]">
+                                    Resize Frames · {matchedFrames.length}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {matchedFrames.map((preset) => (
+                                      <button
+                                        key={preset.id}
+                                        type="button"
+                                        onClick={() => onAddResizeFrame?.(preset.id)}
+                                        className="rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 p-2 flex flex-col gap-1 text-left transition-colors cursor-pointer"
+                                      >
+                                        <div
+                                          className="h-9 w-full rounded flex items-center justify-center border border-black/10"
+                                          style={{ backgroundColor: preset.previewSurface }}
+                                        >
+                                          {renderResizeFrameSvg(preset, true)}
+                                        </div>
+                                        <span className="text-[10px] font-medium text-[#E3E9E0] truncate">
+                                          {preset.label}
+                                        </span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {visibleIcons.length > 0 && (
+                                <div className="space-y-1.5">
+                                  <div className="flex items-center justify-between text-[10px] text-[#7D8C7B]">
+                                    <span>Vectors · {matchedIcons.length}</span>
+                                    {matchedIcons.length > visibleIcons.length && (
+                                      <span>Showing first {visibleIcons.length}</span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-4 gap-1.5">
+                                    {visibleIcons.map((icon) => {
+                                      const isFav = favoriteIconIds.includes(icon.id);
+                                      return (
+                                        <div key={icon.id} className="group relative">
+                                          <button
+                                            type="button"
+                                            onClick={() => onAddVectorIcon?.(icon.id)}
+                                            title={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label} (${icon.category})`}
+                                            aria-label={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                            className={`w-full aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border ${
+                                              swapIconMode && hasSelectedIcon
+                                                ? 'border-[#84CC16]/40 hover:border-[#A3E635]'
+                                                : 'border-[#242C24] hover:border-[#84CC16]/60'
+                                            } flex items-center justify-center p-1.5 transition-colors cursor-pointer`}
+                                          >
+                                            {renderMiniSvg(icon, 'w-full h-full')}
+                                          </button>
+                                          {onToggleFavoriteIcon && (
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                onToggleFavoriteIcon(icon.id);
+                                              }}
+                                              aria-label={isFav ? `Unstar ${icon.label}` : `Star ${icon.label}`}
+                                              title={isFav ? 'Remove from favorites' : 'Save to favorites'}
+                                              className={`absolute top-0.5 right-0.5 w-4 h-4 rounded flex items-center justify-center transition-opacity cursor-pointer ${
+                                                isFav
+                                                  ? 'opacity-100 bg-[#090B09]/80 text-[#FACC15]'
+                                                  : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-75 bg-[#090B09]/75 text-[#8E9B8B] hover:text-[#FACC15]'
+                                              }`}
+                                            >
+                                              <Star className={`w-2.5 h-2.5 ${isFav ? 'fill-current' : ''}`} />
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    }
+
+                    const swapToggleBtn =
+                      hasSelectedIcon && onSwapIconModeChange ? (
+                        <button
+                          type="button"
+                          onClick={() => onSwapIconModeChange(!swapIconMode)}
+                          aria-pressed={swapIconMode}
+                          title="Toggle Swap mode — click any icon to replace the selected icon keeping its position, rotation, color, and effects"
+                          className={`h-6 px-2 rounded-md border inline-flex items-center gap-1 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer touch-manipulation ${
+                            swapIconMode
+                              ? 'bg-[#84CC16]/20 border-[#A3E635]/60 text-[#A3E635]'
+                              : 'bg-[#141914] border-[#242C24] text-[#98A695] hover:text-[#F3F6F1] hover:border-[#354035]'
+                          }`}
+                        >
+                          <Repeat2 className="w-3 h-3 shrink-0" />
+                          <span>{swapIconMode ? 'Swap On' : 'Swap'}</span>
+                        </button>
+                      ) : null;
+
+                    const recentIcons = recentIconIds
+                      .map((id) => VECTOR_ICON_MAP[id])
+                      .filter((item): item is (typeof VECTOR_ICONS)[number] => Boolean(item));
+                    const favoriteIcons = favoriteIconIds
+                      .map((id) => VECTOR_ICON_MAP[id])
+                      .filter((item): item is (typeof VECTOR_ICONS)[number] => Boolean(item));
+
+                    // Top-level: 10 icon theme cards + Resize Frames + Patterns (balanced 6x2)
+                    if (!selectedIconTheme) {
+                      return (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-xs font-medium text-[#CBD5C8] inline-flex items-center gap-1.5 truncate">
+                              <Sparkles className="w-3.5 h-3.5 text-[#A3E635] shrink-0" />
+                              <span className="truncate">Vector Icons & Stickers</span>
+                            </h3>
+                            {swapToggleBtn}
+                          </div>
+                          {swapIconMode && hasSelectedIcon && (
+                            <p className="text-[10px] text-[#A3E635]/90 leading-tight -mt-1">
+                              Click any icon to replace the selected icon in place.
+                            </p>
+                          )}
+                          {searchBar}
+
+                          {recentIcons.length > 0 && onAddVectorIcon && (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[10px] text-[#7D8C7B]">
+                                <Clock className="w-3 h-3" />
+                                <span>Recent · {recentIcons.length}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar-x pb-0.5">
+                                {recentIcons.map((icon) => (
+                                  <button
+                                    key={icon.id}
+                                    type="button"
+                                    onClick={() => onAddVectorIcon(icon.id)}
+                                    title={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                    aria-label={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                    className={`w-10 h-10 shrink-0 rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border ${
+                                      swapIconMode && hasSelectedIcon
+                                        ? 'border-[#84CC16]/40 hover:border-[#A3E635]'
+                                        : 'border-[#242C24] hover:border-[#84CC16]/60'
+                                    } flex items-center justify-center p-1.5 transition-colors cursor-pointer touch-manipulation`}
+                                  >
+                                    {renderMiniSvg(icon, 'w-full h-full')}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {favoriteIcons.length > 0 && onAddVectorIcon && (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[10px] text-[#7D8C7B]">
+                                <Star className="w-3 h-3 text-[#FACC15] fill-[#FACC15]" />
+                                <span>Favorites · {favoriteIcons.length}</span>
+                              </div>
+                              <div className="grid grid-cols-4 gap-1.5">
+                                {favoriteIcons.map((icon) => (
+                                  <div key={icon.id} className="group relative">
+                                    <button
+                                      type="button"
+                                      onClick={() => onAddVectorIcon(icon.id)}
+                                      title={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                      aria-label={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                      className={`w-full aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border ${
+                                        swapIconMode && hasSelectedIcon
+                                          ? 'border-[#84CC16]/40 hover:border-[#A3E635]'
+                                          : 'border-[#242C24] hover:border-[#84CC16]/60'
+                                      } flex flex-col items-center justify-center gap-1 p-1 transition-colors cursor-pointer`}
+                                    >
+                                      {renderMiniSvg(icon, 'w-7 h-7')}
+                                      <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
+                                        {icon.label}
+                                      </span>
+                                    </button>
+                                    {onToggleFavoriteIcon && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onToggleFavoriteIcon(icon.id);
+                                        }}
+                                        aria-label={`Unstar ${icon.label}`}
+                                        title="Remove from favorites"
+                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded flex items-center justify-center bg-[#090B09]/80 text-[#FACC15] hover:text-[#FDE68A] cursor-pointer"
+                                      >
+                                        <Star className="w-2.5 h-2.5 fill-current" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
                           <div className="grid grid-cols-2 gap-2">
                             {onAddVectorIcon &&
@@ -1826,7 +2145,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                                   <button
                                     key={theme.id}
                                     type="button"
-                                    onClick={() => setSelectedIconTheme(theme.id)}
+                                    onClick={() => {
+                                      setSelectedIconTheme(theme.id);
+                                      setSelectedIconSubCategory('All');
+                                    }}
                                     className="group rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] p-2.5 flex flex-col gap-2 text-left transition-colors duration-150 cursor-pointer"
                                   >
                                     <div className="w-full rounded-md bg-[#101310] grid grid-cols-2 gap-1.5 place-items-center p-2 aspect-[4/3]">
@@ -2020,46 +2342,126 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     const themeIcons = VECTOR_ICONS.filter((icon) =>
                       activeTheme.categories.includes(icon.category)
                     );
+                    const showSubTabs =
+                      (activeTheme.id === 'botanical-silhouettes' ||
+                        activeTheme.id === 'micrographics') &&
+                      activeTheme.categories.length > 1;
+                    const activeSubCat =
+                      showSubTabs &&
+                      (selectedIconSubCategory === 'All' ||
+                        activeTheme.categories.includes(selectedIconSubCategory))
+                        ? selectedIconSubCategory
+                        : 'All';
+                    const visibleIcons =
+                      activeSubCat === 'All'
+                        ? themeIcons
+                        : themeIcons.filter((icon) => icon.category === activeSubCat);
 
                     return (
                       <>
                         <div className="flex items-center justify-between gap-2 pb-1">
                           <button
                             type="button"
-                            onClick={() => setSelectedIconTheme(null)}
+                            onClick={() => {
+                              setSelectedIconTheme(null);
+                              setSelectedIconSubCategory('All');
+                            }}
                             className="inline-flex items-center gap-1.5 px-2.5 py-2 -ml-1.5 rounded-md text-xs font-medium text-[#A3E635] hover:bg-[#84CC16]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer min-h-[36px]"
                           >
                             <ArrowLeft className="w-3.5 h-3.5" />
                             <span>Categories</span>
                           </button>
-                          <h3 className="text-xs font-medium text-[#F3F6F1] truncate text-right">
-                            {activeTheme.label}
-                          </h3>
+                          <div className="flex items-center justify-end gap-1.5 min-w-0">
+                            {swapToggleBtn}
+                            <h3 className="text-xs font-medium text-[#F3F6F1] truncate text-right">
+                              {activeTheme.label}
+                            </h3>
+                          </div>
                         </div>
 
-                        <p className="text-[10px] text-[#7D8C7B] leading-tight -mt-1.5">
-                          {activeTheme.subtitle}
+                        {swapIconMode && hasSelectedIcon && (
+                          <p className="text-[10px] text-[#A3E635]/90 leading-tight -mt-1.5">
+                            Swap active — tap any icon to replace selection in place.
+                          </p>
+                        )}
+
+                        <p className="text-[10px] text-[#7D8C7B] leading-tight -mt-1.5 tabular-nums">
+                          {activeTheme.subtitle} · {visibleIcons.length}
                         </p>
 
+                        {showSubTabs && (
+                          <div
+                            role="tablist"
+                            aria-label={`${activeTheme.label} categories`}
+                            className="flex items-center gap-1 p-1 rounded-lg bg-[#0D100D] border border-[#1E251E] overflow-x-auto no-scrollbar-x"
+                          >
+                            {(['All', ...activeTheme.categories] as const).map((cat) => {
+                              const active = activeSubCat === cat;
+                              return (
+                                <button
+                                  key={cat}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={active}
+                                  onClick={() => setSelectedIconSubCategory(cat)}
+                                  className={`flex-1 min-w-fit min-h-[30px] lg:min-h-[26px] px-2 rounded-md text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer touch-manipulation ${
+                                    active
+                                      ? 'bg-[#84CC16]/20 text-[#A3E635] border border-[#A3E635]/40'
+                                      : 'text-[#8E9B8B] hover:text-[#F3F6F1] hover:bg-[#181D18] border border-transparent'
+                                  }`}
+                                >
+                                  {cat}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-4 gap-1.5">
-                          {themeIcons.map((icon) => (
-                            <button
-                              key={icon.id}
-                              type="button"
-                              onClick={() => onAddVectorIcon(icon.id)}
-                              title={`Add ${icon.label}`}
-                              aria-label={`Add icon ${icon.label}`}
-                              className="group aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border border-[#242C24] hover:border-[#84CC16]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] flex flex-col items-center justify-center gap-1 p-1 transition-colors duration-150 cursor-pointer"
-                            >
-                              {renderMiniSvg(
-                                icon,
-                                'w-7 h-7 transition-transform duration-150 group-hover:scale-110'
-                              )}
-                              <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
-                                {icon.label}
-                              </span>
-                            </button>
-                          ))}
+                          {visibleIcons.map((icon) => {
+                            const isFav = favoriteIconIds.includes(icon.id);
+                            return (
+                              <div key={icon.id} className="group relative">
+                                <button
+                                  type="button"
+                                  onClick={() => onAddVectorIcon(icon.id)}
+                                  title={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} ${icon.label}`}
+                                  aria-label={`${swapIconMode && hasSelectedIcon ? 'Swap to' : 'Add'} icon ${icon.label}`}
+                                  className={`w-full aspect-square rounded-lg bg-[#1A1F1A] hover:bg-[#222922] border ${
+                                    swapIconMode && hasSelectedIcon
+                                      ? 'border-[#84CC16]/40 hover:border-[#A3E635]'
+                                      : 'border-[#242C24] hover:border-[#84CC16]/60'
+                                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#84CC16] flex flex-col items-center justify-center gap-1 p-1 transition-colors duration-150 cursor-pointer`}
+                                >
+                                  {renderMiniSvg(
+                                    icon,
+                                    'w-7 h-7 transition-transform duration-150 group-hover:scale-110'
+                                  )}
+                                  <span className="text-[9px] text-[#7D8C7B] group-hover:text-[#E3E9E0] truncate w-full text-center leading-none">
+                                    {icon.label}
+                                  </span>
+                                </button>
+                                {onToggleFavoriteIcon && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onToggleFavoriteIcon(icon.id);
+                                    }}
+                                    aria-label={isFav ? `Unstar ${icon.label}` : `Star ${icon.label}`}
+                                    title={isFav ? 'Remove from favorites' : 'Save to favorites'}
+                                    className={`absolute top-0.5 right-0.5 w-4 h-4 rounded flex items-center justify-center transition-opacity cursor-pointer ${
+                                      isFav
+                                        ? 'opacity-100 bg-[#090B09]/80 text-[#FACC15]'
+                                        : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-75 bg-[#090B09]/75 text-[#8E9B8B] hover:text-[#FACC15]'
+                                    }`}
+                                  >
+                                    <Star className={`w-2.5 h-2.5 ${isFav ? 'fill-current' : ''}`} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </>
                     );

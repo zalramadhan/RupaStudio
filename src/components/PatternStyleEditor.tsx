@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Grid3X3,
+  Layers,
   Link2,
   Maximize,
   RotateCcw,
@@ -32,10 +33,13 @@ interface PatternStyleEditorProps {
   canvasWidth: number;
   canvasHeight: number;
   allLayers: CanvasLayer[];
+  brandColors?: string[];
+  slideCount?: number;
   onChangeLive: (patch: Partial<ImageLayer>) => void;
   onCommit: (patch: Partial<ImageLayer>) => void;
   onSetAsBackground?: () => void;
   onFillCanvas: () => void;
+  onApplyToAllSlides?: () => void;
   onCreateClippingMask?: (imageId: string, maskId: string) => void;
   onReleaseClippingMask?: (imageId: string) => void;
   onFitToMask?: (imageId: string) => void;
@@ -57,10 +61,13 @@ export const PatternStyleEditor: React.FC<PatternStyleEditorProps> = ({
   canvasWidth,
   canvasHeight,
   allLayers,
+  brandColors = [],
+  slideCount = 1,
   onChangeLive,
   onCommit,
   onSetAsBackground,
   onFillCanvas,
+  onApplyToAllSlides,
   onCreateClippingMask,
   onReleaseClippingMask,
   onFitToMask,
@@ -172,26 +179,39 @@ export const PatternStyleEditor: React.FC<PatternStyleEditorProps> = ({
         </button>
       </div>
 
-      {/* Quick Actions: Fill Canvas & Set as Background */}
-      <div className="grid grid-cols-3 gap-1.5">
-        <button
-          type="button"
-          onClick={onFillCanvas}
-          className="col-span-1 h-7 rounded-md bg-[#131713] hover:bg-[#1E251E] border border-[#242C24] text-[10px] font-medium text-[#F3F6F1] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
-          title="Fill entire canvas seamlessly"
-        >
-          <Maximize className="w-3 h-3" />
-          Full
-        </button>
-        {onSetAsBackground && (
+      {/* Quick Actions: Fill Canvas, Set as Background & All Slides */}
+      <div className="space-y-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           <button
             type="button"
-            onClick={onSetAsBackground}
-            className="col-span-2 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10.5px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            title="Move pattern to bottom as canvas background"
+            onClick={onFillCanvas}
+            className="col-span-1 h-7 rounded-md bg-[#131713] hover:bg-[#1E251E] border border-[#242C24] text-[10px] font-medium text-[#F3F6F1] inline-flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            title="Fill entire canvas seamlessly"
           >
-            <Wallpaper className="w-3 h-3" />
-            Set as Background
+            <Maximize className="w-3 h-3" />
+            Full
+          </button>
+          {onSetAsBackground && (
+            <button
+              type="button"
+              onClick={onSetAsBackground}
+              className="col-span-2 h-7 rounded-md bg-[#84CC16]/15 hover:bg-[#84CC16]/25 border border-[#84CC16]/45 text-[10.5px] font-medium text-[#A3E635] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              title="Move pattern to bottom as canvas background"
+            >
+              <Wallpaper className="w-3 h-3" />
+              Set as Background
+            </button>
+          )}
+        </div>
+        {slideCount > 1 && onApplyToAllSlides && (
+          <button
+            type="button"
+            onClick={onApplyToAllSlides}
+            className="w-full h-7 rounded-md bg-[#131713] hover:bg-[#1E251E] border border-[#242C24] hover:border-[#84CC16]/50 text-[10.5px] font-medium text-[#CBD5C8] hover:text-[#F3F6F1] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            title="Copy this pattern across every slide in the carousel"
+          >
+            <Layers className="w-3 h-3 text-[#A3E635]" />
+            Apply Pattern to All {slideCount} Slides
           </button>
         )}
       </div>
@@ -321,6 +341,43 @@ export const PatternStyleEditor: React.FC<PatternStyleEditorProps> = ({
             )}
           </button>
         </div>
+
+        {/* Brand Kit Swatches */}
+        {brandColors.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+              <span>Brand Kit</span>
+              <span className="text-[#CBD5C8]">{activeTarget === 'fg' ? 'Motif' : 'Back'}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {brandColors.map((swatch) => {
+                const targetColor = activeTarget === 'fg' ? cfg.fgColor : cfg.bgColor;
+                const selected = targetColor.toUpperCase() === swatch.toUpperCase();
+                return (
+                  <button
+                    key={`pbk-${swatch}`}
+                    type="button"
+                    title={`Set ${activeTarget === 'fg' ? 'Motif' : 'Back'} to brand color ${swatch}`}
+                    onClick={() =>
+                      applyConfig(
+                        activeTarget === 'fg'
+                          ? { ...cfg, fgColor: swatch }
+                          : { ...cfg, bgColor: swatch },
+                        true,
+                      )
+                    }
+                    className={`h-5 w-6 rounded border transition-transform cursor-pointer hover:scale-105 ${
+                      selected
+                        ? 'border-[#A3E635] ring-1 ring-[#A3E635]/60'
+                        : 'border-[#2E382E] hover:border-[#637061]'
+                    }`}
+                    style={{ backgroundColor: swatch }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Quick Palette */}
         <div className="grid grid-cols-6 gap-1.5">

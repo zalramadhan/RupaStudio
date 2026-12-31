@@ -20,6 +20,7 @@ import { isOpacityFadeActive, normalizeOpacityFade } from './photoGradients';
 import { buildResizeFrameSvgMarkup, isResizeFrameActive } from './resizeFrame';
 import { buildSvgDropShadowFilterDef } from './shadowUtils';
 import { resolveIconPathColor, VECTOR_ICON_MAP } from './vectorIcons';
+import { buildPatternSvgDef } from './patterns';
 import type { PhotoOpacityFadeConfig } from '../types/editor';
 
 // ---------------------------------------------------------------------------
@@ -918,6 +919,45 @@ export function exportCanvasToSvg(
 
     if (layer.type === 'image') {
       const img = layer as ImageLayer;
+      if (img.patternConfig) {
+        const pid = `pat-${maskIdx++}`;
+        const { defMarkup, bgColor } = buildPatternSvgDef(img.patternConfig, pid);
+        defs.push(defMarkup);
+        const w = img.width;
+        const h = img.height;
+        let frameClipAttr = '';
+        if (img.frameShape && img.frameShape !== 'none') {
+          const cid = `pat-clip-${maskIdx++}`;
+          let shapeEl = '';
+          if (img.frameShape === 'circle') {
+            shapeEl = `<ellipse cx="${(w / 2).toFixed(2)}" cy="${(h / 2).toFixed(2)}" rx="${(w / 2).toFixed(2)}" ry="${(h / 2).toFixed(2)}" />`;
+          } else if (img.frameShape === 'pill') {
+            const r = Math.min(w, h) / 2;
+            shapeEl = `<rect width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${r.toFixed(2)}" ry="${r.toFixed(2)}" />`;
+          } else if (img.frameShape === 'rounded') {
+            const r = Math.min(w / 2, h / 2, Math.max(0, img.cornerRadius || 24));
+            shapeEl = `<rect width="${w.toFixed(2)}" height="${h.toFixed(2)}" rx="${r.toFixed(2)}" ry="${r.toFixed(2)}" />`;
+          } else if (img.frameShape === 'diamond') {
+            shapeEl = `<polygon points="${(w / 2).toFixed(2)},0 ${w.toFixed(2)},${(h / 2).toFixed(2)} ${(w / 2).toFixed(2)},${h.toFixed(2)} 0,${(h / 2).toFixed(2)}" />`;
+          } else if (img.frameShape === 'hexagon') {
+            shapeEl = `<polygon points="${(w * 0.25).toFixed(2)},0 ${(w * 0.75).toFixed(2)},0 ${w.toFixed(2)},${(h / 2).toFixed(2)} ${(w * 0.75).toFixed(2)},${h.toFixed(2)} ${(w * 0.25).toFixed(2)},${h.toFixed(2)} 0,${(h / 2).toFixed(2)}" />`;
+          } else if (img.frameShape === 'arch') {
+            const r = Math.min(w / 2, h);
+            shapeEl = `<path d="M0 ${h.toFixed(2)} V${r.toFixed(2)} A${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${w.toFixed(2)} ${r.toFixed(2)} V${h.toFixed(2)} Z" />`;
+          }
+          if (shapeEl) {
+            defs.push(`<clipPath id="${cid}">${shapeEl}</clipPath>`);
+            frameClipAttr = ` clip-path="url(#${cid})"`;
+          }
+        }
+        const bgRect = bgColor
+          ? `<rect width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="${bgColor}" />`
+          : '';
+        body.push(
+          `<g ${transform}${opAttr}${maskAttr}${filterAttr}${frameClipAttr}>${bgRect}<rect width="${w.toFixed(2)}" height="${h.toFixed(2)}" fill="url(#${pid})" /></g>`
+        );
+        continue;
+      }
       if (img.src) {
         body.push(
           `<image ${transform}${opAttr}${maskAttr}${filterAttr} width="${img.width.toFixed(2)}" height="${img.height.toFixed(2)}" href="${escapeXml(img.src)}" preserveAspectRatio="xMidYMid slice" />`

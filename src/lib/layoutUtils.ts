@@ -483,7 +483,9 @@ export interface SnapGuideLine {
   start: number;
   end: number;
   kind: 'canvas' | 'layer' | 'thirds' | 'grid';
-  label?: 'Center' | 'Edge';
+  label?: 'Center' | 'Edge' | 'Margin' | 'Thirds' | 'Grid' | 'Equal';
+  /** Cross-axis coordinates where participating layer edges/centers touch this guide. */
+  anchors?: number[];
 }
 
 export interface GapIndicator {
@@ -511,6 +513,190 @@ export interface RectBox {
   height: number;
 }
 
+export interface SmartSnapResult {
+  x: number;
+  y: number;
+  guides: SnapGuideLine[];
+  gaps: GapIndicator[];
+  /** Visual bounding boxes of sibling layers currently aligned with an active snap guide. */
+  alignedBoxes: RectBox[];
+}
+
+/**
+ * Skips invisible layers, overlay textures, unclipped full-canvas seamless patterns,
+ * and unclipped full-canvas background images so they never pollute snap lines or
+ * hide real canvas margin distance badges.
+ */
+export function isSnapIgnoredLayer(
+  layer: CanvasLayer,
+  canvasW: number,
+  canvasH: number
+): boolean {
+  if (!layer.visible || isTextureLayer(layer)) return true;
+  if (layer.type === 'image' && !layer.clipMaskId) {
+    const coversCanvas =
+      layer.x <= 4 &&
+      layer.y <= 4 &&
+      layer.x + layer.width >= canvasW - 4 &&
+      layer.y + layer.height >= canvasH - 4;
+    if (coversCanvas) return true;
+  }
+  return false;
+}
+
+/**
+ * Computes the accurate axis-aligned bounding box (AABB) of a layer in canvas space,
+ * matching Konva's rotation pivot convention (center for circle/ellipse, top-left for others).
+ */
+export function getLayerSnapBox(
+  layer: CanvasLayer,
+  overrideX?: number,
+  overrideY?: number
+): RectBox {
+  const x = overrideX ?? layer.x;
+  const y = overrideY ?? layer.y;
+  const w = Math.max(0, layer.width);
+  const h = Math.max(0, layer.height);
+  const rot = layer.rotation || 0;
+
+  if (Math.abs(rot % 360) < 0.01) {
+    return { x, y, width: w, height: h };
+  }
+
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  if (layer.type === 'circle') {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const rx = w / 2;
+    const ry = h / 2;
+    const halfW = Math.hypot(rx * cos, ry * sin);
+    const halfH = Math.hypot(rx * sin, ry * cos);
+    return { x: cx - halfW, y: cy - halfH, width: halfW * 2, height: halfH * 2 };
+  }
+
+  // Konva rotates rect/text/image/path/icon layers around their top-left (x, y) origin.
+  const corners = [
+    { px: 0, py: 0 },
+    { px: w, py: 0 },
+    { px: w, py: h },
+    { px: 0, py: h },
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of corners) {
+    const rx = x + c.px * cos - c.py * sin;
+    const ry = y + c.px * sin + c.py * cos;
+    if (rx < minX) minX = rx;
+    if (ry < minY) minY = ry;
+    if (rx > maxX) maxX = rx;
+    if (ry > maxY) maxY = ry;
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * Formats a compact, human-readable alignment snap badge summary for the live drag HUD.
+ */
+export function getSnapFeedbackLabel(
+  guides: SnapGuideLine[],
+  gaps: GapIndicator[],
+  bypassed = false
+): string | null {
+  if (bypassed) return 'Alt · Free';
+  const tokens: string[] = [];
+  for (const g of guides) {
+    if (g.label && !tokens.includes(g.label)) {
+      tokens.push(g.label);
+    }
+  }
+  const eqGap = gaps.find((g) => g.kind === 'equal');
+  if (eqGap) {
+    const eqToken = `Equal ${eqGap.distance}px`;
+    if (!tokens.includes(eqToken)) tokens.push(eqToken);
+  }
+  if (tokens.length === 0) return null;
+  return tokens.slice(0, 2).join(' · ');
+}
+
+export interface DragDistanceSide {
+  distance: number;
+  kind: GapIndicator['kind'];
+}
+
+export interface DragDistanceTelemetry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  left: DragDistanceSide | null;
+  right: DragDistanceSide | null;
+  top: DragDistanceSide | null;
+  bottom: DragDistanceSide | null;
+  snapLabel: string | null;
+  bypassed: boolean;
+}
+
+/**
+ * Classifies live gap measurements into left/right/top/bottom pixel readouts relative
+ * to the dragged box for compact display above the canvas stage.
+ */
+export function buildDragDistanceTelemetry(
+  box: RectBox,
+  gaps: GapIndicator[],
+  guides: SnapGuideLine[],
+  bypassed = false
+): DragDistanceTelemetry {
+  let left: DragDistanceSide | null = null;
+  let right: DragDistanceSide | null = null;
+  let top: DragDistanceSide | null = null;
+  let bottom: DragDistanceSide | null = null;
+
+  for (const g of gaps) {
+    if (g.orientation === 'h') {
+      if (g.edge === 'left' || g.to <= box.x + 1.5) {
+        if (!left || g.distance < left.distance) left = { distance: g.distance, kind: g.kind };
+      } else if (g.edge === 'right' || g.from >= box.x + box.width - 1.5) {
+        if (!right || g.distance < right.distance) right = { distance: g.distance, kind: g.kind };
+      }
+    } else {
+      if (g.edge === 'top' || g.to <= box.y + 1.5) {
+        if (!top || g.distance < top.distance) top = { distance: g.distance, kind: g.kind };
+      } else if (g.edge === 'bottom' || g.from >= box.y + box.height - 1.5) {
+        if (!bottom || g.distance < bottom.distance) bottom = { distance: g.distance, kind: g.kind };
+      }
+    }
+  }
+
+  return {
+    x: Math.round(box.x),
+    y: Math.round(box.y),
+    width: Math.round(box.width),
+    height: Math.round(box.height),
+    left,
+    right,
+    top,
+    bottom,
+    snapLabel: getSnapFeedbackLabel(guides, gaps, bypassed),
+    bypassed,
+  };
+}
+
+function dedupeNumbers(values: number[], tol = 1): number[] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const v of sorted) {
+    if (out.length === 0 || Math.abs(v - out[out.length - 1]) > tol) {
+      out.push(v);
+    }
+  }
+  return out;
+}
+
 /**
  * Computes live distance indicators (in px) from a moving box to the nearest
  * overlapping layer on each cardinal side, falling back to the canvas boundary
@@ -536,11 +722,12 @@ export function computeLiveDistanceBadges(
   let nearestBottom: GapIndicator | null = null;
 
   for (const o of others) {
-    if (!o.visible || isTextureLayer(o)) continue;
-    const oL = o.x;
-    const oR = o.x + o.width;
-    const oT = o.y;
-    const oB = o.y + o.height;
+    if (isSnapIgnoredLayer(o, canvasW, canvasH)) continue;
+    const ob = getLayerSnapBox(o);
+    const oL = ob.x;
+    const oR = ob.x + ob.width;
+    const oT = ob.y;
+    const oB = ob.y + ob.height;
 
     const vOverlap = bT < oB && bB > oT;
     if (vOverlap) {
@@ -667,7 +854,7 @@ export function computeSmartSnap(
   canvasH: number,
   threshold: number,
   options: SmartSnapOptions = {}
-): { x: number; y: number; guides: SnapGuideLine[]; gaps: GapIndicator[] } {
+): SmartSnapResult {
   const marginX = Math.round(canvasW * 0.06);
   const marginY = Math.round(canvasH * 0.06);
 
@@ -676,47 +863,50 @@ export function computeSmartSnap(
     kind: SnapGuideLine['kind'];
     start: number;
     end: number;
-    label?: 'Center' | 'Edge';
+    label?: SnapGuideLine['label'];
   };
 
   const vTargets: TargetEntry[] = [
     { value: 0, kind: 'canvas', start: 0, end: canvasH, label: 'Edge' },
-    { value: marginX, kind: 'canvas', start: 0, end: canvasH },
+    { value: marginX, kind: 'canvas', start: 0, end: canvasH, label: 'Margin' },
     { value: canvasW / 2, kind: 'canvas', start: 0, end: canvasH, label: 'Center' },
-    { value: canvasW - marginX, kind: 'canvas', start: 0, end: canvasH },
+    { value: canvasW - marginX, kind: 'canvas', start: 0, end: canvasH, label: 'Margin' },
     { value: canvasW, kind: 'canvas', start: 0, end: canvasH, label: 'Edge' },
   ];
 
   const hTargets: TargetEntry[] = [
     { value: 0, kind: 'canvas', start: 0, end: canvasW, label: 'Edge' },
-    { value: marginY, kind: 'canvas', start: 0, end: canvasW },
+    { value: marginY, kind: 'canvas', start: 0, end: canvasW, label: 'Margin' },
     { value: canvasH / 2, kind: 'canvas', start: 0, end: canvasW, label: 'Center' },
-    { value: canvasH - marginY, kind: 'canvas', start: 0, end: canvasW },
+    { value: canvasH - marginY, kind: 'canvas', start: 0, end: canvasW, label: 'Margin' },
     { value: canvasH, kind: 'canvas', start: 0, end: canvasW, label: 'Edge' },
   ];
 
   if (options.showThirds) {
     vTargets.push(
-      { value: Math.round(canvasW / 3), kind: 'thirds', start: 0, end: canvasH },
-      { value: Math.round((canvasW * 2) / 3), kind: 'thirds', start: 0, end: canvasH }
+      { value: Math.round(canvasW / 3), kind: 'thirds', start: 0, end: canvasH, label: 'Thirds' },
+      { value: Math.round((canvasW * 2) / 3), kind: 'thirds', start: 0, end: canvasH, label: 'Thirds' }
     );
     hTargets.push(
-      { value: Math.round(canvasH / 3), kind: 'thirds', start: 0, end: canvasW },
-      { value: Math.round((canvasH * 2) / 3), kind: 'thirds', start: 0, end: canvasW }
+      { value: Math.round(canvasH / 3), kind: 'thirds', start: 0, end: canvasW, label: 'Thirds' },
+      { value: Math.round((canvasH * 2) / 3), kind: 'thirds', start: 0, end: canvasW, label: 'Thirds' }
     );
   }
 
+  const otherEntries: Array<{ layer: CanvasLayer; box: RectBox }> = [];
   for (const o of others) {
-    if (!o.visible || isTextureLayer(o)) continue;
+    if (isSnapIgnoredLayer(o, canvasW, canvasH)) continue;
+    const box = getLayerSnapBox(o);
+    otherEntries.push({ layer: o, box });
     vTargets.push(
-      { value: o.x, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Edge' },
-      { value: o.x + o.width / 2, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Center' },
-      { value: o.x + o.width, kind: 'layer', start: o.y, end: o.y + o.height, label: 'Edge' }
+      { value: box.x, kind: 'layer', start: box.y, end: box.y + box.height, label: 'Edge' },
+      { value: box.x + box.width / 2, kind: 'layer', start: box.y, end: box.y + box.height, label: 'Center' },
+      { value: box.x + box.width, kind: 'layer', start: box.y, end: box.y + box.height, label: 'Edge' }
     );
     hTargets.push(
-      { value: o.y, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Edge' },
-      { value: o.y + o.height / 2, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Center' },
-      { value: o.y + o.height, kind: 'layer', start: o.x, end: o.x + o.width, label: 'Edge' }
+      { value: box.y, kind: 'layer', start: box.x, end: box.x + box.width, label: 'Edge' },
+      { value: box.y + box.height / 2, kind: 'layer', start: box.x, end: box.x + box.width, label: 'Center' },
+      { value: box.y + box.height, kind: 'layer', start: box.x, end: box.x + box.width, label: 'Edge' }
     );
   }
 
@@ -742,7 +932,12 @@ export function computeSmartSnap(
           start: t.kind === 'layer' ? Math.min(t.start, movingBox.y) : 0,
           end: t.kind === 'layer' ? Math.max(t.end, movingBox.y + movingBox.height) : canvasH,
           kind: t.kind,
-          label: my.isCenter || t.label === 'Center' ? 'Center' : t.label,
+          label:
+            t.kind === 'canvas' || t.kind === 'thirds'
+              ? t.label
+              : my.isCenter || t.label === 'Center'
+                ? 'Center'
+                : t.label,
         };
       }
     }
@@ -770,32 +965,42 @@ export function computeSmartSnap(
           start: t.kind === 'layer' ? Math.min(t.start, movingBox.x) : 0,
           end: t.kind === 'layer' ? Math.max(t.end, movingBox.x + movingBox.width) : canvasW,
           kind: t.kind,
-          label: my.isCenter || t.label === 'Center' ? 'Center' : t.label,
+          label:
+            t.kind === 'canvas' || t.kind === 'thirds'
+              ? t.label
+              : my.isCenter || t.label === 'Center'
+                ? 'Center'
+                : t.label,
         };
       }
     }
   }
 
-  // Equal-spacing snap between nearest opposing overlapping neighbors (before grid fallback)
+  // Equal-spacing snap: (1) centered between two opposing overlapping neighbors, and
+  // (2) matching the existing gap between an adjacent overlapping pair (3rd-item distribution).
+  const pairEqualGaps: GapIndicator[] = [];
   let eqLeft: number | null = null;
   let eqRight: number | null = null;
   let eqTop: number | null = null;
   let eqBottom: number | null = null;
+  const hOverlapBoxes: RectBox[] = [];
+  const vOverlapBoxes: RectBox[] = [];
 
-  for (const o of others) {
-    if (!o.visible || isTextureLayer(o)) continue;
-    if (movingBox.y < o.y + o.height && movingBox.y + movingBox.height > o.y) {
-      if (o.x + o.width <= movingBox.x) {
-        if (eqLeft === null || o.x + o.width > eqLeft) eqLeft = o.x + o.width;
-      } else if (o.x >= movingBox.x + movingBox.width) {
-        if (eqRight === null || o.x < eqRight) eqRight = o.x;
+  for (const { box: ob } of otherEntries) {
+    if (movingBox.y < ob.y + ob.height && movingBox.y + movingBox.height > ob.y) {
+      hOverlapBoxes.push(ob);
+      if (ob.x + ob.width <= movingBox.x) {
+        if (eqLeft === null || ob.x + ob.width > eqLeft) eqLeft = ob.x + ob.width;
+      } else if (ob.x >= movingBox.x + movingBox.width) {
+        if (eqRight === null || ob.x < eqRight) eqRight = ob.x;
       }
     }
-    if (movingBox.x < o.x + o.width && movingBox.x + movingBox.width > o.x) {
-      if (o.y + o.height <= movingBox.y) {
-        if (eqTop === null || o.y + o.height > eqTop) eqTop = o.y + o.height;
-      } else if (o.y >= movingBox.y + movingBox.height) {
-        if (eqBottom === null || o.y < eqBottom) eqBottom = o.y;
+    if (movingBox.x < ob.x + ob.width && movingBox.x + movingBox.width > ob.x) {
+      vOverlapBoxes.push(ob);
+      if (ob.y + ob.height <= movingBox.y) {
+        if (eqTop === null || ob.y + ob.height > eqTop) eqTop = ob.y + ob.height;
+      } else if (ob.y >= movingBox.y + movingBox.height) {
+        if (eqBottom === null || ob.y < eqBottom) eqBottom = ob.y;
       }
     }
   }
@@ -810,6 +1015,87 @@ export function computeSmartSnap(
     }
   }
 
+  // Adjacent horizontal pair spacing match (A -> B -> moving or moving -> A -> B)
+  let bestPairHGaps: GapIndicator[] | null = null;
+  if (hOverlapBoxes.length >= 2) {
+    const sorted = [...hOverlapBoxes].sort((a, b) => a.x - b.x);
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      const aRight = a.x + a.width;
+      const gapAB = b.x - aRight;
+      if (gapAB < 4) continue;
+      const roundedGap = Math.round(gapAB);
+
+      // Candidate 1: place moving box to the RIGHT of B
+      const candRightX = b.x + b.width + gapAB;
+      const dRight = Math.abs(movingBox.x - candRightX);
+      if (dRight <= threshold && dRight < bestDx) {
+        bestDx = dRight;
+        snappedX = Math.round(candRightX);
+        snapV = null;
+        const crossAB =
+          (Math.max(a.y, b.y) + Math.min(a.y + a.height, b.y + b.height)) / 2;
+        const crossBM =
+          (Math.max(b.y, movingBox.y) +
+            Math.min(b.y + b.height, movingBox.y + movingBox.height)) /
+          2;
+        bestPairHGaps = [
+          {
+            orientation: 'h',
+            from: aRight,
+            to: b.x,
+            cross: crossAB,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+          {
+            orientation: 'h',
+            from: b.x + b.width,
+            to: snappedX,
+            cross: crossBM,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+        ];
+      }
+
+      // Candidate 2: place moving box to the LEFT of A
+      const candLeftX = a.x - gapAB - movingBox.width;
+      const dLeft = Math.abs(movingBox.x - candLeftX);
+      if (dLeft <= threshold && dLeft < bestDx) {
+        bestDx = dLeft;
+        snappedX = Math.round(candLeftX);
+        snapV = null;
+        const crossAB =
+          (Math.max(a.y, b.y) + Math.min(a.y + a.height, b.y + b.height)) / 2;
+        const crossMA =
+          (Math.max(movingBox.y, a.y) +
+            Math.min(movingBox.y + movingBox.height, a.y + a.height)) /
+          2;
+        bestPairHGaps = [
+          {
+            orientation: 'h',
+            from: snappedX + movingBox.width,
+            to: a.x,
+            cross: crossMA,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+          {
+            orientation: 'h',
+            from: aRight,
+            to: b.x,
+            cross: crossAB,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+        ];
+      }
+    }
+  }
+  if (bestPairHGaps) pairEqualGaps.push(...bestPairHGaps);
+
   if (eqTop !== null && eqBottom !== null) {
     const midY = (eqTop + eqBottom - movingBox.height) / 2;
     const dMidY = Math.abs(movingBox.y - midY);
@@ -819,6 +1105,87 @@ export function computeSmartSnap(
       bestDy = dMidY;
     }
   }
+
+  // Adjacent vertical pair spacing match (A -> B -> moving or moving -> A -> B)
+  let bestPairVGaps: GapIndicator[] | null = null;
+  if (vOverlapBoxes.length >= 2) {
+    const sorted = [...vOverlapBoxes].sort((a, b) => a.y - b.y);
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const a = sorted[i];
+      const b = sorted[i + 1];
+      const aBottom = a.y + a.height;
+      const gapAB = b.y - aBottom;
+      if (gapAB < 4) continue;
+      const roundedGap = Math.round(gapAB);
+
+      // Candidate 1: place moving box BELOW B
+      const candBottomY = b.y + b.height + gapAB;
+      const dBottom = Math.abs(movingBox.y - candBottomY);
+      if (dBottom <= threshold && dBottom < bestDy) {
+        bestDy = dBottom;
+        snappedY = Math.round(candBottomY);
+        snapH = null;
+        const crossAB =
+          (Math.max(a.x, b.x) + Math.min(a.x + a.width, b.x + b.width)) / 2;
+        const crossBM =
+          (Math.max(b.x, movingBox.x) +
+            Math.min(b.x + b.width, movingBox.x + movingBox.width)) /
+          2;
+        bestPairVGaps = [
+          {
+            orientation: 'v',
+            from: aBottom,
+            to: b.y,
+            cross: crossAB,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+          {
+            orientation: 'v',
+            from: b.y + b.height,
+            to: snappedY,
+            cross: crossBM,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+        ];
+      }
+
+      // Candidate 2: place moving box ABOVE A
+      const candTopY = a.y - gapAB - movingBox.height;
+      const dTop = Math.abs(movingBox.y - candTopY);
+      if (dTop <= threshold && dTop < bestDy) {
+        bestDy = dTop;
+        snappedY = Math.round(candTopY);
+        snapH = null;
+        const crossAB =
+          (Math.max(a.x, b.x) + Math.min(a.x + a.width, b.x + b.width)) / 2;
+        const crossMA =
+          (Math.max(movingBox.x, a.x) +
+            Math.min(movingBox.x + movingBox.width, a.x + a.width)) /
+          2;
+        bestPairVGaps = [
+          {
+            orientation: 'v',
+            from: snappedY + movingBox.height,
+            to: a.y,
+            cross: crossMA,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+          {
+            orientation: 'v',
+            from: aBottom,
+            to: b.y,
+            cross: crossAB,
+            distance: roundedGap,
+            kind: 'equal',
+          },
+        ];
+      }
+    }
+  }
+  if (bestPairVGaps) pairEqualGaps.push(...bestPairVGaps);
 
   // Grid snapping fallback when no stronger edge/layer/equal guide snapped
   const gridStep = Math.max(8, options.gridSize || 40);
@@ -833,6 +1200,7 @@ export function computeSmartSnap(
           start: 0,
           end: canvasH,
           kind: 'grid',
+          label: 'Grid',
         };
       }
     }
@@ -846,14 +1214,11 @@ export function computeSmartSnap(
           start: 0,
           end: canvasW,
           kind: 'grid',
+          label: 'Grid',
         };
       }
     }
   }
-
-  const guides: SnapGuideLine[] = [];
-  if (snapV) guides.push(snapV);
-  if (snapH) guides.push(snapH);
 
   const finalBox: RectBox = {
     x: snappedX,
@@ -862,7 +1227,95 @@ export function computeSmartSnap(
     height: movingBox.height,
   };
 
-  const gaps = computeLiveDistanceBadges(finalBox, others, canvasW, canvasH);
+  // Multi-layer guide aggregation: span the guide across EVERY sibling layer matching
+  // the snapped coordinate and record anchor dots + target outlines for visual feedback.
+  const alignedSet = new Set<string>();
+  const alignedBoxes: RectBox[] = [];
+  const registerAligned = (id: string, box: RectBox) => {
+    if (alignedSet.has(id)) return;
+    alignedSet.add(id);
+    alignedBoxes.push(box);
+  };
 
-  return { x: snappedX, y: snappedY, guides, gaps };
+  if (snapV && (snapV.kind === 'layer' || snapV.kind === 'canvas')) {
+    const pos = snapV.position;
+    let spanStart = snapV.kind === 'layer' ? finalBox.y : 0;
+    let spanEnd = snapV.kind === 'layer' ? finalBox.y + finalBox.height : canvasH;
+    const anchors: number[] = [];
+    if (snapV.kind === 'layer') {
+      anchors.push(finalBox.y, finalBox.y + finalBox.height);
+    }
+    for (const { layer, box: ob } of otherEntries) {
+      const matchesX =
+        Math.abs(ob.x - pos) <= 0.6 ||
+        Math.abs(ob.x + ob.width / 2 - pos) <= 0.6 ||
+        Math.abs(ob.x + ob.width - pos) <= 0.6;
+      if (matchesX) {
+        if (snapV.kind === 'layer') {
+          spanStart = Math.min(spanStart, ob.y);
+          spanEnd = Math.max(spanEnd, ob.y + ob.height);
+        }
+        anchors.push(ob.y, ob.y + ob.height);
+        registerAligned(layer.id, ob);
+      }
+    }
+    snapV.start = spanStart;
+    snapV.end = spanEnd;
+    if (anchors.length > 0) {
+      snapV.anchors = dedupeNumbers(anchors);
+    }
+  }
+
+  if (snapH && (snapH.kind === 'layer' || snapH.kind === 'canvas')) {
+    const pos = snapH.position;
+    let spanStart = snapH.kind === 'layer' ? finalBox.x : 0;
+    let spanEnd = snapH.kind === 'layer' ? finalBox.x + finalBox.width : canvasW;
+    const anchors: number[] = [];
+    if (snapH.kind === 'layer') {
+      anchors.push(finalBox.x, finalBox.x + finalBox.width);
+    }
+    for (const { layer, box: ob } of otherEntries) {
+      const matchesY =
+        Math.abs(ob.y - pos) <= 0.6 ||
+        Math.abs(ob.y + ob.height / 2 - pos) <= 0.6 ||
+        Math.abs(ob.y + ob.height - pos) <= 0.6;
+      if (matchesY) {
+        if (snapH.kind === 'layer') {
+          spanStart = Math.min(spanStart, ob.x);
+          spanEnd = Math.max(spanEnd, ob.x + ob.width);
+        }
+        anchors.push(ob.x, ob.x + ob.width);
+        registerAligned(layer.id, ob);
+      }
+    }
+    snapH.start = spanStart;
+    snapH.end = spanEnd;
+    if (anchors.length > 0) {
+      snapH.anchors = dedupeNumbers(anchors);
+    }
+  }
+
+  const guides: SnapGuideLine[] = [];
+  if (snapV) guides.push(snapV);
+  if (snapH) guides.push(snapH);
+
+  const liveGaps = computeLiveDistanceBadges(finalBox, others, canvasW, canvasH);
+  const gaps: GapIndicator[] = [...liveGaps];
+
+  // Merge adjacent pair equal-spacing badges without duplicating identical segments
+  for (const pg of pairEqualGaps) {
+    const dupIdx = gaps.findIndex(
+      (g) =>
+        g.orientation === pg.orientation &&
+        Math.abs(g.from - pg.from) <= 2 &&
+        Math.abs(g.to - pg.to) <= 2
+    );
+    if (dupIdx >= 0) {
+      gaps[dupIdx] = { ...gaps[dupIdx], kind: 'equal', distance: pg.distance };
+    } else {
+      gaps.push(pg);
+    }
+  }
+
+  return { x: snappedX, y: snappedY, guides, gaps, alignedBoxes };
 }

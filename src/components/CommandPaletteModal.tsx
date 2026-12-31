@@ -34,6 +34,8 @@ const SHORTCUT_ROWS: ShortcutRow[] = [
   { group: 'Selection & Layout', label: 'Eyedropper color picker', keys: 'I' },
   { group: 'Selection & Layout', label: 'Select all unlocked layers', keys: 'Ctrl + A' },
   { group: 'Selection & Layout', label: 'Group / Ungroup layers', keys: 'Ctrl + G / Ctrl + Shift + G' },
+  { group: 'Selection & Layout', label: 'Toggle smart snap guides', keys: 'Ctrl + ;' },
+  { group: 'Selection & Layout', label: 'Bypass snap while dragging', keys: 'Hold Alt' },
   { group: 'Selection & Layout', label: 'Nudge 1px / 10px', keys: 'Arrows / Shift + Arrows' },
   { group: 'Selection & Layout', label: 'Exit overlay or deselect', keys: 'Esc' },
 ];

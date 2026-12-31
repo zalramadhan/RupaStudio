@@ -1,10 +1,12 @@
 import type { CanvasLayer, TextTemplate } from '../types/editor';
 import { EXTRA_TEXT_TEMPLATES } from './extraTemplates';
 import { SHOWCASE_TEXT_TEMPLATES } from './showcaseTemplates';
+import { EDITORIAL_PACK_TEMPLATES } from './editorialPackTemplates';
 import { cloneGradientFill } from './gradientUtils';
 
 export const TEXT_TEMPLATES: TextTemplate[] = [
   ...SHOWCASE_TEXT_TEMPLATES,
+  ...EDITORIAL_PACK_TEMPLATES,
   // -------------------------------------------------------------------------
   // Editorial & Poster
   // -------------------------------------------------------------------------

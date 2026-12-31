@@ -347,6 +347,21 @@ function escapeAttr(val: string): string {
   return val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+export function buildPatternSvgDef(
+  config: PatternConfig,
+  patternId: string,
+): { defMarkup: string; bgColor: string | null } {
+  const def = PATTERN_MOTIF_MAP[config.motifId] ?? PATTERN_MOTIFS[0];
+  const scale = Math.max(0.25, Math.min(3.5, config.scale || 1));
+  const rotation = ((config.rotation % 360) + 360) % 360;
+  const fg = escapeAttr(config.fgColor || DEFAULT_FG);
+  const bg = config.bgColor && config.bgColor !== 'transparent' ? escapeAttr(config.bgColor) : null;
+  const thickness = Math.max(0.5, Math.min(10, config.thickness ?? def.defaultThickness));
+  const patternBody = def.renderTile(fg, thickness);
+  const defMarkup = `<pattern id="${patternId}" width="${def.tileW}" height="${def.tileH}" patternUnits="userSpaceOnUse" patternTransform="rotate(${rotation}) scale(${scale.toFixed(3)})">${patternBody}</pattern>`;
+  return { defMarkup, bgColor: bg };
+}
+
 /**
  * Generates a crisp, self-contained seamless SVG data URL for any canvas dimension.
  * Pattern rotation runs inside `patternTransform` so rotated motifs never expose empty corner gaps.
@@ -356,26 +371,15 @@ export function buildPatternSvgDataUrl(
   width: number,
   height: number,
 ): string {
-  const def = PATTERN_MOTIF_MAP[config.motifId] ?? PATTERN_MOTIFS[0];
   const w = Math.max(64, Math.round(width));
   const h = Math.max(64, Math.round(height));
-  const scale = Math.max(0.25, Math.min(3.5, config.scale || 1));
-  const rotation = ((config.rotation % 360) + 360) % 360;
-  const fg = escapeAttr(config.fgColor || DEFAULT_FG);
-  const bg = config.bgColor && config.bgColor !== 'transparent' ? escapeAttr(config.bgColor) : null;
-  const thickness = Math.max(0.5, Math.min(10, config.thickness ?? def.defaultThickness));
-
-  const bgRect = bg ? `<rect width="${w}" height="${h}" fill="${bg}" />` : '';
-  const patternBody = def.renderTile(fg, thickness);
   const pid = 'pat';
+  const { defMarkup, bgColor } = buildPatternSvgDef(config, pid);
+  const bgRect = bgColor ? `<rect width="${w}" height="${h}" fill="${bgColor}" />` : '';
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
-    `<defs>`,
-    `<pattern id="${pid}" width="${def.tileW}" height="${def.tileH}" patternUnits="userSpaceOnUse" patternTransform="rotate(${rotation}) scale(${scale.toFixed(3)})">`,
-    patternBody,
-    `</pattern>`,
-    `</defs>`,
+    `<defs>${defMarkup}</defs>`,
     bgRect,
     `<rect width="${w}" height="${h}" fill="url(#${pid})" />`,
     `</svg>`,

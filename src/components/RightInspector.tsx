@@ -176,6 +176,8 @@ import {
   polarToOffset,
 } from '../lib/shadowUtils';
 import { ShadowAngleDial } from './ShadowAngleDial';
+import { GlobalShadowAngleControls } from './GlobalShadowAnglePicker';
+import { DocumentColorsPanel } from './DocumentColorsPanel';
 
 interface RightInspectorProps {
   canvas: CanvasConfig;
@@ -187,6 +189,7 @@ interface RightInspectorProps {
   brandKit: BrandKit;
   onUpdateCanvas: (patch: Partial<CanvasConfig>) => void;
   onApplyBackgroundToAllSlides: () => void;
+  onApplyLayerToAllSlides?: (layerId: string) => void;
   onUpdateLayer: (id: string, patch: Partial<CanvasLayer>) => void;
   onUpdateLayerLive: (id: string, patch: Partial<CanvasLayer>) => void;
   onAlignSelection: (action: AlignAction) => void;
@@ -247,6 +250,8 @@ interface RightInspectorProps {
   onDuplicateLayerById?: (id: string) => void;
   onDeleteLayerById?: (id: string) => void;
   onApplyGlobalShadowAngle?: (angleDeg: number) => void;
+  onPreviewGlobalShadowAngle?: (angleDeg: number) => void;
+  onReplaceDocumentColor?: (fromHex: string, toHex: string, applyAllSlides: boolean) => void;
   onOpenLayers?: () => void;
   onHidePanel?: () => void;
   mobileMode?: boolean;
@@ -2136,6 +2141,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   brandKit,
   onUpdateCanvas,
   onApplyBackgroundToAllSlides,
+  onApplyLayerToAllSlides,
   onUpdateLayer,
   onUpdateLayerLive,
   onAlignSelection,
@@ -2196,6 +2202,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onDuplicateLayerById,
   onDeleteLayerById,
   onApplyGlobalShadowAngle,
+  onPreviewGlobalShadowAngle,
+  onReplaceDocumentColor,
   onOpenLayers,
   onHidePanel,
   mobileMode = false,
@@ -2410,6 +2418,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </button>
         )}
       </div>
+
+      {onReplaceDocumentColor && (
+        <DocumentColorsPanel
+          canvas={canvas}
+          layers={allLayers}
+          brandColors={brandKit.colors}
+          slideCount={slideCount}
+          onReplaceColor={onReplaceDocumentColor}
+        />
+      )}
+
+      {onApplyGlobalShadowAngle && (
+        <div className="pt-4 border-t border-[#242C24]">
+          <GlobalShadowAngleControls
+            layers={allLayers}
+            onPreviewAngle={onPreviewGlobalShadowAngle ?? onApplyGlobalShadowAngle}
+            onCommitAngle={onApplyGlobalShadowAngle}
+            compact
+          />
+        </div>
+      )}
 
       <div className="pt-4 border-t border-[#242C24] text-[11px] text-[#637061] leading-relaxed">
         Hold <span className="text-[#CBD5C8] font-mono">Shift</span> or drag over empty canvas space to select multiple layers.
@@ -3975,10 +4004,15 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             canvasWidth={canvas.width}
             canvasHeight={canvas.height}
             allLayers={allLayers}
+            brandColors={brandKit.colors}
+            slideCount={slideCount}
             onChangeLive={(patch) => onUpdateLayerLive(layer.id, patch)}
             onCommit={(patch) => onUpdateLayer(layer.id, patch)}
             onSetAsBackground={
               onSetImageAsBackground ? () => onSetImageAsBackground(layer.id) : undefined
+            }
+            onApplyToAllSlides={
+              onApplyLayerToAllSlides ? () => onApplyLayerToAllSlides(layer.id) : undefined
             }
             onFillCanvas={() => {
               const w = Math.max(64, Math.round(canvas.width));
@@ -5376,6 +5410,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           <IconColorSlotsEditor
             def={iconDef}
             iconColors={layer.iconColors}
+            brandColors={brandKit.colors}
             onChangeLive={(iconColors) => onUpdateLayerLive(layer.id, { iconColors })}
             onCommit={(iconColors) => onUpdateLayer(layer.id, { iconColors })}
           />
@@ -5964,6 +5999,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   <Unlock className="w-3.5 h-3.5" />
                 )}
               </button>
+              {slideCount > 1 && onApplyLayerToAllSlides && (
+                <button
+                  type="button"
+                  onClick={() => onApplyLayerToAllSlides(selectedLayer.id)}
+                  className="p-1.5 rounded-md text-[#98A695] hover:text-[#A3E635] hover:bg-[#1A1F1A] cursor-pointer"
+                  title="Copy layer to all slides"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onDuplicateSelected}

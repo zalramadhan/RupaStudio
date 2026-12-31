@@ -124,11 +124,17 @@ import {
 } from '../lib/blurEngine';
 import { resolveIconPathColor, VECTOR_ICON_MAP } from '../lib/vectorIcons';
 import {
+  buildDragDistanceTelemetry,
   buildScaledTextEffectsPatch,
   computeImageCropRect,
   computeLiveDistanceBadges,
   computeSmartSnap,
+  getLayerSnapBox,
+  getSnapFeedbackLabel,
+  isSnapIgnoredLayer,
+  type DragDistanceTelemetry,
   type GapIndicator,
+  type RectBox,
   type SnapGuideLine,
 } from '../lib/layoutUtils';
 import {
@@ -285,6 +291,7 @@ interface CanvasStageProps {
   onConvertShapeToPath?: (layerId: string) => void;
   smartSnapEnabled?: boolean;
   onToggleSmartSnap?: () => void;
+  onDragDistanceChange?: (info: DragDistanceTelemetry | null) => void;
   editingWarpLayerId?: string | null;
   onEditWarpChange?: (layerId: string | null) => void;
   editingFadeLayerId?: string | null;
@@ -3184,51 +3191,135 @@ const SafeZoneOverlay: React.FC<{ canvas: CanvasConfig }> = ({ canvas }) => {
 const SmartGuidesOverlay: React.FC<{
   guides: SnapGuideLine[];
   gaps: GapIndicator[];
+  alignedBoxes?: RectBox[];
+  snapBypassed?: boolean;
+  canvasW?: number;
+  canvasH?: number;
   dragReadout: { x: number; y: number; boxX: number; boxY: number; boxW: number; boxH: number } | null;
   zoom: number;
-}> = ({ guides, gaps, dragReadout, zoom }) => {
-  if (guides.length === 0 && gaps.length === 0 && !dragReadout) return null;
+}> = ({
+  guides,
+  gaps,
+  alignedBoxes = [],
+  snapBypassed = false,
+  canvasW,
+  canvasH,
+  dragReadout,
+  zoom,
+}) => {
+  if (
+    guides.length === 0 &&
+    gaps.length === 0 &&
+    alignedBoxes.length === 0 &&
+    !dragReadout
+  ) {
+    return null;
+  }
 
-  const getGuideColor = (kind: SnapGuideLine['kind']) => {
-    if (kind === 'layer') return '#A3E635';
-    if (kind === 'thirds') return '#22C55E';
-    if (kind === 'grid') return '#4ADE80';
+  const getGuideColor = (g: SnapGuideLine) => {
+    if (g.kind === 'layer') return '#A3E635';
+    if (g.kind === 'thirds') return '#22C55E';
+    if (g.kind === 'grid') return '#4ADE80';
+    if (g.label === 'Margin') return '#22C55E';
+    if (g.label === 'Center') return '#A3E635';
     return '#84CC16';
   };
 
+  const snapSummary = dragReadout
+    ? getSnapFeedbackLabel(guides, gaps, snapBypassed)
+    : null;
+  const hasSnapLock = guides.length > 0 || gaps.some((g) => g.kind === 'equal');
+
+  // Keep the live coordinate + snap status pill cleanly inside the canvas bounds
+  let readoutLeft = 0;
+  let readoutTop = 0;
+  if (dragReadout) {
+    const estW = snapSummary ? 168 : 104;
+    const estH = 24;
+    const preferredLeft = (dragReadout.boxX + dragReadout.boxW) * zoom + 10;
+    const preferredTop = (dragReadout.boxY + dragReadout.boxH) * zoom + 10;
+    const maxW = canvasW ? canvasW * zoom : Infinity;
+    const maxH = canvasH ? canvasH * zoom : Infinity;
+    readoutLeft =
+      preferredLeft + estW > maxW - 4
+        ? Math.max(4, dragReadout.boxX * zoom - estW - 10)
+        : Math.max(4, preferredLeft);
+    readoutTop =
+      preferredTop + estH > maxH - 4
+        ? Math.max(4, dragReadout.boxY * zoom - estH - 10)
+        : Math.max(4, preferredTop);
+    if (Number.isFinite(maxW)) {
+      readoutLeft = Math.min(readoutLeft, Math.max(4, maxW - estW - 4));
+    }
+    if (Number.isFinite(maxH)) {
+      readoutTop = Math.min(readoutTop, Math.max(4, maxH - estH - 4));
+    }
+  }
+
   return (
     <div className="pointer-events-none absolute inset-0 z-30">
+      {/* Subtle Target Outlines on Sibling Layers Matching the Active Snap Line */}
+      {alignedBoxes.map((b, idx) => (
+        <div
+          key={`align-box-${idx}`}
+          className="absolute rounded-[2px] border border-[#A3E635]/60 bg-[#A3E635]/[0.035] transition-opacity duration-75"
+          style={{
+            left: b.x * zoom,
+            top: b.y * zoom,
+            width: Math.max(1, b.width * zoom),
+            height: Math.max(1, b.height * zoom),
+            boxShadow: 'inset 0 0 0 1px rgba(163, 230, 53, 0.14)',
+          }}
+        />
+      ))}
+
       {/* Guide Segments */}
       {guides.map((g, idx) => {
-        const color = getGuideColor(g.kind);
+        const color = getGuideColor(g);
+        const isSolid = g.kind === 'layer';
+        const anchorPoints =
+          g.anchors && g.anchors.length > 0
+            ? g.anchors
+            : isSolid
+              ? [g.start, g.end]
+              : [];
+
         if (g.orientation === 'v') {
           const top = g.start * zoom;
           const height = Math.max(1, (g.end - g.start) * zoom);
+          const labelNearRight =
+            typeof canvasW === 'number' && g.position * zoom > canvasW * zoom - 62;
           return (
             <div key={`g-v-${idx}`} className="absolute" style={{ left: g.position * zoom, top, height }}>
               <div
                 className="w-px h-full"
                 style={{
-                  backgroundColor: g.kind === 'layer' ? color : undefined,
-                  borderLeft: g.kind === 'layer' ? undefined : `1px dashed ${color}`,
+                  backgroundColor: isSolid ? color : undefined,
+                  borderLeft: isSolid ? undefined : `1px dashed ${color}`,
+                  boxShadow: isSolid
+                    ? '0 0 6px rgba(163, 230, 53, 0.5)'
+                    : g.label === 'Center'
+                      ? '0 0 5px rgba(163, 230, 53, 0.35)'
+                      : undefined,
                 }}
               />
-              {g.kind === 'layer' && (
-                <>
-                  <span
-                    className="absolute -top-[3px] -left-[3px] w-[7px] h-[7px] rounded-full"
-                    style={{ backgroundColor: color }}
-                  />
-                  <span
-                    className="absolute -bottom-[3px] -left-[3px] w-[7px] h-[7px] rounded-full"
-                    style={{ backgroundColor: color }}
-                  />
-                </>
-              )}
+              {anchorPoints.map((ay, aIdx) => (
+                <span
+                  key={`a-v-${aIdx}`}
+                  className="absolute -left-[3px] w-[7px] h-[7px] rounded-full ring-1 ring-[#090B09]"
+                  style={{
+                    top: (ay - g.start) * zoom - 3.5,
+                    backgroundColor: color,
+                    boxShadow: '0 0 6px rgba(163, 230, 53, 0.65)',
+                  }}
+                />
+              ))}
               {g.label && (
                 <span
-                  className="absolute left-1.5 top-2 px-1 py-0.5 rounded bg-[#090B09]/90 text-[9px] font-mono leading-none whitespace-nowrap"
-                  style={{ color }}
+                  className={`absolute top-2 px-1.5 py-0.5 rounded bg-[#090B09]/92 border text-[9px] font-semibold font-mono leading-none whitespace-nowrap shadow ${
+                    labelNearRight ? 'right-1.5' : 'left-1.5'
+                  }`}
+                  style={{ color, borderColor: `${color}55` }}
                 >
                   {g.label}
                 </span>
@@ -3236,33 +3327,42 @@ const SmartGuidesOverlay: React.FC<{
             </div>
           );
         }
+
         const left = g.start * zoom;
         const width = Math.max(1, (g.end - g.start) * zoom);
+        const labelNearBottom =
+          typeof canvasH === 'number' && g.position * zoom > canvasH * zoom - 28;
         return (
           <div key={`g-h-${idx}`} className="absolute" style={{ top: g.position * zoom, left, width }}>
             <div
               className="h-px w-full"
               style={{
-                backgroundColor: g.kind === 'layer' ? color : undefined,
-                borderTop: g.kind === 'layer' ? undefined : `1px dashed ${color}`,
+                backgroundColor: isSolid ? color : undefined,
+                borderTop: isSolid ? undefined : `1px dashed ${color}`,
+                boxShadow: isSolid
+                  ? '0 0 6px rgba(163, 230, 53, 0.5)'
+                  : g.label === 'Center'
+                    ? '0 0 5px rgba(163, 230, 53, 0.35)'
+                    : undefined,
               }}
             />
-            {g.kind === 'layer' && (
-              <>
-                <span
-                  className="absolute -left-[3px] -top-[3px] w-[7px] h-[7px] rounded-full"
-                  style={{ backgroundColor: color }}
-                />
-                <span
-                  className="absolute -right-[3px] -top-[3px] w-[7px] h-[7px] rounded-full"
-                  style={{ backgroundColor: color }}
-                />
-              </>
-            )}
+            {anchorPoints.map((ax, aIdx) => (
+              <span
+                key={`a-h-${aIdx}`}
+                className="absolute -top-[3px] w-[7px] h-[7px] rounded-full ring-1 ring-[#090B09]"
+                style={{
+                  left: (ax - g.start) * zoom - 3.5,
+                  backgroundColor: color,
+                  boxShadow: '0 0 6px rgba(163, 230, 53, 0.65)',
+                }}
+              />
+            ))}
             {g.label && (
               <span
-                className="absolute top-1.5 left-2 px-1 py-0.5 rounded bg-[#090B09]/90 text-[9px] font-mono leading-none whitespace-nowrap"
-                style={{ color }}
+                className={`absolute left-2 px-1.5 py-0.5 rounded bg-[#090B09]/92 border text-[9px] font-semibold font-mono leading-none whitespace-nowrap shadow ${
+                  labelNearBottom ? 'bottom-1.5' : 'top-1.5'
+                }`}
+                style={{ color, borderColor: `${color}55` }}
               >
                 {g.label}
               </span>
@@ -3280,7 +3380,7 @@ const SmartGuidesOverlay: React.FC<{
         const labelText = isEqual ? `= ${gap.distance}px` : `${gap.distance}px`;
 
         const pillClass = isEqual
-          ? 'relative px-1.5 py-[1px] bg-[#A3E635] text-[#080B06] font-bold text-[9.5px] leading-tight font-mono tabular-nums rounded-sm shadow-[0_0_8px_rgba(163,230,53,0.45)] whitespace-nowrap'
+          ? 'relative px-1.5 py-[1px] bg-[#A3E635] text-[#080B06] font-bold text-[9.5px] leading-tight font-mono tabular-nums rounded-sm shadow-[0_0_10px_rgba(163,230,53,0.5)] whitespace-nowrap'
           : isCanvas
             ? 'relative px-1.5 py-[1px] bg-[#090B09]/92 border border-[#84CC16]/65 text-[#D9F99D] font-semibold text-[9px] leading-tight font-mono tabular-nums rounded-sm shadow whitespace-nowrap'
             : 'relative px-1.5 py-[1px] bg-[#84CC16] text-[#0A0D07] font-semibold text-[9px] leading-tight font-mono tabular-nums rounded-sm shadow whitespace-nowrap';
@@ -3358,16 +3458,38 @@ const SmartGuidesOverlay: React.FC<{
         );
       })}
 
-      {/* Live Drag Coordinates — tucked off the corner to avoid center-axis distance badges */}
+      {/* Live Drag Coordinates + Alignment Snap Feedback (clamped inside canvas bounds) */}
       {dragReadout && (
         <div
-          className="absolute px-1.5 py-0.5 rounded bg-[#090B09]/92 border border-[#84CC16]/60 text-[10px] font-mono tabular-nums text-[#F3F6F1] shadow-lg whitespace-nowrap"
-          style={{
-            left: Math.max(4, (dragReadout.boxX + dragReadout.boxW) * zoom + 8),
-            top: Math.max(4, (dragReadout.boxY + dragReadout.boxH) * zoom + 8),
-          }}
+          className={`absolute flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#090B09]/95 border text-[10px] font-mono tabular-nums shadow-lg whitespace-nowrap transition-opacity duration-75 ${
+            snapBypassed
+              ? 'border-amber-400/55 text-[#F3F6F1]'
+              : hasSnapLock
+                ? 'border-[#A3E635]/85 text-[#F3F6F1] shadow-[0_0_12px_rgba(163,230,53,0.25)]'
+                : 'border-[#84CC16]/55 text-[#F3F6F1]'
+          }`}
+          style={{ left: readoutLeft, top: readoutTop }}
         >
-          X {dragReadout.x} · Y {dragReadout.y}
+          <span>
+            X {dragReadout.x} · Y {dragReadout.y}
+          </span>
+          {snapSummary && (
+            <>
+              <span className="w-px h-2.5 bg-white/15" />
+              <span
+                className={`inline-flex items-center gap-1 font-semibold ${
+                  snapBypassed ? 'text-amber-300' : 'text-[#A3E635]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    snapBypassed ? 'bg-amber-300' : 'bg-[#A3E635]'
+                  }`}
+                />
+                {snapSummary}
+              </span>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -3845,6 +3967,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
       onConvertShapeToPath,
       smartSnapEnabled = true,
       onToggleSmartSnap,
+      onDragDistanceChange,
       editingWarpLayerId = null,
       onEditWarpChange,
       editingFadeLayerId = null,
@@ -3960,6 +4083,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
     } | null>(null);
     const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([]);
     const [snapGaps, setSnapGaps] = useState<GapIndicator[]>([]);
+    const [snapAlignedBoxes, setSnapAlignedBoxes] = useState<RectBox[]>([]);
+    const [snapBypassed, setSnapBypassed] = useState(false);
     const [dragReadout, setDragReadout] = useState<{
       x: number;
       y: number;
@@ -4190,7 +4315,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
         setSnapGuides([]);
         setSnapGaps([]);
+        setSnapAlignedBoxes([]);
+        setSnapBypassed(false);
         setDragReadout(null);
+        onDragDistanceChange?.(null);
         setEditingTextId(null);
 
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -4332,7 +4460,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
           setSnapGuides([]);
           setSnapGaps([]);
+          setSnapAlignedBoxes([]);
+          setSnapBypassed(false);
           setDragReadout(null);
+          onDragDistanceChange?.(null);
           setEditingTextId(null);
 
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -5424,10 +5555,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       altDragActiveRef.current ||
                       Boolean(e.evt && 'altKey' in e.evt && e.evt.altKey);
 
-                    // Compute combined bounding box for single or multi-selected / grouped drag
+                    // Compute combined visual AABB (respecting layer rotation) for single or multi-layer drag
                     const rawDx = origin ? rawX - origin.x : 0;
                     const rawDy = origin ? rawY - origin.y : 0;
-                    let movingBox = { x: rawX, y: rawY, width: layer.width, height: layer.height };
+                    let movingBox: RectBox = getLayerSnapBox(layer, rawX, rawY);
                     if (effectiveActiveIds.length > 1 && origin) {
                       let minX = Infinity;
                       let minY = Infinity;
@@ -5437,12 +5568,15 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                         const sOrigin = multiDragStartPosRef.current.get(sid);
                         const sLayer = layers.find((l) => l.id === sid);
                         if (!sOrigin || !sLayer) continue;
-                        const sx = sOrigin.x + rawDx;
-                        const sy = sOrigin.y + rawDy;
-                        minX = Math.min(minX, sx);
-                        minY = Math.min(minY, sy);
-                        maxX = Math.max(maxX, sx + sLayer.width);
-                        maxY = Math.max(maxY, sy + sLayer.height);
+                        const sBox = getLayerSnapBox(
+                          sLayer,
+                          sOrigin.x + rawDx,
+                          sOrigin.y + rawDy
+                        );
+                        minX = Math.min(minX, sBox.x);
+                        minY = Math.min(minY, sBox.y);
+                        maxX = Math.max(maxX, sBox.x + sBox.width);
+                        maxY = Math.max(maxY, sBox.y + sBox.height);
                       }
                       if (Number.isFinite(minX)) {
                         movingBox = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
@@ -5450,7 +5584,9 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     }
 
                     const others = layers.filter(
-                      (l) => !effectiveActiveIds.includes(l.id) && !isTextureLayer(l)
+                      (l) =>
+                        !effectiveActiveIds.includes(l.id) &&
+                        !isSnapIgnoredLayer(l, canvas.width, canvas.height)
                     );
 
                     let finalX = rawX;
@@ -5458,6 +5594,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     let finalBox = movingBox;
                     let nextGuides: SnapGuideLine[] = [];
                     let nextGaps: GapIndicator[] = [];
+                    let nextAlignedBoxes: RectBox[] = [];
 
                     if (smartSnapEnabled && !bypassSnap) {
                       const snapped = computeSmartSnap(
@@ -5480,6 +5617,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       };
                       nextGuides = snapped.guides;
                       nextGaps = snapped.gaps;
+                      nextAlignedBoxes = snapped.alignedBoxes;
                     } else if (smartSnapEnabled) {
                       // Even while holding Alt to bypass snap, keep live px distance badges visible
                       nextGaps = computeLiveDistanceBadges(
@@ -5499,6 +5637,8 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
 
                     setSnapGuides(nextGuides);
                     setSnapGaps(nextGaps);
+                    setSnapAlignedBoxes(nextAlignedBoxes);
+                    setSnapBypassed(smartSnapEnabled && bypassSnap);
                     setDragReadout({
                       x: Math.round(finalBox.x),
                       y: Math.round(finalBox.y),
@@ -5507,6 +5647,24 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                       boxW: finalBox.width,
                       boxH: finalBox.height,
                     });
+                    if (onDragDistanceChange) {
+                      const measuredGaps = smartSnapEnabled
+                        ? nextGaps
+                        : computeLiveDistanceBadges(
+                            finalBox,
+                            others,
+                            canvas.width,
+                            canvas.height
+                          );
+                      onDragDistanceChange(
+                        buildDragDistanceTelemetry(
+                          finalBox,
+                          measuredGaps,
+                          nextGuides,
+                          smartSnapEnabled && bypassSnap
+                        )
+                      );
+                    }
 
                     const dx = origin ? finalX - origin.x : 0;
                     const dy = origin ? finalY - origin.y : 0;
@@ -5552,7 +5710,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
                     isDraggingLayerRef.current = false;
                     setSnapGuides([]);
                     setSnapGaps([]);
+                    setSnapAlignedBoxes([]);
+                    setSnapBypassed(false);
                     setDragReadout(null);
+                    onDragDistanceChange?.(null);
 
                     const node = e.target;
                     const finalX =
@@ -6223,6 +6384,10 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           <SmartGuidesOverlay
             guides={snapGuides}
             gaps={snapGaps}
+            alignedBoxes={snapAlignedBoxes}
+            snapBypassed={snapBypassed}
+            canvasW={canvas.width}
+            canvasH={canvas.height}
             dragReadout={dragReadout}
             zoom={zoom}
           />
@@ -7282,20 +7447,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
         )}
 
         {/* Floating Viewport Quick Bar (anchored cleanly inside visible canvas area) */}
-        <div className="absolute bottom-2.5 right-2.5 lg:bottom-4 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/92 backdrop-blur-md border border-[#242C24] shadow-xl">
+        <div className="absolute bottom-3 right-3 lg:bottom-4 lg:right-4 z-20 flex items-center gap-1 p-1 rounded-xl bg-[#131713]/94 backdrop-blur-md border border-[#242C24] shadow-xl">
           {onToggleSmartSnap && (
             <button
               type="button"
               onClick={onToggleSmartSnap}
-              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              className={`hidden lg:inline-flex p-1.5 rounded-lg transition-colors cursor-pointer ${
                 smartSnapEnabled
                   ? 'bg-[#84CC16]/20 text-[#A3E635]'
                   : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
               }`}
               title={
                 smartSnapEnabled
-                  ? 'Smart alignment guides ON (hold Alt to bypass)'
-                  : 'Smart alignment guides OFF'
+                  ? 'Smart alignment guides ON (Ctrl+; · hold Alt to bypass)'
+                  : 'Smart alignment guides OFF (Ctrl+;)'
               }
               aria-label="Toggle smart alignment guides"
             >
@@ -7305,7 +7470,7 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           <button
             type="button"
             onClick={onToggleGrid}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer active:scale-[0.95] touch-manipulation ${
               showGrid
                 ? 'bg-[#84CC16]/20 text-[#A3E635]'
                 : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
@@ -7313,12 +7478,12 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             title="Show grid lines"
             aria-label="Toggle grid"
           >
-            <Grid3X3 className="w-3.5 h-3.5" />
+            <Grid3X3 className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           </button>
           <button
             type="button"
             onClick={onToggleSafeZones}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer lg:hidden ${
+            className={`min-w-[38px] min-h-[38px] p-2 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer active:scale-[0.95] touch-manipulation lg:hidden ${
               showSafeZones
                 ? 'bg-[#84CC16]/20 text-[#A3E635]'
                 : 'text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E]'
@@ -7326,22 +7491,22 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
             title="Social media safe zones"
             aria-label="Toggle safe zone"
           >
-            <Frame className="w-3.5 h-3.5" />
+            <Frame className="w-4 h-4" />
           </button>
-          <span className="w-px h-4 bg-[#242C24] mx-0.5" aria-hidden="true" />
+          <span className="w-px h-5 lg:h-4 bg-[#242C24] mx-0.5" aria-hidden="true" />
           <button
             type="button"
             onClick={() => onZoomChange(Math.max(0.14, Math.round((zoom - 0.1) * 100) / 100))}
-            className="p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
+            className="min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 inline-flex items-center justify-center rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] active:scale-[0.95] cursor-pointer touch-manipulation"
             title="Zoom out"
             aria-label="Zoom out"
           >
-            <ZoomOut className="w-3.5 h-3.5" />
+            <ZoomOut className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           </button>
           <button
             type="button"
             onClick={onFitZoom}
-            className="px-1.5 py-1 rounded-md text-[11px] font-mono tabular-nums text-[#E4EBE1] hover:bg-[#1E251E] cursor-pointer"
+            className="min-h-[38px] lg:min-h-0 px-2 lg:px-1.5 py-1 rounded-md text-[11px] font-mono tabular-nums text-[#E4EBE1] hover:bg-[#1E251E] active:scale-[0.95] cursor-pointer touch-manipulation"
             title="Fit to screen"
           >
             {Math.round(zoom * 100)}%
@@ -7349,20 +7514,20 @@ export const CanvasStage = forwardRef<CanvasStageHandle, CanvasStageProps>(
           <button
             type="button"
             onClick={() => onZoomChange(Math.min(2.5, Math.round((zoom + 0.1) * 100) / 100))}
-            className="p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
+            className="min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 inline-flex items-center justify-center rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] active:scale-[0.95] cursor-pointer touch-manipulation"
             title="Zoom in"
             aria-label="Zoom in"
           >
-            <ZoomIn className="w-3.5 h-3.5" />
+            <ZoomIn className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           </button>
           <button
             type="button"
             onClick={onFitZoom}
-            className="hidden sm:inline-flex p-1.5 rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
+            className="hidden sm:inline-flex min-w-[38px] min-h-[38px] lg:min-w-0 lg:min-h-0 p-2 lg:p-1.5 items-center justify-center rounded-lg text-[#98A695] hover:text-[#F3F6F1] hover:bg-[#1E251E] cursor-pointer"
             title="Fit to screen"
             aria-label="Fit zoom"
           >
-            <Maximize className="w-3.5 h-3.5" />
+            <Maximize className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
           </button>
         </div>
       </div>

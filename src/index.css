@@ -125,6 +125,35 @@ input[type="range"].studio-range::-moz-range-thumb {
   cursor: pointer;
 }
 
+/* Safe-area inset helpers for notched phones & gesture bars */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.px-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Larger range slider thumbs on touchscreens for reliable one-finger dragging */
+@media (pointer: coarse) {
+  input[type="range"].studio-range {
+    height: 6px;
+  }
+  input[type="range"].studio-range::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+  input[type="range"].studio-range::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

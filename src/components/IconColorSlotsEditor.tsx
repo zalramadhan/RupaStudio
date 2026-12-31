@@ -7,6 +7,7 @@ import { BANNER_RIBBON_SWATCHES } from '../lib/bannerPacks';
 interface IconColorSlotsEditorProps {
   def: VectorIconDef;
   iconColors?: Record<string, string>;
+  brandColors?: string[];
   onChangeLive: (nextColors: Record<string, string>) => void;
   onCommit: (nextColors: Record<string, string>) => void;
 }
@@ -29,6 +30,7 @@ function normalizeHexInput(raw: string): string | null {
 export const IconColorSlotsEditor: React.FC<IconColorSlotsEditorProps> = ({
   def,
   iconColors,
+  brandColors = [],
   onChangeLive,
   onCommit,
 }) => {
@@ -187,12 +189,41 @@ export const IconColorSlotsEditor: React.FC<IconColorSlotsEditorProps> = ({
         })}
       </div>
 
-      <div className="pt-2 border-t border-[#1D231D] space-y-1.5">
-        <div className="flex items-center justify-between text-[10px] text-[#98A695]">
-          <span>{paletteLabel}</span>
-          <span className="text-[#CBD5C8] truncate max-w-[110px]">{activeSlot.label}</span>
-        </div>
-        <div className="grid grid-cols-6 gap-1.5">
+      <div className="pt-2 border-t border-[#1D231D] space-y-2">
+        {brandColors.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+              <span>Brand Kit</span>
+              <span className="text-[#CBD5C8] truncate max-w-[110px]">{activeSlot.label}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {brandColors.map((swatch) => {
+                const selected = swatch.toUpperCase() === activeColor;
+                return (
+                  <button
+                    key={`bk-${swatch}`}
+                    type="button"
+                    title={`Set ${activeSlot.label} to brand color ${swatch}`}
+                    aria-label={`Set ${activeSlot.label} to brand color ${swatch}`}
+                    onClick={() => applySlotColor(activeSlot.id, swatch, true)}
+                    className={`h-5 w-6 rounded border transition-transform cursor-pointer hover:scale-105 ${
+                      selected
+                        ? 'border-[#A3E635] ring-1 ring-[#A3E635]/60'
+                        : 'border-[#2E382E] hover:border-[#637061]'
+                    }`}
+                    style={{ backgroundColor: swatch }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        )}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[10px] text-[#98A695]">
+            <span>{paletteLabel}</span>
+            <span className="text-[#CBD5C8] truncate max-w-[110px]">{activeSlot.label}</span>
+          </div>
+          <div className="grid grid-cols-6 gap-1.5">
           {quickSwatches.map((swatch) => {
             const selected = swatch.toUpperCase() === activeColor;
             return (
@@ -211,6 +242,7 @@ export const IconColorSlotsEditor: React.FC<IconColorSlotsEditorProps> = ({
               />
             );
           })}
+        </div>
         </div>
       </div>
     </div>
